@@ -45,28 +45,28 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5, 0, 5.027062)
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5, 0, -5)
 
 [node name="Wall" parent="Field" unique_id=132109932 instance=ExtResource("2_id8sb")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5, 0, -10.040783)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5, 0, -5.594488)
 
 [node name="Wall5" parent="Field" unique_id=514710492 instance=ExtResource("2_id8sb")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5, 0, -10.040783)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5, 0, -5.146885)
 
 [node name="Wall2" parent="Field" unique_id=391970461 instance=ExtResource("2_id8sb")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5, 0, 10.059519)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5, 0, 19.603853)
 
 [node name="Wall6" parent="Field" unique_id=1120836938 instance=ExtResource("2_id8sb")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5, 0, 10.059519)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5, 0, 19.804907)
 
 [node name="Wall3" parent="Field" unique_id=1587963852 instance=ExtResource("2_id8sb")]
-transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -10.1707535, 0, -5.0423274)
+transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -5.0046425, 0, -5.0423274)
 
 [node name="Wall7" parent="Field" unique_id=1599822263 instance=ExtResource("2_id8sb")]
-transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -10.1707535, 0, 4.9576726)
+transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -5.0046425, 0, 4.9576726)
 
 [node name="Wall4" parent="Field" unique_id=1935373036 instance=ExtResource("2_id8sb")]
-transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 10.1787615, 0, -5.0423274)
+transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 19.549038, 0, -5.0423274)
 
 [node name="Wall8" parent="Field" unique_id=355239130 instance=ExtResource("2_id8sb")]
-transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 10.1787615, 0, 4.9576726)
+transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 19.50537, 0, 4.9576726)
 
 [node name="Facility" type="Node3D" parent="." unique_id=1292068120]
 

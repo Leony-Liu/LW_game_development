@@ -9,8 +9,10 @@
 [ext_resource type="PackedScene" path="res://ExpeditionSystem/WorldSystem/RoomSystem/Prefab/ExtractionFacility.tscn" id="6_extraction"]
 [ext_resource type="PackedScene" path="res://ExpeditionSystem/WorldSystem/RoomSystem/Prefab/CardWorkbenchFacility.tscn" id="7_workbench"]
 
+[ext_resource type="PackedScene" path="res://Arts/Props/Building/RuinedHall/room_rubble.glb" id="Model"]
+
 [sub_resource type="BoxShape3D" id="BoxShape3D_room_entry"]
-size = Vector3(9.8, 2.8, 9.8)
+size = Vector3(14.9, 4.0, 14.9)
 
 [node name="BattleRoom" type="Node3D" unique_id=1940335011 node_paths=PackedStringArray("north_wall", "east_wall", "south_wall", "west_wall", "floor_root", "ceiling_root", "enemy_root", "encounter_approach_anchor", "room_entry_area", "room_entry_shape", "extraction_facility_mount", "workbench_facility_mount")]
 script = ExtResource("1_byiho")
@@ -42,37 +44,35 @@ collision_mask = 1
 monitorable = false
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="RoomEntryArea"]
-position = Vector3(0, 1.5, 0)
+position = Vector3(0, 2, 0)
 shape = SubResource("BoxShape3D_room_entry")
 
 [node name="ExtractionFacilityMount" type="Node3D" parent="."]
-position = Vector3(-2.8, 0, -2.8)
 
 [node name="testlight" type="Node3D" parent="." unique_id=280381261]
 
 [node name="Field" type="Node3D" parent="." unique_id=328685600]
 
+[node name="Rubble" parent="Field" instance=ExtResource("Model")]
+
 [node name="NorthWall" type="Node3D" parent="Field" unique_id=379284118]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -4.95)
 
 [node name="EastWall" type="Node3D" parent="Field" unique_id=1731934518]
-transform = Transform3D(-4.37114e-08, 0, 1, 0, 1, 0, -1, 0, -4.37114e-08, 4.95, 0, 0)
+rotation = Vector3(0, -1.5707963, 0)
 
 [node name="SouthWall" type="Node3D" parent="Field" unique_id=1689658328]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 4.95)
+rotation = Vector3(0, 3.1415927, 0)
 
 [node name="WestWall" type="Node3D" parent="Field" unique_id=1232211706]
-transform = Transform3D(-4.37114e-08, 0, 1, 0, 1, 0, -1, 0, -4.37114e-08, -4.95, 0, 0)
+rotation = Vector3(0, 1.5707963, 0)
 
 [node name="FloorRoot" type="Node3D" parent="Field" unique_id=1085075669]
 
 [node name="Floor" parent="Field/FloorRoot" unique_id=697345449 instance=ExtResource("1_o841m")]
 
 [node name="CeilingRoot" type="Node3D" parent="Field" unique_id=191219707]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3, 0)
 
 [node name="Ceiling" parent="Field/CeilingRoot" unique_id=1340660768 instance=ExtResource("4_nm0wd")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.9364233, 0)
 
 [node name="EnemyRoot" type="Node3D" parent="." unique_id=1509537758]
 

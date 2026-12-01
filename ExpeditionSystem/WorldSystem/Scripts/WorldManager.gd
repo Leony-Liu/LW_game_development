@@ -628,12 +628,19 @@ func _on_door_opened(door_node: Node3D) -> void:
 	var door_pos_2d := Vector2(door_node.global_position.x, door_node.global_position.z)
 	var player_pos_2d := Vector2(player_pos_3d.x, player_pos_3d.z)
 
-	# 计算玩家相对门的朝向向量，推导出门对面房间的中心坐标
-	var to_door := (door_pos_2d - player_pos_2d).normalized()
-	var target_room_pos := Vector2(
-		round((door_pos_2d.x + to_door.x * 4.0) / 10.0) * 10.0,
-		round((door_pos_2d.y + to_door.y * 4.0) / 10.0) * 10.0
-	)
+	# 门轴决定相邻两格，沿开门发起侧的反方向选择目标。
+	var doors: Dictionary = mapdata.get("doors", {})
+	if not doors.has(door_pos_2d):
+		return
+	var axis := Vector2.RIGHT if doors[door_pos_2d] == "horizontal" else Vector2.DOWN
+	var side := (door_pos_2d - player_pos_2d).dot(axis)
+	if is_zero_approx(side):
+		side = (door_pos_2d - player_room_coords).dot(axis) if player_room_coords.is_finite() else 0.0
+	if is_zero_approx(side):
+		return
+	var door_cell := door_pos_2d / WorldGenerator.ROOM_SIZE
+	var target_cell := (door_cell + axis * signf(side) * 0.5).round()
+	var target_room_pos := target_cell * WorldGenerator.ROOM_SIZE
 
 	var rooms: Dictionary = mapdata.get("rooms", {})
 	if rooms.has(target_room_pos):

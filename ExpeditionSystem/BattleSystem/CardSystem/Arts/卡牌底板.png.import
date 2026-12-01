@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://dabepf05tg2yt"
-path="res://.godot/imported/card307.png-124b0857c901886a0a88f73ff3f7d812.ctex"
+uid="uid://cbecv7dd756l8"
+path="res://.godot/imported/卡牌底板.png-0fde0d1e7c4bb02eb2c2bb3d5a46a711.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://ExpeditionSystem/BattleSystem/CardSystem/Arts/card307.png"
-dest_files=["res://.godot/imported/card307.png-124b0857c901886a0a88f73ff3f7d812.ctex"]
+source_file="res://ExpeditionSystem/BattleSystem/CardSystem/Arts/卡牌底板.png"
+dest_files=["res://.godot/imported/卡牌底板.png-0fde0d1e7c4bb02eb2c2bb3d5a46a711.ctex"]
 
 [params]
 

@@ -12,21 +12,18 @@ signal door_opened(door:Node3D)
 @export var interaction_area: Area3D
 
 @export_group("开门参数")
-## 门下沉的深度（单位：米）
-@export var open_depth: float = 3.0
 ## 自动关门的距离阈值（单位：米）
 @export var auto_close_distance: float = 2.0
-## 开关门动画时长（秒）
-@export var anim_duration: float = 0.5
 
 # 状态变量
 var is_open: bool = false
 var is_animating: bool = false
 var current_player: CharacterBody3D = null
-var initial_body_y: float = 0.0
 var _opening_player_position: Vector3 = Vector3.INF
 var _external_dispatch := false
 var _interaction_player_ref: WeakRef
+
+@onready var _animation_player: AnimationPlayer = $AnimationPlayer
 
 # World 通过 DoorSet 下发唯一玩家；独立场景保留原按键路径。
 func configure_interaction_dispatch(player: CharacterBody3D) -> void:
@@ -38,7 +35,7 @@ func configure_interaction_dispatch(player: CharacterBody3D) -> void:
 func can_interact(player: CharacterBody3D) -> bool:
 	return is_inside_tree() and not is_queued_for_deletion() and not is_open and not is_animating and is_instance_valid(player) and is_instance_valid(interaction_area) and (not _external_dispatch or (_interaction_player_ref != null and _interaction_player_ref.get_ref() == player)) and interaction_area.overlaps_body(player)
 
-# 复用原开门动画及发起位置记录，不创建另一套门逻辑。
+# 记录交互玩家并启动开门。
 func request_interaction(player: CharacterBody3D) -> bool:
 	if not can_interact(player):
 		return false
@@ -47,13 +44,14 @@ func request_interaction(player: CharacterBody3D) -> bool:
 	return true
 
 
+# 连接动画完成通知与固定区域的进入、退出信号。
 func _ready() -> void:
 	if not door_body:
 		door_body = $StaticBody3D
 	if not interaction_area:
 		interaction_area = $InteractionArea
-		
-	initial_body_y = door_body.position.y
+
+	_animation_player.animation_finished.connect(_on_animation_finished)
 
 	# 动态连接检测区域信号
 	if interaction_area:
@@ -86,22 +84,11 @@ func _process(_delta: float) -> void:
 			close_door()
 
 
-## 开门逻辑：向 -Y 方向平滑下沉 3m
+# 记录交互发起位置，播放沿门局部 X 轴展开的动画。
 func open_door() -> void:
 	_opening_player_position = current_player.global_position if is_instance_valid(current_player) else Vector3.INF
 	is_animating = true
-	var target_y := initial_body_y - open_depth
-	
-	var tween := create_tween()
-	tween.tween_property(door_body, "position:y", target_y, anim_duration)\
-		.set_trans(Tween.TRANS_CUBIC)\
-		.set_ease(Tween.EASE_OUT)
-		
-	tween.finished.connect(func():
-		is_open = true
-		is_animating = false
-		door_opened.emit(self)
-	)
+	_animation_player.play(&"open")
 
 
 # 提供本次交互的发起位置；无交互者的程序调用不提供位置。
@@ -109,19 +96,21 @@ func get_opening_player_position() -> Vector3:
 	return _opening_player_position
 
 
-## 关门逻辑：回到初始 Y 轴位置并阻挡通路
+# 播放闭门动画，结束前继续锁定交互。
 func close_door() -> void:
 	is_animating = true
 	is_open = false
-	
-	var tween := create_tween()
-	tween.tween_property(door_body, "position:y", initial_body_y, anim_duration)\
-		.set_trans(Tween.TRANS_CUBIC)\
-		.set_ease(Tween.EASE_IN)
-		
-	tween.finished.connect(func():
-		is_animating = false
-	)
+	_animation_player.play(&"close")
+
+
+# 门扇和碰撞到达终点后解除动画锁，开门时通知 World。
+func _on_animation_finished(animation_name: StringName) -> void:
+	if animation_name != &"open" and animation_name != &"close":
+		return
+	is_animating = false
+	if animation_name == &"open":
+		is_open = true
+		door_opened.emit(self)
 
 
 # ==============================================================================

@@ -1,23 +1,16 @@
 [gd_scene format=3 uid="uid://o0jy78jn4shj"]
 
-[ext_resource type="PackedScene" uid="uid://2pwwxymga82l" path="res://Arts/Props/Building/tset/floor_3x_32.tscn" id="1_lyc3r"]
+[ext_resource type="PackedScene" path="res://Arts/Props/Building/RuinedHall/room_floor.glb" id="Model"]
 
-[sub_resource type="BoxMesh" id="BoxMesh_fjxb7"]
-size = Vector3(10, 0.1, 10)
+[sub_resource type="BoxShape3D" id="FloorBox"]
+size = Vector3(15.2, 0.2, 15.2)
 
-[sub_resource type="BoxShape3D" id="BoxShape3D_bxwtu"]
-size = Vector3(10, 0.1, 10)
+[node name="Floor" type="Node3D"]
 
-[node name="Node3D" type="Node3D" unique_id=780458477]
+[node name="Model" parent="." instance=ExtResource("Model")]
 
-[node name="Floor" type="StaticBody3D" parent="." unique_id=96738395]
+[node name="Body" type="StaticBody3D" parent="."]
 
-[node name="MeshInstance3D" type="MeshInstance3D" parent="Floor" unique_id=1351764645]
-visible = false
-mesh = SubResource("BoxMesh_fjxb7")
-
-[node name="floor_3x32" parent="Floor" unique_id=1812779214 instance=ExtResource("1_lyc3r")]
-transform = Transform3D(3.3426178, 0, 0, 0, 1, 0, 0, 0, 3.3426178, -5, 0.056802094, 5)
-
-[node name="CollisionShape3D" type="CollisionShape3D" parent="Floor" unique_id=432450091]
-shape = SubResource("BoxShape3D_bxwtu")
+[node name="Surface" type="CollisionShape3D" parent="Body"]
+position = Vector3(0, -0.06, 0)
+shape = SubResource("FloorBox")
