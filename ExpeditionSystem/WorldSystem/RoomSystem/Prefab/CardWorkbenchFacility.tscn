@@ -1,68 +1,45 @@
-[gd_scene format=3]
+[gd_scene format=3 uid="uid://c84pwqkq7bxr0"]
 
-[ext_resource type="Script" path="res://ExpeditionSystem/WorldSystem/RoomSystem/Scripts/CardWorkbenchFacility.gd" id="1"]
-
-[sub_resource type="StandardMaterial3D" id="Material"]
-albedo_color = Color(0.42, 0.32, 0.22, 1)
-
-[sub_resource type="BoxMesh" id="Tabletop"]
-material = SubResource("Material")
-size = Vector3(1.6, 0.14, 0.8)
-
-[sub_resource type="BoxMesh" id="Leg"]
-material = SubResource("Material")
-size = Vector3(0.12, 0.79, 0.12)
+[ext_resource type="Script" uid="uid://cmiode2mbwg7i" path="res://ExpeditionSystem/WorldSystem/RoomSystem/Scripts/CardWorkbenchFacility.gd" id="1"]
+[ext_resource type="PackedScene" uid="uid://iaw6hpbulaj6" path="res://Arts/Props/Workbench/arcane_workbench.glb" id="2_model"]
 
 [sub_resource type="SphereShape3D" id="InteractionShape"]
 resource_local_to_scene = true
 radius = 1.5
 
-[node name="CardWorkbenchFacility" type="Node3D" node_paths=PackedStringArray("interaction_area", "prompt_label")]
+[node name="CardWorkbenchFacility" type="Node3D" unique_id=1502927487 node_paths=PackedStringArray("interaction_area", "prompt_label")]
 script = ExtResource("1")
 interaction_area = NodePath("InteractionArea")
 prompt_label = NodePath("Prompt")
 
-[node name="Prompt" type="Label3D" parent="."]
+[node name="Prompt" type="Label3D" parent="." unique_id=531954453]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
 visible = false
-position = Vector3(0, 1.75, 0)
 billboard = 1
 text = "E - 使用工作台"
 font_size = 28
 
-[node name="Visuals" type="Node3D" parent="."]
+[node name="Visuals" type="Node3D" parent="." unique_id=149177394]
 
-[node name="Tabletop" type="MeshInstance3D" parent="Visuals"]
-position = Vector3(0, 0.86, 0)
-mesh = SubResource("Tabletop")
+[node name="Model" parent="Visuals" unique_id=80398167 instance=ExtResource("2_model")]
+transform = Transform3D(0.9, 0, 0, 0, 0.9, 0, 0, 0, 0.9, 0, 0, 0)
 
-[node name="FrontLeftLeg" type="MeshInstance3D" parent="Visuals"]
-position = Vector3(-0.66, 0.395, 0.26)
-mesh = SubResource("Leg")
-
-[node name="FrontRightLeg" type="MeshInstance3D" parent="Visuals"]
-position = Vector3(0.66, 0.395, 0.26)
-mesh = SubResource("Leg")
-
-[node name="BackLeftLeg" type="MeshInstance3D" parent="Visuals"]
-position = Vector3(-0.66, 0.395, -0.26)
-mesh = SubResource("Leg")
-
-[node name="BackRightLeg" type="MeshInstance3D" parent="Visuals"]
-position = Vector3(0.66, 0.395, -0.26)
-mesh = SubResource("Leg")
-
-[node name="Title" type="Label3D" parent="Visuals"]
-position = Vector3(0, 1.3, 0)
+[node name="Title" type="Label3D" parent="Visuals" unique_id=86087862]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.65, 0)
+visible = false
 billboard = 1
 text = "卡牌工作台"
 font_size = 36
 
-[node name="InteractionArea" type="Area3D" parent="."]
-position = Vector3(0, 0.8, 0)
+[node name="InteractionArea" type="Area3D" parent="." unique_id=1569528197]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.8, 0)
 collision_layer = 0
-collision_mask = 1
-monitoring = true
 monitorable = false
 
-[node name="CollisionShape3D" type="CollisionShape3D" parent="InteractionArea"]
+[node name="CollisionShape3D" type="CollisionShape3D" parent="InteractionArea" unique_id=410818971]
 shape = SubResource("InteractionShape")
+
+[node name="OmniLight3D" type="OmniLight3D" parent="." unique_id=1821310509]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.7859372, 1.0647242, -0.36140776)
+light_color = Color(1, 0.86797845, 0.9989272, 1)
+light_energy = 3.109

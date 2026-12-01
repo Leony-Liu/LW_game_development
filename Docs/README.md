@@ -541,7 +541,7 @@ Base
 
 当前最小存档保存拥有的 WeaponInstance、当前武器 UID、各自的 combat_deck / reserve_deck 及 expedition_was_active；没有独立玩家卡牌仓库。进入远征前、死亡确认后与探索 L 主动返回时保存；中断恢复生成新远征，不恢复旧地图/房间/战斗。Room Entry / Battle Start checkpoint、战斗快照和其他存档扩展继续暂缓，旧 BattleSaveModule 未启用。
 
-`CardBuff` 的持续时间、剩余次数和可变状态应由单卡持有、整手共享或混合持有，仍未确定。当前行为保持原样；最终归属留待设计确认，明确缺陷仅做必要的最小修正。
+蓄力、崩势步、致命斩击的下一次攻击增伤已接通，后续抽到的攻击牌可以触发，当前持有效果通过 `CombatHUD` 快照提供给后续展示。其他 `CardBuff` 的持续时间、次数消耗和共享状态规则仍待设计。
 
 
 ---

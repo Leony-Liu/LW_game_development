@@ -5,6 +5,7 @@ extends Node
 
 const PLAYER_ADVANCE_TIME: int = 10
 const DRAW_TO_FULL_STAMINA_COST: int = 1
+const BattleEndedEvent = preload("res://ExpeditionSystem/BattleSystem/Scripts/BattleEndedEvent.gd")
 
 enum BattleResult { NONE, VICTORY, DEFEAT }
 
@@ -21,7 +22,7 @@ enum BattleResult { NONE, VICTORY, DEFEAT }
 
 #region 外部与中介通信信号
 signal battle_started
-signal battle_ended(is_player_victory: bool)
+signal battle_ended(event: BattleEndedEvent)
 signal input_lock_changed(is_locked: bool)
 signal visual_effect_requested(visual_type: String, data: Dictionary)
 signal enemy_attack_started(source_id: String, execution_id: int, effect_id: int)
@@ -51,6 +52,7 @@ var _pending_card_exit: RuntimeCard = null
 var _card_exit_execution_id: int = 0
 var _card_exit_effect_id: int = 0
 var _hovered_runtime_card: RuntimeCard = null
+var _pending_next_attack_buffs: Array[CardBuff] = []
 
 
 # 连接各个子系统的中介信号
@@ -154,6 +156,7 @@ func start_battle(
 		return false
 
 	_is_starting_battle = true
+	_pending_next_attack_buffs.clear()
 	_hovered_runtime_card = null
 	combat_hud.clear_intent_preview()
 	battle_result = BattleResult.NONE
@@ -239,6 +242,7 @@ func _validate_startup_inputs(
 
 # 将失败后的 Battle 保持为未激活、隐藏且锁定状态。
 func _secure_failed_startup_state() -> void:
+	_pending_next_attack_buffs.clear()
 	_clear_action_presentation(true)
 	_reset_card_exit_tracking()
 	if timeline != null:
@@ -353,15 +357,16 @@ func _on_card_play_requested(runtime_card: RuntimeCard) -> void:
 		return
 
 	# 1. 资源预检：向 EntityManager 校验玩家是否能支付该卡牌消耗
-	var cost = runtime_card.get_resource_cost()
-	if not entity_manager.can_player_afford(cost, "stamina"):
-		print("[BattleManager] 出牌被拦截：体力不足 (需要: %d)" % cost)
+	var cost := runtime_card.get_resource_cost()
+	var resource_type := runtime_card.get_resource_type()
+	if not entity_manager.can_player_afford(cost, resource_type):
+		print("[BattleManager] 出牌被拦截：资源不足 (%s，需要: %d)" % [resource_type, cost])
 		card_manager.cancel_play_card(runtime_card)
 		return
 
 	# 2. 仲裁通过：扣除资源并让手牌确认离手进弃牌堆
 	_set_internal_input_locked(true)
-	entity_manager.consume_player_resource(cost, "stamina")
+	entity_manager.consume_player_resource(cost, resource_type)
 	var card_exit_started := card_manager.confirm_play_card(runtime_card)
 	_pending_card_exit = runtime_card if card_exit_started else null
 	_card_exit_execution_id = 0
@@ -433,9 +438,19 @@ func _refresh_hud() -> void:
 	var enemies: Array[Dictionary] = []
 	for entity in entity_manager.get_enemy_entities():
 		enemies.append(_get_entity_display_data(entity))
+	var player_buffs: Array[Dictionary] = []
+	for buff in _pending_next_attack_buffs:
+		player_buffs.append({
+			"buff_id": buff.buff_id,
+			"source_name": buff.source_name,
+			"operation": buff.mod_type,
+			"amount": buff.value_modifier,
+			"remaining_uses": buff.count_left,
+		})
 	var future_actions := timeline.get_scheduled_enemy_action_snapshots(100)
 	combat_hud.display_state({
 		"player": _get_entity_display_data(entity_manager.player_entity),
+		"player_buffs": player_buffs,
 		"enemies": enemies,
 		"piles": {"hand": card_manager.hand_pile.size(), "limit": card_manager.hand_limit,
 			"draw": card_manager.draw_pile.size(), "discard": card_manager.discard_pile.size()},
@@ -502,7 +517,13 @@ func _on_timeline_action_triggered(action: CombatAction) -> void:
 		var effect_id := _register_presentation_effect() if enemy_attack_started.has_connections() else 0
 		enemy_attack_started.emit(action.source_id, _active_execution_id, effect_id)
 	# 1. 实体数值结算：交由 EntityManager 结算护盾、生命等属性冲击与实体 Buff
+	_apply_next_attack_buffs(action)
 	entity_manager.execute_action(action)
+
+	# 当前攻击先使用旧增伤，战斗仍在进行时再登记它授予的新效果。
+	if is_battle_active and action.is_player and not action.next_attack_buffs.is_empty():
+		_pending_next_attack_buffs.append_array(action.next_attack_buffs)
+		_queue_hud_refresh()
 
 	# 2. 卡牌增益结算：若该行动包含对卡牌的修改，转发给 CardManager
 	for card_buff in action.card_buffs:
@@ -511,6 +532,28 @@ func _on_timeline_action_triggered(action: CombatAction) -> void:
 	# 派发窗口关闭后，只有全部实际启动的表现均完成才确认原行动。
 	_presentation_dispatch_open = false
 	_try_finish_action_presentation()
+
+
+# 在玩家 Attack 的伤害进入护盾与 HP 结算前，按先加后乘消费待用增伤。
+func _apply_next_attack_buffs(action: CombatAction) -> void:
+	if _pending_next_attack_buffs.is_empty() or not action.is_player or not action.is_player_attack:
+		return
+	if not entity_manager.has_active_enemy or (action.target_id != "enemy" and action.target_id != entity_manager.enemy_entity.entity_id):
+		return
+	for impact in action.attribute_impacts:
+		if impact.attribute_name != "hp" or impact.value >= 0.0:
+			continue
+		_pending_next_attack_buffs.sort_custom(func(a: CardBuff, b: CardBuff): return a.mod_type < b.mod_type)
+		var damage := -impact.value
+		for buff in _pending_next_attack_buffs:
+			damage = buff.apply_modifier(damage)
+		if is_finite(damage):
+			impact.value = -roundf(damage)
+		else:
+			push_error("[BattleManager] 下一次攻击增伤计算超出可表示范围，使用原始伤害。")
+		_pending_next_attack_buffs.clear()
+		_queue_hud_refresh()
+		return
 
 
 # 为本次行动登记一个视觉完成凭据；同步失败也须归还该凭据。
@@ -665,11 +708,18 @@ func _on_health_damage_applied(target_id: String, source_id: String, amount: flo
 	health_damage_applied.emit(target_id, source_id, amount, _active_execution_id, effect_id)
 
 
-# 实体阵亡结算
+# 实体阵亡时截取玩家战后 HP，再清理本场战斗。
 func _on_entity_died(entity: CombatEntity) -> void:
 	if not is_battle_active:
 		return
 	is_battle_active = false
+	_pending_next_attack_buffs.clear()
+	var is_player_victory := not entity.is_player
+	var player_current_hp := 0.0
+	if is_player_victory:
+		var hp := entity_manager.player_entity.attribute_set.get_attribute("hp")
+		# computed_value 包含实际增减，排除临时 Buff 与公式。
+		player_current_hp = hp.computed_value if hp != null else NAN
 	_hovered_runtime_card = null
 	combat_hud.clear_intent_preview()
 	_presentation_input_ready = false
@@ -680,10 +730,9 @@ func _on_entity_died(entity: CombatEntity) -> void:
 	_apply_battle_presentation()
 	_apply_effective_input_lock()
 	
-	battle_result = BattleResult.DEFEAT if entity.is_player else BattleResult.VICTORY
-	var is_player_victory := battle_result == BattleResult.VICTORY
+	battle_result = BattleResult.VICTORY if is_player_victory else BattleResult.DEFEAT
 	print("[BattleManager] 战斗结束！胜者: ", "玩家" if is_player_victory else "敌人")
-	battle_ended.emit(is_player_victory)
+	battle_ended.emit(BattleEndedEvent.new(is_player_victory, player_current_hp))
 
 
 # 更新 Battle 内部交互锁，并与远征表现门闩合并。

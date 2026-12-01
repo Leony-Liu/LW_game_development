@@ -1,4 +1,4 @@
-## 持有单次远征的独立武器、Soul 钱包与工作台会话。
+## 持有单次远征的生命值、独立武器、Soul 钱包与工作台会话。
 ## 不访问存档或场景，也不负责战斗与结算。
 class_name ExpeditionPlayerData
 extends RefCounted
@@ -10,11 +10,19 @@ const CardOfferGenerator = preload("res://Scripts/RefCounted/CardOfferGenerator.
 var _weapon_instance: WeaponInstance
 var _wallet: ExpeditionWallet
 var _workbench_session: CardWorkbenchSession
+var _max_hp: float = 0.0
+var _current_hp: float = 0.0
 
 
 # 完整复制成功后才发布新数据，失败时不保留旧远征副本。
-func initialize_from_weapon(source: WeaponInstance, initial_soul: int = 0, pool_source: Callable = Callable()) -> bool:
+func initialize_from_weapon(
+	source: WeaponInstance, initial_soul: int, pool_source: Callable,
+	initial_max_hp: float, initial_current_hp: float
+) -> bool:
 	clear()
+	if not is_finite(initial_max_hp) or not is_finite(initial_current_hp) or initial_current_hp <= 0.0 or initial_current_hp > initial_max_hp:
+		push_error("[ExpeditionPlayerData] 初始化失败：生命值必须满足 0 < 当前 HP <= 最大 HP，且两者均为有限数值。")
+		return false
 	if initial_soul < 0:
 		push_error("[ExpeditionPlayerData] 初始化失败：Soul 初值不能为负数。")
 		return false
@@ -41,6 +49,26 @@ func initialize_from_weapon(source: WeaponInstance, initial_soul: int = 0, pool_
 	_weapon_instance = weapon
 	_wallet = wallet
 	_workbench_session = session
+	_max_hp = initial_max_hp
+	_current_hp = initial_current_hp
+	return true
+
+
+# 返回本次远征的最大生命值。
+func get_max_hp() -> float:
+	return _max_hp
+
+
+# 返回最近一次提交的生命值，供下一次战斗使用。
+func get_current_hp() -> float:
+	return _current_hp
+
+
+# 写入结算后的生命值，死亡记录为零，溢出的恢复量限于远征上限。
+func commit_battle_health(current_hp: float) -> bool:
+	if _max_hp <= 0.0 or not is_finite(current_hp) or current_hp < 0.0:
+		return false
+	_current_hp = minf(current_hp, _max_hp)
 	return true
 
 
@@ -69,8 +97,10 @@ func get_reserve_deck() -> Array[CardInstance]:
 	return _weapon_instance.reserve_deck.get_cards() if _weapon_instance != null else []
 
 
-# 释放本模型持有的远征武器，不触及来源武器。
+# 清空生命值并释放本模型持有的远征数据。
 func clear() -> void:
+	_current_hp = 0.0
+	_max_hp = 0.0
 	var session := _workbench_session
 	_workbench_session = null
 	if session != null:

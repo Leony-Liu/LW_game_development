@@ -1,20 +1,39 @@
 [gd_scene format=3 uid="uid://dmyyjhca6ge40"]
 
 [ext_resource type="Script" uid="uid://dgrylxgehd5bp" path="res://ExpeditionSystem/BattleSystem/Scripts/CombatHUD.gd" id="1_hud"]
+[ext_resource type="Texture2D" uid="uid://kev1eo08lp12" path="res://Arts/UI/EnemyHealthBar/background.png" id="2_enemy_hp_background"]
+[ext_resource type="Texture2D" uid="uid://cb2dc2kga3k4y" path="res://Arts/UI/EnemyHealthBar/fill.png" id="3_enemy_hp_fill"]
+[ext_resource type="Texture2D" uid="uid://cnkoxk5kaqvc6" path="res://Arts/UI/EnemyHealthBar/frame.png" id="4_enemy_hp_frame"]
 
-[sub_resource type="StyleBoxFlat" id="EnemyBackground"]
-bg_color = Color(0.18, 0.13, 0.14, 0.75)
-corner_radius_top_left = 9
-corner_radius_top_right = 9
-corner_radius_bottom_right = 9
-corner_radius_bottom_left = 9
+[sub_resource type="Shader" id="EnemyHealthFillShader"]
+code = "shader_type canvas_item;
 
-[sub_resource type="StyleBoxFlat" id="EnemyFill"]
-bg_color = Color(0.96, 0.68, 0.69, 0.96)
-corner_radius_top_left = 9
-corner_radius_top_right = 9
-corner_radius_bottom_right = 9
-corner_radius_bottom_left = 9
+uniform float health_ratio = 1.0;
+varying vec4 tint;
+
+void vertex() {
+	tint = COLOR;
+}
+
+void fragment() {
+	// Keep enough of the tapered tip visible at very low health.
+	float source_x = UV.x + (1.0 - health_ratio) * 0.88;
+	if (health_ratio <= 0.0 || source_x >= 1.0) {
+		COLOR = vec4(0.0);
+	} else {
+		vec4 ink = texture(TEXTURE, vec2(source_x, UV.y));
+		// Keep the painted silhouette and exclude stray flecks outside the left rim.
+		float mask = texture(TEXTURE, UV).a * smoothstep(0.062, 0.072, UV.x);
+		ink.a = min(ink.a, mask);
+		COLOR = ink * tint;
+	}
+}
+"
+
+[sub_resource type="ShaderMaterial" id="EnemyHealthFillMaterial"]
+resource_local_to_scene = true
+shader = SubResource("EnemyHealthFillShader")
+shader_parameter/health_ratio = 1.0
 
 [sub_resource type="StyleBoxFlat" id="ButtonFace"]
 bg_color = Color(0.98, 0.97, 0.89, 0.96)
@@ -113,19 +132,7 @@ grow_vertical = 2
 mouse_filter = 2
 expand_mode = 1
 
-[node name="HealthBar" type="ProgressBar" parent="EnemyStatus" unique_id=404986774]
-layout_mode = 1
-anchors_preset = -1
-anchor_top = 0.25
-anchor_right = 1.0
-anchor_bottom = 0.38
-mouse_filter = 2
-theme_override_styles/background = SubResource("EnemyBackground")
-theme_override_styles/fill = SubResource("EnemyFill")
-value = 100.0
-show_percentage = false
-
-[node name="FrameArt" type="TextureRect" parent="EnemyStatus/HealthBar" unique_id=1891367831]
+[node name="HealthBar" type="TextureProgressBar" parent="EnemyStatus" unique_id=404986774]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -133,6 +140,35 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
+step = 0.01
+value = 100.0
+nine_patch_stretch = true
+texture_under = ExtResource("2_enemy_hp_background")
+
+[node name="EnemyHealthFill" type="TextureRect" parent="EnemyStatus/HealthBar" unique_id=1450540443]
+unique_name_in_owner = true
+material = SubResource("EnemyHealthFillMaterial")
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+texture = ExtResource("3_enemy_hp_fill")
+expand_mode = 1
+
+[node name="FrameArt" type="TextureRect" parent="EnemyStatus/HealthBar" unique_id=2032881169]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_top = -2.0
+offset_bottom = -2.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+texture = ExtResource("4_enemy_hp_frame")
 expand_mode = 1
 
 [node name="IntentPlaceholders" type="HBoxContainer" parent="EnemyStatus" unique_id=1526042151]
@@ -141,10 +177,10 @@ anchors_preset = -1
 anchor_top = 0.44000003
 anchor_right = 0.75500005
 anchor_bottom = 0.702
-offset_left = 0.2000122
-offset_top = -0.02400589
-offset_right = -0.12805176
-offset_bottom = 0.0207901
+offset_left = 14.200012
+offset_top = 49.975994
+offset_right = 13.871948
+offset_bottom = 50.02079
 mouse_filter = 2
 theme_override_constants/separation = 16
 

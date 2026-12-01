@@ -5,6 +5,7 @@ extends Node
 
 const ExpeditionPlayerData = preload("res://Scripts/RefCounted/ExpeditionPlayerData.gd")
 const CardWorkbenchSession = preload("res://Scripts/RefCounted/CardWorkbenchSession.gd")
+const BattleEndedEvent = preload("res://ExpeditionSystem/BattleSystem/Scripts/BattleEndedEvent.gd")
 
 signal death_confirmed
 signal return_to_base_requested
@@ -44,6 +45,7 @@ var _expedition_player_data: ExpeditionPlayerData
 var _deck_viewer_open := false
 var _map_open := false
 var _workbench_open := false
+var _encounter_accepted := false
 var _encounter_reward_active := false
 var _encounter_soul_reward: int = 0
 var _encounter_reward_claimed := false
@@ -70,8 +72,8 @@ func can_return_to_base() -> bool:
 func _process(_delta: float) -> void:
 	if _workbench_open and (not _can_keep_workbench_open() or not is_instance_valid(card_workbench) or not card_workbench.has_valid_context()):
 		close_workbench(false)
-	if _encounter_reward_active and is_instance_valid(battle_manager) and not battle_manager.is_battle_active and battle_manager.battle_result == BattleManager.BattleResult.NONE:
-		_clear_encounter_reward()
+	if _encounter_accepted and is_instance_valid(battle_manager) and not battle_manager.is_battle_active and battle_manager.battle_result == BattleManager.BattleResult.NONE:
+		_clear_encounter_state()
 	if _map_open and not _can_keep_map_open():
 		_close_expedition_map(false)
 	if _deck_viewer_open and not _can_keep_deck_viewer_open():
@@ -275,8 +277,11 @@ func _unhandled_input(event: InputEvent) -> void:
 func initialize_player_data(source: WeaponInstance, initial_soul: int = 0) -> bool:
 	clear_player_data()
 	var data := ExpeditionPlayerData.new()
-	if not data.initialize_from_weapon(source, initial_soul, Callable(AllCardData, "get_card_pool")):
-		push_error("[ExpeditionManager] 玩家数据初始化失败；未保留远征武器。")
+	if not data.initialize_from_weapon(
+		source, initial_soul, Callable(AllCardData, "get_card_pool"),
+		player_max_hp, player_current_hp
+	):
+		push_error("[ExpeditionManager] 玩家数据初始化失败。")
 		return false
 	_expedition_player_data = data
 	data.get_wallet().balance_changed.connect(_on_soul_balance_changed)
@@ -292,7 +297,7 @@ func clear_player_data() -> void:
 	if is_instance_valid(world_manager):
 		world_manager.update_interaction_targets(false)
 	close_workbench(false)
-	_clear_encounter_reward()
+	_clear_encounter_state()
 	_deck_initialized = false
 	if _expedition_player_data != null:
 		var wallet := _expedition_player_data.get_wallet()
@@ -369,9 +374,15 @@ func _create_player_data() -> EntityData:
 	if not player_attributes_configured or player_entity_id.strip_edges().is_empty() or player_entity_name.strip_edges().is_empty():
 		push_error("[ExpeditionManager] 玩家战斗属性未配置。")
 		return null
+	if _expedition_player_data == null or _expedition_player_data.get_current_hp() <= 0.0:
+		push_error("[ExpeditionManager] 缺少可开战的远征生命值。")
+		return null
+	if player_custom_properties.has("hp") or player_custom_properties.has("max_hp"):
+		push_error("[ExpeditionManager] 自定义战斗属性不能覆盖远征生命值。")
+		return null
 	var data := EntityData.new(player_entity_id, player_entity_name)
-	data.max_hp = player_max_hp
-	data.current_hp = player_current_hp
+	data.max_hp = _expedition_player_data.get_max_hp()
+	data.current_hp = _expedition_player_data.get_current_hp()
 	data.shield = player_shield
 	data.max_stamina = player_max_stamina
 	data.current_stamina = player_current_stamina
@@ -455,16 +466,17 @@ func _on_world_encounter_requested(room_data: RoomData, enemy_id: int) -> void:
 	# 与 EntityManager 使用同一敌人索引，启动前截取数值而非保留房间引用。
 	var enemy_data := AllEnemyData.get_enemy(enemy_id)
 	var reward := enemy_data.soul_reward if enemy_data != null else -1
-	_clear_encounter_reward()
+	_clear_encounter_state()
 	if not battle_manager.start_battle(player_deck, player_data, enemy_id):
 		_reject_encounter(room_data, "BattleManager 拒绝或未完成启动。", interrupted_viewer)
 		return
 
 	_is_starting_battle = false
 	if not world_manager.resolve_encounter_request(room_data, true):
-		_clear_encounter_reward()
+		_clear_encounter_state()
 		push_error("ExpeditionManager: Battle 已启动，但原 encounter request 接受失败。")
 		return
+	_encounter_accepted = true
 	if reward < 0:
 		push_error("[ExpeditionManager] 遭遇奖励无效：敌人模板缺失或 soul_reward 为负数；本场不发放 Soul。")
 	else:
@@ -507,7 +519,7 @@ func _are_battle_inputs_valid(
 # 将世界阶段转换为 Battle 的表现门闩，不干预 Battle 内部输入锁。
 func _on_world_state_changed(_previous_state: int, current_state: int) -> void:
 	if current_state == WorldManager.WorldState.INIT:
-		_clear_encounter_reward()
+		_clear_encounter_state()
 	if current_state != WorldManager.WorldState.EXPLORE:
 		close_workbench(false)
 		_close_expedition_map(false)
@@ -517,19 +529,31 @@ func _on_world_state_changed(_previous_state: int, current_state: int) -> void:
 		push_error("ExpeditionManager: World 已进入 BATTLE，但 Battle 尚未激活。")
 
 
-# 接收 Battle 的最终结果，并等待玩家选择后续远征动作。
-func _on_battle_ended(is_player_victory: bool) -> void:
+# 只消费已接受的遭遇结果，提交 HP 后才结算奖励与恢复探索。
+func _on_battle_ended(event: BattleEndedEvent) -> void:
+	if not _encounter_accepted or event == null or battle_manager.is_battle_active:
+		return
+	var expected_result := BattleManager.BattleResult.VICTORY if event.is_player_victory else BattleManager.BattleResult.DEFEAT
+	if battle_manager.battle_result != expected_result:
+		return
+	_encounter_accepted = false
 	world_manager.update_interaction_targets(false)
 	close_workbench(false)
 	_close_expedition_map(false)
 	_close_deck_viewer(false)
-	if not is_player_victory:
-		_clear_encounter_reward()
+	var health_is_valid := event.player_current_hp > 0.0 if event.is_player_victory else event.player_current_hp == 0.0
+	if not health_is_valid or _expedition_player_data == null or not _expedition_player_data.commit_battle_health(event.player_current_hp):
+		push_error("[ExpeditionManager] 战后生命值提交失败：战斗结果缺少有效 HP 或远征数据。")
+		if event.is_player_victory:
+			_clear_encounter_state()
+			return
+	if not event.is_player_victory:
+		_clear_encounter_state()
 		_terminal_state = TerminalState.DEAD
 	else:
 		settle_active_encounter_reward()
 	_result_pending = true
-	result_ui.show_result(is_player_victory)
+	result_ui.show_result(event.is_player_victory)
 
 
 # 仅在本场权威胜利后结算，先锁定领取状态以防信号重入。
@@ -538,7 +562,7 @@ func settle_active_encounter_reward() -> bool:
 		return false
 	if not is_instance_valid(battle_manager) or battle_manager.is_battle_active or battle_manager.battle_result != BattleManager.BattleResult.VICTORY:
 		if is_instance_valid(battle_manager) and not battle_manager.is_battle_active and battle_manager.battle_result == BattleManager.BattleResult.NONE:
-			_clear_encounter_reward()
+			_clear_encounter_state()
 		return false
 	if _expedition_player_data == null or _expedition_player_data.get_wallet() == null or _encounter_soul_reward < 0:
 		push_error("[ExpeditionManager] 遭遇奖励结算失败：缺少远征钱包或奖励无效。")
@@ -554,7 +578,8 @@ func settle_active_encounter_reward() -> bool:
 
 
 # 初始化失败、场景清理或新战斗启动时失效旧上下文。
-func _clear_encounter_reward() -> void:
+func _clear_encounter_state() -> void:
+	_encounter_accepted = false
 	_encounter_reward_active = false
 	_encounter_soul_reward = 0
 	_encounter_reward_claimed = false
@@ -594,7 +619,7 @@ func _on_action_presentation_cancelled(_execution_id: int) -> void:
 func _on_battle_started() -> void:
 	world_manager.update_interaction_targets(false)
 	close_workbench(false)
-	_clear_encounter_reward()
+	_clear_encounter_state()
 	_close_expedition_map(false)
 	_close_deck_viewer(false)
 	world_manager.cancel_combat_feedback()

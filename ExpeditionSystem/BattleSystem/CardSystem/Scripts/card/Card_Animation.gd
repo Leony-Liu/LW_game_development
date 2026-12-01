@@ -7,13 +7,6 @@ signal exit_finished
 
 
 #region 动画效果配置
-@export_category("UI Colors")
-# 配置攻击牌费用颜色。
-@export var attack_cost_color: Color = Color("1db847")
-# 配置技能牌费用颜色。
-@export var skill_cost_color: Color = Color("00bfff")
-
-
 @export_category("Hover Animation")
 # 配置悬浮时的缩放倍率。
 @export var hover_scale: float = 1.1
@@ -126,11 +119,6 @@ func initialize_transform() -> void:
 	original_visual_rotation = visual_root.rotation_degrees
 	
 	is_transform_initialized = true
-
-# 根据卡牌类型设置费用文字颜色。
-func set_cost_color(label: Label, is_attack: bool) -> void:
-	var target_color := attack_cost_color if is_attack else skill_cost_color
-	label.add_theme_color_override("font_color", target_color)
 
 # 根据鼠标横向位置平滑旋转 Visuals。
 func update_dynamic_rotation(delta: float, offset_x: float, card_width: float) -> void:

@@ -72,10 +72,13 @@ func consume_action_event() -> void:
 #endregion
 
 #region 让外部脚本读取数据
+# 返回本牌出牌时需要支付的资源键。
+func get_resource_type() -> String:
+	return CardData.resource_for_card_type(int(card_data.get("card_type", CardData.CardType.Attack)))
+
 # 获取资源消耗
 func get_resource_cost() -> int:
-	var type_val = card_data.get("card_type", 0)
-	var cost_key = "stamina_cost" if type_val == 0 else "mana_cost"
+	var cost_key := get_resource_type() + "_cost"
 	var base_res_cost = float(card_data.get(cost_key, 0.0))
 	return _calculate_property("resource_cost", base_res_cost)
 
@@ -124,6 +127,7 @@ func create_action(source_id: String, target_id: String, current_timeline: int) 
 	action.source_id = source_id
 	action.target_id = target_id
 	action.is_player = true
+	action.is_player_attack = int(card_data.get("card_type", CardData.CardType.Attack)) == CardData.CardType.Attack
 	action.priority = get_priority()
 	action.trigger_time = current_timeline + get_time_cost()
 
@@ -138,5 +142,16 @@ func create_action(source_id: String, target_id: String, current_timeline: int) 
 	var final_shield = _calculate_property("shield", base_shield)
 	if final_shield > 0:
 		action.add_attribute_impact("shield", float(final_shield))
+
+	# 效果资源只构造载荷，实际生效时机由 Timeline 和 Battle 决定。
+	var effects: Variant = card_data.get("effects", [])
+	if effects is Array:
+		for effect in effects:
+			if effect is CardEffect:
+				effect.append_to_action(action)
+			else:
+				push_error("[RuntimeCard] 卡牌 %d 含无效效果，已跳过。" % card_id)
+	else:
+		push_error("[RuntimeCard] 卡牌 %d 的效果配置必须为数组。" % card_id)
 
 	return action

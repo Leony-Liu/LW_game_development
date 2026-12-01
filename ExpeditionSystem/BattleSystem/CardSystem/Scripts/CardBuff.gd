@@ -1,4 +1,5 @@
-# 存放单张卡牌上的临时增减益数据。引入运算类型枚举，支持“绝对赋值”、“加减”与“乘除”。
+## 保存战斗内临时增减益、剩余次数和持续时间。
+## 提供数值运算，由持有该实例的战斗逻辑推进生命周期。
 class_name CardBuff
 extends RefCounted
 
@@ -9,6 +10,7 @@ enum ModifierType {
 	}
 
 var buff_id: String
+var source_name: String = "" # 来源牌名，供战斗快照展示。
 var target_property: String # 修改的具体数值名称
 var mod_type: ModifierType
 var value_modifier: float 

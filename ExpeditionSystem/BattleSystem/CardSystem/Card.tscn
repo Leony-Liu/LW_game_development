@@ -8,13 +8,14 @@
 [ext_resource type="Texture2D" uid="uid://blb4gjtxuuobn" path="res://ExpeditionSystem/BattleSystem/CardSystem/Arts/卡牌划分.png" id="4_u3416"]
 [ext_resource type="Script" uid="uid://dwwcgqwfwfb4u" path="res://ExpeditionSystem/BattleSystem/CardSystem/Scripts/card/Card_Animation.gd" id="5_elktq"]
 [ext_resource type="FontFile" uid="uid://btuw52dtdvegp" path="res://Arts/Fort/SourceHanSansSC-Bold.otf" id="6_g70b8"]
+[ext_resource type="Texture2D" uid="uid://bd3n4beh57ytw" path="res://ExpeditionSystem/BattleSystem/CardSystem/Arts/CostDigits/green/0.png" id="9_cost_preview"]
 
 [sub_resource type="Environment" id="Environment_i0dxh"]
 background_mode = 3
 glow_enabled = true
 glow_strength = 0.5
 
-[node name="Card" type="Control" unique_id=1187461178 node_paths=PackedStringArray("cost_label", "name_label", "description", "type_label", "interaction", "animation")]
+[node name="Card" type="Control" unique_id=1187461178 node_paths=PackedStringArray("cost_digits", "name_label", "description", "type_label", "interaction", "animation")]
 custom_minimum_size = Vector2(240, 360)
 layout_mode = 3
 anchors_preset = 0
@@ -22,7 +23,7 @@ offset_top = -1.0
 offset_right = 240.0
 offset_bottom = 359.0
 script = ExtResource("1_avhnj")
-cost_label = NodePath("Visuals/VBoxContainer/MarginContainer/CostLable")
+cost_digits = NodePath("Visuals/VBoxContainer/MarginContainer/CostDigits")
 name_label = NodePath("Visuals/VBoxContainer/MarginContainer2/NameLable")
 description = NodePath("Visuals/VBoxContainer/MarginContainer3/Description")
 type_label = NodePath("Visuals/VBoxContainer/MarginContainer4/TypeLabel")
@@ -89,17 +90,27 @@ grow_horizontal = 2
 
 [node name="MarginContainer" type="MarginContainer" parent="Visuals/VBoxContainer" unique_id=723703719]
 layout_mode = 2
-theme_override_constants/margin_left = 20
+theme_override_constants/margin_left = 8
 theme_override_constants/margin_top = 2
 theme_override_constants/margin_bottom = -10
 
-[node name="CostLable" type="Label" parent="Visuals/VBoxContainer/MarginContainer" unique_id=714577971]
+[node name="CostDigits" type="Control" parent="Visuals/VBoxContainer/MarginContainer" unique_id=714577971]
 unique_name_in_owner = true
-modulate = Color(2, 2, 2, 1)
+custom_minimum_size = Vector2(44, 53)
 layout_mode = 2
-theme_override_fonts/font = ExtResource("3_3iwyx")
-theme_override_font_sizes/font_size = 36
-text = "A"
+size_flags_horizontal = 0
+mouse_filter = 2
+
+[node name="Digit" type="TextureRect" parent="Visuals/VBoxContainer/MarginContainer/CostDigits" unique_id=74112957]
+layout_mode = 0
+offset_left = 11.0
+offset_right = 48.647675
+offset_bottom = 57.919502
+rotation = 0.08606255
+mouse_filter = 2
+texture = ExtResource("9_cost_preview")
+expand_mode = 1
+stretch_mode = 5
 
 [node name="MarginContainer2" type="MarginContainer" parent="Visuals/VBoxContainer" unique_id=354246115]
 layout_mode = 2
@@ -155,4 +166,3 @@ script = ExtResource("4_to4ic")
 
 [node name="AnimationComponent" type="Node" parent="." unique_id=94745838]
 script = ExtResource("5_elktq")
-attack_cost_color = Color(0.1152, 0.72, 0.27648, 1)

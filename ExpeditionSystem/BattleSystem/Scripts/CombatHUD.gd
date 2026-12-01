@@ -10,7 +10,7 @@ extends Control
 @export var stamina_pips: Control
 @export var mana_pips: Control
 @export_group("Enemy Status")
-@export var enemy_hp_bar: ProgressBar
+@export var enemy_hp_bar: TextureProgressBar
 @export var enemy_hp_label: Label
 @export var intent_row: HBoxContainer
 @export var intent_template: Panel
@@ -36,10 +36,15 @@ var _mouse_viewport_position: Vector2 = Vector2.INF
 var _last_mouse_position: Vector2 = Vector2.INF
 var _preview_action_ids: Array[int] = []
 
+@onready var _enemy_hp_fill: TextureRect = get_node_or_null("%EnemyHealthFill")
+
 # 校验场景引用，未收到快照时显示编辑器占位值。
 func _ready() -> void:
 	if not validate_configuration():
 		return
+	enemy_hp_bar.changed.connect(_update_enemy_hp_fill)
+	enemy_hp_bar.value_changed.connect(_update_enemy_hp_fill.unbind(1))
+	_update_enemy_hp_fill()
 	draw_button.pressed.connect(draw_requested.emit)
 	discard_button.pressed.connect(discard_mode_toggle_requested.emit)
 	advance_button.pressed.connect(advance_requested.emit)
@@ -54,7 +59,7 @@ func validate_configuration() -> bool:
 	if player_hp_bar == null or player_hp_label == null or resource_values_label == null or stamina_pips == null or mana_pips == null:
 		push_error("[CombatHUD] 玩家状态控件引用缺失。")
 		return false
-	if enemy_hp_bar == null or enemy_hp_label == null:
+	if enemy_hp_bar == null or enemy_hp_label == null or _enemy_hp_fill == null or not _enemy_hp_fill.material is ShaderMaterial:
 		push_error("[CombatHUD] 敌人血量控件引用缺失。")
 		return false
 	if intent_row == null or intent_template == null:
@@ -110,6 +115,12 @@ func display_state(snapshot: Dictionary) -> void:
 		enemy_hp_bar.value = clampf(float(enemy.hp), 0.0, enemy_hp_bar.max_value)
 	_refresh_intents(snapshot.future_actions, enemies)
 	_set_intent_preview(snapshot.preview_action_ids)
+
+
+# 将血量比例传给红色填充层，由贴图轮廓限制显示范围。
+func _update_enemy_hp_fill() -> void:
+	var fill_material := _enemy_hp_fill.material as ShaderMaterial
+	fill_material.set_shader_parameter("health_ratio", enemy_hp_bar.ratio)
 
 
 # 只保存按钮的呈现状态；弃牌模式由手牌视图持有。

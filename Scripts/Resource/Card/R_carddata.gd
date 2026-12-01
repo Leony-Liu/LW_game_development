@@ -31,6 +31,10 @@ enum CardType{
 	Power
 }
 
+# 将卡牌类型映射到战斗资源键，供牌面和扣费共用。
+static func resource_for_card_type(type: int) -> String:
+	return "stamina" if type == CardType.Attack else "mana"
+
 # 执行效果数组内的所有卡牌效果脚本
 func play(source, target):
 	for effect in effects:

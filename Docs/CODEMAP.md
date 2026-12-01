@@ -110,7 +110,7 @@ Task 2 enemy Soul rewards: `Scripts/Resource/Enemy/R_EnemyData.gd` exports `soul
 | Persistent card instance | `Scripts/RefCounted/CardInstance.gd` | `Scripts/Resource/Card/R_carddata.gd`, `Scripts/CardData/AllCardData.gd`, `ExpeditionSystem/BattleSystem/CardSystem/Scripts/RuntimeCard.gd` | Carries `card_id`, `modifiers`, and `unique_id` outside active battle |
 | Static card data | `Scripts/Resource/Card/R_carddata.gd` | `Scripts/CardData/AllCardData.gd`, `Scripts/CardData/Cards/` | `CardData` resource type and templates |
 | Static weapon definitions / database | `Scripts/Resource/Weapon/R_weapondata.gd` | `Scripts/WeaponData/AllWeaponData.gd`, `Scripts/WeaponData/Weapons/` | id/name/description plus starting_combat_deck_card_ids / starting_reserve_deck_card_ids; testweapon 3001; initial selection in Scripts/NewGame.tres |
-| Card buffs | `ExpeditionSystem/BattleSystem/CardSystem/Scripts/CardBuff.gd` | `ExpeditionSystem/BattleSystem/CardSystem/Scripts/RuntimeCard.gd`, `ExpeditionSystem/BattleSystem/CardSystem/Scripts/CardManager.gd`, `ExpeditionSystem/BattleSystem/Scripts/BattleManager.gd` | Runtime modifiers only |
+| Card buffs | `ExpeditionSystem/BattleSystem/CardSystem/Scripts/CardBuff.gd` | `ExpeditionSystem/BattleSystem/CardSystem/Scripts/RuntimeCard.gd`, `ExpeditionSystem/BattleSystem/CardSystem/Scripts/CardManager.gd`, `ExpeditionSystem/BattleSystem/Scripts/BattleManager.gd` | Runtime modifiers on individual cards or pending with `BattleManager` for the next attack |
 | Enemy data | `Scripts/Resource/Enemy/R_EnemyData.gd` | `Scripts/Resource/Enemy/R_EnemyAction.gd`, `Scripts/EnemyData/AllEnemyData.gd`, `Scripts/EnemyData/EnemyDatas/` | Static enemy attributes and action pools |
 | Save infrastructure | `Scripts/SaveManager.gd` | `Scripts/RefCounted/SaveModule.gd`, `Scripts/RefCounted/PlayerCardSaveModule.gd` | Player containers and expedition_was_active only; no room/battle runtime checkpoint |
 | Persistent player data | `Scripts/PlayerSaveManager.gd` | `Scripts/RefCounted/WeaponInstance.gd`, `Scripts/RefCounted/CardContainer.gd`, `Scripts/RefCounted/PlayerCardSaveModule.gd` | get_current_weapon(), initialize_new_weapon(); get_expedition_deck() / validate_deck_handoff() remain persistent snapshot APIs; no direct expedition-container handoff |
@@ -124,7 +124,7 @@ Task 2 enemy Soul rewards: `Scripts/Resource/Enemy/R_EnemyData.gd` exports `soul
 | 任务 | 先看 / 最小文件组 | 需要扩大范围时才追入 | 定位注意事项 |
 | --- | --- | --- | --- |
 | 新增/修改基础伤害卡 | `Scripts/Resource/Card/R_carddata.gd`、`Scripts/CardData/Cards/`、`ExpeditionSystem/BattleSystem/CardSystem/Scripts/RuntimeCard.gd` | `Scripts/CardData/AllCardData.gd`；WeaponData 的两个 starting 数组 | 当前 7 模板；testweapon 3001 引用 5 Attack、2 Skill；已有存档不因新增模板补牌 |
-| 新卡牌效果 / Buff | `ExpeditionSystem/BattleSystem/CardSystem/Scripts/RuntimeCard.gd`、`ExpeditionSystem/Scripts/CombatAction.gd` | `ExpeditionSystem/BattleSystem/Scripts/BattleManager.gd`、`ExpeditionSystem/BattleSystem/CardSystem/Scripts/CardManager.gd`、`ExpeditionSystem/BattleSystem/CardSystem/Scripts/CardBuff.gd`；实体效果再看 EntityManager | 当前 create_action 只转伤害/可选盾；旧 effects 不执行，共享 Buff/计数时机待设计；资源金额按类型计算但统一扣 stamina |
+| 新卡牌效果 / Buff | `Scripts/Resource/Card/R_cardeffect.gd`、`Scripts/CardData/CardEffect/E_NextAttackDamage.gd`、`ExpeditionSystem/BattleSystem/CardSystem/Scripts/RuntimeCard.gd` | `ExpeditionSystem/Scripts/CombatAction.gd`、`ExpeditionSystem/BattleSystem/Scripts/BattleManager.gd`、`ExpeditionSystem/BattleSystem/CardSystem/Scripts/CardBuff.gd`；单卡 Buff 再看 CardManager | `create_action()` 调用 `CardEffect.append_to_action()`；`next_attack_buffs` 由 BattleManager 在行动结算时授予、消费及清理；牌面和出牌共用运行时费用与资源类型，Attack 支付 stamina（绿色），Skill / Power 支付 mana（蓝色） |
 | 新增/修改敌人及行动 | `Scripts/EnemyData/EnemyDatas/`、`Scripts/Resource/Enemy/R_EnemyData.gd`、`Scripts/Resource/Enemy/R_EnemyAction.gd` | `Scripts/EnemyData/AllEnemyData.gd`、`ExpeditionSystem/BattleSystem/CombatSystem/Scripts/EnemyAI.gd`、`ExpeditionSystem/BattleSystem/EntitySystem/Scripts/EntityManager.gd` | 行动为敌人 .tres 子资源；attack / 自身 shield 可消费，skill 为空；time_cost > 0、cooldown >= 0，人工检查权重/唯一 action_id |
 | 修改地图参数 / 房间 / 遭遇 | `ExpeditionSystem/WorldSystem/Scripts/test_mapblueprint.tres`、`Scripts/MapBlueprint.gd` | `ExpeditionSystem/WorldSystem/Scripts/WorldGenerator.gd`；房间外观从 `ExpeditionSystem/WorldSystem/RoomSystem/BattleRoom.tscn` 与 `Prefab/`；遭遇从 `ExpeditionSystem/WorldSystem/Scripts/WorldManager.gd` 与 RoomData | 当前单一房间场景，只有 INITIAL/NORMAL、单 enemy_id；Boss 配额需 level 2 模板，现无此模板；设施房不是已存在入口 |
 | 修改伤害结算 / 排期 / 时间 | `ExpeditionSystem/BattleSystem/EntitySystem/Scripts/CombatEntity.gd`、`ExpeditionSystem/BattleSystem/CombatSystem/Scripts/Timeline.gd` | `ExpeditionSystem/BattleSystem/EntitySystem/Scripts/EntityManager.gd`、`ExpeditionSystem/BattleSystem/Scripts/BattleManager.gd`、`ExpeditionSystem/Scripts/CombatAction.gd` | apply_attribute_impact / execute_action / receive_card / notify_action_finished；先核对 GAME_DESIGN 时机，不用 Tween 改逻辑时间 |
@@ -594,7 +594,7 @@ SaveManager
 | Path | Status | Reason / preferred route |
 | --- | --- | --- |
 | `ExpeditionSystem/BattleSystem/Scripts/BattleSaveModule.gd` | `[LEGACY]` | No active construction/registration chain; incompatible with Battle's optional Node slot. Remains inactive; use PlayerCardSaveModule only for current player-container persistence. |
-| `Scripts/CardData/CardEffect/` | `[LEGACY]` | Old `CardData -> CardEffect` execution path coexists with the battle `RuntimeCard -> CombatAction` path. Do not extend or delete it without an explicit migration task. |
+| `CardData.play()` / `CardEffect.execute()` | `[LEGACY]` | Old direct execution hook. The active battle path reads configured effects through `RuntimeCard.create_action()` and `CardEffect.append_to_action()`, as used by `E_NextAttackDamage.gd`. |
 | `ExpeditionSystem/WorldSystem/DebugFreeCamera.tscn` | `[DO NOT USE AS NEW ARCHITECTURE]` | Unreferenced by the saved current Expedition scene and points to missing `WorldSystem/Scripts/DebugFreeCamera.gd`. Use `PlayerVisual.tscn` plus `PlayerVisual/Scripts/DebugFreeCamera.gd`. |
 | `ExpeditionSystem/ExpeditionSystem.tscn4534689310.tmp` | `[TEMPORARY]` | Tracked editor recovery artifact with obsolete scene wiring. Use `ExpeditionSystem.tscn`. |
 | `ExpeditionSystem/BattleSystem/CardSystem/CardSystem.tscn58389123.tmp` | `[TEMPORARY]` | Tracked editor recovery artifact containing stale `res://Scene/Battle_Scene/...` paths. Use `CardSystem.tscn`. |
@@ -639,6 +639,7 @@ Card.tscn / Card_Interaction.gd
 -> CardManager.card_play_requested
 -> BattleManager._on_card_play_requested()
 -> Timeline.receive_card()
+-> RuntimeCard.create_action() -> CardEffect.append_to_action()
 ```
 
 卡牌悬停预览沿 `Card_Interaction.gd` → `CardLogic.hover_changed` → `PlayerHandDeck.card_hover_changed` → `CardManager.card_hover_changed` → `BattleManager` 传递当前 `RuntimeCard`；协调器把已排期行动的实例 ID 交给 `CombatHUD` 缩放现有图标。运行时卡牌属性更新由 `CardLogic.hovered_stats_updated` 触发同一路径刷新。
@@ -649,9 +650,11 @@ Card.tscn / Card_Interaction.gd
 Timeline.action_triggered
 -> BattleManager._on_timeline_action_triggered()
 -> register any in-flight confirmed card exit for this player action
+-> BattleManager._apply_next_attack_buffs()
 -> EntityManager.execute_action()
 -> CombatEntity
 -> AttributeSet / Attribute
+-> BattleManager retains action.next_attack_buffs if the battle continues
 -> BattleManager dispatches action.card_buffs once to CardManager
 -> ExpeditionManager -> WorldManager -> EnemyVisual / PlayerDamageFeedback
 -> card exit or removal -> PlayerHandDeck -> CardManager -> BattleManager
@@ -662,6 +665,8 @@ Timeline.action_triggered
 Battle 结束时：
 BattleManager -> Timeline.cancel_advancement()
 ```
+
+`BattleManager._refresh_hud()` 通过 `player_buffs` 提供每项待用增伤的 `buff_id`、`source_name`、`operation`、`amount` 与 `remaining_uses`。这些字段是快照值，可由 HUD 读取。卡牌配置使用 `Scripts/CardData/Cards/S_Chargeup.tres`、`S_Staggerstep.tres`、`Lethalsk.tres` 中的同一种效果子资源。
 
 ### Enemy action planning
 

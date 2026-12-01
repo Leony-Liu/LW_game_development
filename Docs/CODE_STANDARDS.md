@@ -1361,6 +1361,8 @@ New files SHOULD follow Godot's conventional naming style.
   Enum type         `PascalCase`         `BattleState`
   Enum member       `UPPER_SNAKE_CASE`   `VICTORY`
 
+CardEffect subclasses in `Scripts/CardData/CardEffect/` use `E_<PascalCaseEffectName>.gd` with a matching `class_name`, following `E_Priority` and `E_AddPoison`. Apply this convention to new effect scripts and keep existing filenames unless their rename is in scope.
+
 Existing files MUST NOT be mass-renamed merely to make naming consistent.
 
 Before renaming, inspect script references, scene references, resource paths, UID usage, and serialized data.
