@@ -2,8 +2,7 @@
 
 [ext_resource type="Script" uid="uid://dfvcst7pqedb7" path="res://Scripts/Resource/Card/R_cardeffect.gd" id="1_8q8i7"]
 [ext_resource type="Script" uid="uid://chyf28s5x8l2f" path="res://Scripts/Resource/Card/R_carddata.gd" id="2_mo3fo"]
-
-[ext_resource type="Script" path="res://Scripts/CardData/CardEffect/E_NextAttackDamage.gd" id="3_next_attack"]
+[ext_resource type="Script" uid="uid://copa0ri23fu3a" path="res://Scripts/CardData/CardEffect/E_NextAttackDamage.gd" id="3_next_attack"]
 
 [sub_resource type="Resource" id="Resource_next_attack_damage"]
 script = ExtResource("3_next_attack")

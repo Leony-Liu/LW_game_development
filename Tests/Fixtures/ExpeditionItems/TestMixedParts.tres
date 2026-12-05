@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="ExpeditionItemData" format=3]
+
+[ext_resource type="Script" path="res://Scripts/Resource/ExpeditionItem/R_ExpeditionItemData.gd" id="1_item"]
+
+[resource]
+script = ExtResource("1_item")
+id = 900001
+display_name = "测试用混合零件包"
+weight_grams = 1750
+wood_yield = 2
+iron_yield = 3
+steel_yield = 1
+drop_weight = 1
+source = &"test_fixture"
