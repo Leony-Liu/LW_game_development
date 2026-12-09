@@ -1,0 +1,50 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ExpeditionSystem/WorldSystem/RoomSystem/Scripts/ConversionStorageFacility.gd" id="1_storage"]
+
+[sub_resource type="StandardMaterial3D" id="BodyMaterial"]
+albedo_color = Color(0.24, 0.29, 0.31, 1)
+metallic = 0.45
+roughness = 0.7
+
+[sub_resource type="StandardMaterial3D" id="LidMaterial"]
+albedo_color = Color(0.47, 0.39, 0.26, 1)
+metallic = 0.35
+roughness = 0.62
+
+[sub_resource type="BoxMesh" id="BodyMesh"]
+material = SubResource("BodyMaterial")
+size = Vector3(0.9, 0.55, 0.56)
+
+[sub_resource type="BoxMesh" id="LidMesh"]
+material = SubResource("LidMaterial")
+size = Vector3(0.95, 0.1, 0.61)
+
+[sub_resource type="SphereShape3D" id="InteractionShape"]
+radius = 1.5
+
+[node name="ConversionStorageFacility" type="Node3D"]
+script = ExtResource("1_storage")
+
+[node name="Body" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.275, 0)
+mesh = SubResource("BodyMesh")
+
+[node name="Lid" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.6, 0)
+mesh = SubResource("LidMesh")
+
+[node name="InteractionArea" type="Area3D" parent="."]
+position = Vector3(0, 0.6, 0)
+collision_layer = 0
+monitorable = false
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="InteractionArea"]
+shape = SubResource("InteractionShape")
+
+[node name="Prompt" type="Label3D" parent="."]
+position = Vector3(0, 1.15, 0)
+visible = false
+billboard = 1
+text = "E - 转化储物箱"
+font_size = 28

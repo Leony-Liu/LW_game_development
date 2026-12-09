@@ -2,7 +2,7 @@
 ## 玩家控制归 PlayerVisual，持久数据归武器模型，保存切换归 GameManager。
 extends Node3D
 
-enum Modal { NONE, EXPEDITION, DECK_EDITOR, COMBAT_VIEW }
+enum Modal { NONE, EXPEDITION, DECK_EDITOR, PLAYER_MENU }
 
 @export var player_visual: PlayerVisualManager
 @export var entrance_area: Area3D
@@ -27,6 +27,7 @@ func _ready() -> void:
 	base_ui.expedition_confirmed.connect(_on_expedition_confirmed)
 	base_ui.modal_close_requested.connect(_close_modal)
 	base_ui.card_transfer_requested.connect(_on_card_transfer_requested)
+	base_ui.show_material_balances(PlayerSaveManager.get_material_balances())
 
 # 原生 Area3D 提供范围事实；只选择与真实玩家碰撞体重叠的最近设施。
 func _process(_delta: float) -> void:
@@ -38,28 +39,28 @@ func _input(event: InputEvent) -> void:
 		return
 	if event.is_action_pressed("toggle_weapon_deck_viewer"):
 		get_viewport().set_input_as_handled()
-		if _modal == Modal.COMBAT_VIEW:
+		if _modal == Modal.PLAYER_MENU:
 			_close_modal()
 		elif _modal == Modal.NONE:
-			_open_combat_view()
-	elif _modal == Modal.COMBAT_VIEW and event.is_action_pressed("ui_cancel"):
+			_open_player_menu()
+	elif _modal == Modal.PLAYER_MENU and event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
 		_close_modal()
 
-# 通过原权威入口获取当前武器，仅把实战牌组交给 UI。
-func _open_combat_view() -> void:
+# Tab 打开共享菜单，从基地当前武器取得只读实战牌组。
+func _open_player_menu() -> void:
 	if _modal != Modal.NONE:
 		return
 	var weapon: WeaponInstance = PlayerSaveManager.get_current_weapon() if PlayerSaveManager.ensure_loaded() else null
 	_previous_mode = player_visual.current_mode
 	_previous_mouse_mode = Input.mouse_mode
 	if not player_visual.change_mode("modal"):
-		push_error("[Base] 无法打开实战牌组：玩家控制锁定失败。")
+		push_error("[Base] 无法打开玩家菜单：玩家控制锁定失败。")
 		return
-	_modal = Modal.COMBAT_VIEW
+	_modal = Modal.PLAYER_MENU
 	_selected_area = null
 	var cards: Array[CardInstance] = weapon.combat_deck.get_cards() if weapon != null else []
-	base_ui.show_combat_view(cards)
+	base_ui.show_player_menu(cards)
 
 # 所有设施共用一个 E 入口；模态期间只处理关闭，不接收新设施交互。
 func _unhandled_input(event: InputEvent) -> void:

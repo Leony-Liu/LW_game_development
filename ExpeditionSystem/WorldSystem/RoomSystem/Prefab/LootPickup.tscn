@@ -1,0 +1,38 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ExpeditionSystem/WorldSystem/RoomSystem/Scripts/LootPickup.gd" id="1_pickup"]
+
+[sub_resource type="Gradient" id="Gradient_Placeholder"]
+colors = PackedColorArray(0.75, 0.79, 0.83, 1, 0.33, 0.41, 0.47, 1)
+
+[sub_resource type="GradientTexture2D" id="Texture_Placeholder"]
+gradient = SubResource("Gradient_Placeholder")
+width = 48
+height = 48
+
+[sub_resource type="SphereShape3D" id="Shape_Interaction"]
+radius = 1.5
+
+[node name="LootPickup" type="Node3D"]
+script = ExtResource("1_pickup")
+
+[node name="Visual" type="Sprite3D" parent="."]
+position = Vector3(0, 0.4, 0)
+pixel_size = 0.01
+billboard = 1
+texture = SubResource("Texture_Placeholder")
+
+[node name="InteractionArea" type="Area3D" parent="."]
+position = Vector3(0, 0.4, 0)
+collision_layer = 0
+monitorable = false
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="InteractionArea"]
+shape = SubResource("Shape_Interaction")
+
+[node name="Prompt" type="Label3D" parent="."]
+position = Vector3(0, 1, 0)
+visible = false
+billboard = 1
+text = "F - 拾取"
+font_size = 28

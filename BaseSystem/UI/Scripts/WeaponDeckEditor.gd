@@ -132,8 +132,8 @@ func _exit_tree() -> void:
 static func deck_id_for_type(deck_type: DeckType) -> String:
 	return "combat_deck" if deck_type == DeckType.COMBAT else "reserve_deck"
 
-# 只呈现传入的原实战卡牌引用，不接收备用牌组或武器所有权。
-func open_combat_view(combat_cards: Array[CardInstance]) -> void:
+# 只读展示实战牌组，嵌入玩家菜单时由外层管理关闭。
+func open_combat_view(combat_cards: Array[CardInstance], embedded: bool = false) -> void:
 	_release_context()
 	_begin_session(DisplayMode.COMBAT_VIEW)
 	_clear_cards(%CombatGrid)
@@ -146,11 +146,16 @@ func open_combat_view(combat_cards: Array[CardInstance]) -> void:
 	_show_missing_templates(missing_count)
 	visible = true
 	_queue_card_layout()
-	%CloseButton.grab_focus()
+	if embedded:
+		%CloseButton.hide()
+		$Window/Content/Help.text = "只读查看实战牌组"
+	else:
+		%CloseButton.grab_focus()
 
 # 在填充前设置模式，并使旧拖放载荷失效。
 func _begin_session(mode: DisplayMode) -> void:
 	display_mode = mode
+	%CloseButton.show()
 	session_id += 1
 	%CombatScroll.session_id = session_id
 	%ReserveScroll.session_id = session_id

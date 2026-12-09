@@ -1,4 +1,4 @@
-## 协调玩家武器数据的恢复、保存及应用级交接。
+## 协调玩家武器、远征承重与基地材料数据的恢复和保存。
 ## 武器与牌组归 WeaponInstance，新游戏选择由调用方配置。
 extends Node
 
@@ -8,6 +8,7 @@ const WeaponInstance = preload("res://Scripts/RefCounted/WeaponInstance.gd")
 var _module: PlayerCards
 var _registered: bool = false
 var _loaded: bool = false
+var _extraction_save_pending: bool = false
 
 # 数据库初始化后注册模块，不在此选择或创建初始武器。
 func _ready() -> void:
@@ -48,6 +49,15 @@ func initialize_new_weapon(weapon: WeaponInstance) -> bool:
 func get_current_weapon() -> WeaponInstance:
 	return _module.get_current_weapon()
 
+# 输出本次出发使用的承重数值，不暴露存档模块。
+func get_expedition_cargo_limits() -> Dictionary:
+	if not ensure_loaded():
+		return {}
+	return {
+		"carried_limit_grams": _module.carried_limit_grams,
+		"storage_limit_grams": _module.storage_limit_grams,
+	}
+
 # 保留持久牌组快照接口；远征初始化改由当前武器创建独立副本。
 func get_expedition_deck() -> Dictionary:
 	if not ensure_loaded() or not _module.can_save():
@@ -77,9 +87,23 @@ func validate_deck_handoff(received: Array[CardInstance]) -> bool:
 func was_expedition_active() -> bool:
 	return _module.expedition_was_active
 
+# 返回已提交的基地材料余额；读取失败以空字典表明。
+func get_material_balances() -> Dictionary:
+	return _module.get_material_balances() if ensure_loaded() else {}
+
+# 一次文件提交同时保存材料与结束标记，结束后发布或丢弃候选数据。
+func commit_extraction_materials(wood: int, iron: int, steel: int, gold: int) -> bool:
+	if _extraction_save_pending or not ensure_loaded() or not _module.stage_extraction_materials(wood, iron, steel, gold):
+		return false
+	_extraction_save_pending = true
+	var saved: bool = SaveManager.save_game()
+	_module.finish_extraction_materials(saved)
+	_extraction_save_pending = false
+	return saved
+
 # 保存失败时还原内存标记，不覆盖原文件。
 func save_with_expedition_marker(active: bool) -> bool:
-	if not ensure_loaded():
+	if _extraction_save_pending or not ensure_loaded():
 		return false
 	var previous := _module.expedition_was_active
 	_module.expedition_was_active = active

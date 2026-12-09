@@ -1,13 +1,20 @@
-## 管理当前地图、房间与探索状态，并向远征协调器上报遇敌事实。
+## 管理地图、房间与探索交互，并向远征协调器上报遇敌和交互意图。
 ## 不直接启动战斗，也不组装玩家或牌组数据。
 class_name WorldManager
 extends Node
+
+const LootPickup = preload("res://ExpeditionSystem/WorldSystem/RoomSystem/Scripts/LootPickup.gd")
+const LootPickupScene = preload("res://ExpeditionSystem/WorldSystem/RoomSystem/Prefab/LootPickup.tscn")
+const ConversionStorage = preload("res://ExpeditionSystem/WorldSystem/RoomSystem/Scripts/ConversionStorageFacility.gd")
 
 signal encounter_requested(room_data: RoomData, enemy_id: int)
 signal world_state_changed(previous_state: int, current_state: int)
 signal extraction_requested(room_data: RoomData, facility: Node3D)
 signal workbench_requested(room_data: RoomData, facility: Node3D)
+signal loot_pickup_requested(pickup: LootPickup)
+signal conversion_storage_requested(facility: ConversionStorage)
 signal expedition_map_updated(snapshot: Dictionary)
+signal initial_room_assembled
 
 enum WorldState {
 	INIT,             # 初始化生成阶段
@@ -42,6 +49,7 @@ var _modal_previous_mode: String = "explore"
 var _modal_previous_mouse_mode: int = Input.MOUSE_MODE_CAPTURED
 var _interaction_allowed := false
 var _active_interaction_ref: WeakRef
+var _active_loot_pickup: LootPickup
 
 
 # 初始化门事件监听并生成默认地图。
@@ -182,6 +190,18 @@ func is_extraction_context_valid(room: RoomData, facility: Node3D) -> bool:
 	)
 
 
+# 检查本次初始房箱子的归属与玩家实际范围，模态期间仍可复核。
+func is_conversion_storage_in_range(storage: ConversionStorage) -> bool:
+	if not is_instance_valid(storage) or not is_instance_valid(player_visual):
+		return false
+	var lift := get_current_extraction_facility()
+	if not is_instance_valid(lift) or lift.conversion_storage != storage or storage.get_parent() != lift:
+		return false
+	var data: RoomData = mapdata.get("rooms", {}).get(player_room_coords)
+	var room := room_set.get_room_instance(data)
+	return room != null and room.is_player_inside_entry() and storage.is_player_in_range(player_visual.player)
+
+
 # 保留撤离旧入口，统一进入 World 的目标仲裁。
 func update_extraction_interaction(allowed: bool) -> void:
 	update_interaction_targets(allowed)
@@ -190,6 +210,7 @@ func update_extraction_interaction(allowed: bool) -> void:
 func update_interaction_targets(allowed: bool) -> void:
 	_interaction_allowed = allowed
 	_clear_interaction_target()
+	_update_loot_pickup_target()
 	var facility := get_current_extraction_facility()
 	if is_instance_valid(_presented_extraction_facility) and _presented_extraction_facility != facility:
 		_presented_extraction_facility.configure_interaction(null, false)
@@ -212,6 +233,9 @@ func update_interaction_targets(allowed: bool) -> void:
 			candidates.append(door)
 	if facility != null and facility.is_player_in_range(player):
 		candidates.append(facility)
+	var storage := facility.conversion_storage as ConversionStorage if facility != null else null
+	if is_conversion_storage_in_range(storage):
+		candidates.append(storage)
 	var data: RoomData = mapdata.get("rooms", {}).get(player_room_coords)
 	var workbench := room_set.get_workbench_facility(data)
 	if _is_workbench_location_valid(data, workbench):
@@ -245,9 +269,18 @@ func _clear_interaction_target() -> void:
 		var player: CharacterBody3D = player_visual.player if is_instance_valid(player_visual) else null
 		previous.configure_interaction(player, false)
 
-# 复用 interact 动作；所有远征门与设施只由此消费一次 E。
+# 按探索动作分别派发 E 与 F，战斗期间保留 F 给战斗输入。
 func _unhandled_key_input(event: InputEvent) -> void:
-	if not event is InputEventKey or not event.is_action_pressed("interact", true):
+	if not event is InputEventKey:
+		return
+	if event.is_action_pressed("pickup_loot", true) and _interaction_allowed and can_interact_in_exploration():
+		get_viewport().set_input_as_handled()
+		if not event.echo:
+			_update_loot_pickup_target()
+			if is_pickup_context_valid(_active_loot_pickup):
+				_active_loot_pickup.request_interaction()
+		return
+	if not event.is_action_pressed("interact", true):
 		return
 	get_viewport().set_input_as_handled()
 	if event.echo:
@@ -256,8 +289,100 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	var target := get_active_interaction_target()
 	if target is Door:
 		target.request_interaction(player_visual.player)
+	elif target is ConversionStorage:
+		if is_conversion_storage_in_range(target):
+			conversion_storage_requested.emit(target)
 	elif target != null:
 		target.request_interaction()
+
+# 将掉落点挂到本地图的真实房间下，场景树负责随房清理。
+func place_loot_pickup(
+	room: RoomData, item_id: int, quantity: int, local_position: Vector3, visual_texture: Texture2D = null
+) -> LootPickup:
+	if room == null or not is_instance_valid(room_set) or mapdata.get("rooms", {}).get(room.room_position) != room:
+		return null
+	var room_instance := room_set.get_room_instance(room)
+	if room_instance == null or not room_instance.is_assembled or not room_instance.is_inside_tree():
+		return null
+	if item_id <= 0 or quantity <= 0 or not local_position.is_finite():
+		return null
+	var pickup := LootPickupScene.instantiate() as LootPickup
+	pickup.item_id = item_id
+	pickup.quantity = quantity
+	pickup.position = local_position
+	pickup.visual_texture = visual_texture
+	room_instance.add_child(pickup)
+	return pickup
+
+
+# 在初始房一次摆放多个独立拾取点，失败时撤下本次已摆放节点。
+func place_initial_room_loot(item_id: int, positions: Array[Vector3], texture: Texture2D) -> bool:
+	var room: RoomData = mapdata.get("rooms", {}).get(initial_room_coords)
+	var placed: Array[LootPickup] = []
+	for position in positions:
+		var pickup := place_loot_pickup(room, item_id, 1, position, texture)
+		if pickup == null:
+			for previous in placed:
+				previous.queue_free()
+			return false
+		placed.append(pickup)
+	return true
+
+
+# 使用物理入室状态找掉落点归属，避免穿门拾取相邻房间物品。
+func _get_occupied_pickup_room() -> BattleRoom:
+	if not _interaction_allowed or not can_interact_in_exploration() or not is_instance_valid(room_set):
+		return null
+	var data: RoomData = mapdata.get("rooms", {}).get(player_room_coords)
+	var room := room_set.get_room_instance(data)
+	return room if room != null and room.is_player_inside_entry() else null
+
+
+# F 独立选择最近掉落点；同一目标保留上次拾取失败提示。
+func _update_loot_pickup_target() -> void:
+	var room := _get_occupied_pickup_room()
+	var selected: LootPickup
+	var distance := INF
+	if room != null:
+		var player := player_visual.player
+		for child in room.get_children():
+			var pickup := child as LootPickup
+			if pickup == null or not pickup.is_player_in_range(player):
+				continue
+			var candidate_distance := pickup.global_position.distance_squared_to(player.global_position)
+			if candidate_distance < distance:
+				distance = candidate_distance
+				selected = pickup
+	_set_loot_pickup_target(selected)
+
+
+# 离开时撤下提示；首次选中时连接掉落点，无论它如何放进房间。
+func _set_loot_pickup_target(pickup: LootPickup) -> void:
+	if is_instance_valid(_active_loot_pickup) and _active_loot_pickup == pickup:
+		pickup.configure_interaction(player_visual.player, true)
+		return
+	if is_instance_valid(_active_loot_pickup) and _active_loot_pickup.is_inside_tree():
+		_active_loot_pickup.configure_interaction(null, false)
+	_active_loot_pickup = pickup
+	if pickup != null:
+		var handler := _on_loot_pickup_requested.bind(pickup)
+		if not pickup.interaction_requested.is_connected(handler):
+			pickup.interaction_requested.connect(handler)
+		pickup.configure_interaction(player_visual.player, true)
+
+
+# 复核 F 目标、房间归属及真实玩家范围后才允许业务处理。
+func is_pickup_context_valid(pickup: LootPickup) -> bool:
+	if not is_instance_valid(pickup) or pickup != _active_loot_pickup:
+		return false
+	var room := _get_occupied_pickup_room()
+	return room != null and pickup.get_parent() == room and pickup.is_player_in_range(player_visual.player)
+
+
+# 将有效拾取意图上报给远征，不在 World 中改库存。
+func _on_loot_pickup_requested(pickup: LootPickup) -> void:
+	if is_pickup_context_valid(pickup):
+		loot_pickup_requested.emit(pickup)
 
 # 工作台由物理占用房间和原房间索引校验，不使用开门预测坐标。
 func _is_workbench_location_valid(room: RoomData, facility: Node3D) -> bool:
@@ -279,6 +404,7 @@ func _on_workbench_requested(room: RoomData, facility: Node3D) -> void:
 func _exit_tree() -> void:
 	_interaction_allowed = false
 	_clear_interaction_target()
+	_set_loot_pickup_target(null)
 
 
 # 不把旧地图或越界设施的通知当作当前撤离请求。
@@ -356,6 +482,7 @@ func has_valid_encounter_approach(room_data: RoomData, enemy_id: int) -> bool:
 func init_map(blueprint: MapBlueprint = null) -> bool:
 	_interaction_allowed = false
 	_clear_interaction_target()
+	_set_loot_pickup_target(null)
 	print("WorldManager ： 地图初始化开始。")
 	_set_world_state(WorldState.INIT)
 	_reset_exploration_map()
@@ -404,6 +531,7 @@ func init_map(blueprint: MapBlueprint = null) -> bool:
 	if not enter_explore_mode():
 		return _abort_map_initialization("探索表现状态切换失败。")
 	_check_initial_room_occupancy(rooms[Vector2.ZERO])
+	initial_room_assembled.emit()
 	print("WorldManager ： 地图初始化完成，已进入 EXPLORE。")
 	return true
 

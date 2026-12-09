@@ -70,15 +70,22 @@ func start_expedition() -> bool:
 	return _save_and_transition(scene, true)
 
 
-# 应用只传递来源武器；远征数据模型自行创建独立副本。
+# 交接玩家武器和承重快照；远征负责创建独立运行时数据。
 func _prepare_expedition(scene: Node) -> bool:
 	var expedition := scene as ExpeditionSystem
 	if expedition == null:
 		push_error("[GameManager] 远征准备失败：场景根节点缺少 ExpeditionSystem Entry。")
 		return false
-	var result := expedition.initialize_player_data(ExpeditionInitializationRequest.new(PlayerSaveManager.get_current_weapon()))
+	var limits := PlayerSaveManager.get_expedition_cargo_limits()
+	if limits.is_empty():
+		push_error("[GameManager] 远征准备失败：无法读取玩家承重上限。")
+		return false
+	var request := ExpeditionInitializationRequest.new(
+		PlayerSaveManager.get_current_weapon(), limits["carried_limit_grams"], limits["storage_limit_grams"]
+	)
+	var result := expedition.initialize_player_data(request)
 	if not result.succeeded:
-		push_error("[GameManager] 远征准备失败：玩家武器独立副本初始化失败。")
+		push_error("[GameManager] 远征准备失败：远征玩家数据初始化失败。")
 		return false
 	if not expedition.death_confirmed.is_connected(_on_expedition_death_confirmed):
 		expedition.death_confirmed.connect(_on_expedition_death_confirmed)
@@ -87,6 +94,9 @@ func _prepare_expedition(scene: Node) -> bool:
 	var extraction_handler := _on_extraction_requested.bind(expedition)
 	if not expedition.extraction_requested.is_connected(extraction_handler):
 		expedition.extraction_requested.connect(extraction_handler)
+	var retry_handler := _on_extraction_return_retry_requested.bind(expedition)
+	if not expedition.extraction_return_retry_requested.is_connected(retry_handler):
+		expedition.extraction_return_retry_requested.connect(retry_handler)
 	return true
 
 
@@ -104,19 +114,58 @@ func return_to_base() -> bool:
 	return _return_to_base()
 
 
-# 缺少真实资源模型与转换数据时明确拒绝，不保存假结算或清除恢复标记。
+# 校验、准备基地、提交材料；保存成功后仅剩切场。
 func _on_extraction_requested(event: ExpeditionExtractionRequestedEvent, expedition: ExpeditionSystem) -> void:
-	if event == null or not is_instance_valid(expedition) or not expedition.is_extraction_pending(event.operation_id):
+	if event == null or not _can_process_extraction_event(expedition) or not expedition.is_extraction_pending(event.operation_id):
 		return
-	var scene := get_tree().current_scene
-	if _transition_in_progress or scene == null or scene.scene_file_path != EXPEDITION_SCENE_PATH or scene != expedition:
-		if not expedition.reject_extraction(ExpeditionExtractionRejectionRequest.new(event.operation_id, "撤离未提交：场景或应用转换状态已失效。")):
-			push_warning("[GameManager] 撤离失败通知已失效，保留当前终局状态。")
+	_transition_in_progress = true
+	var settlement := expedition.build_extraction_settlement(event.operation_id)
+	if not settlement.succeeded:
+		_reject_extraction_before_save(expedition, event.operation_id, settlement.failure_reason)
 		return
-	var reason := "撤离未完成：尚缺远征资源仓库、随身物资/魂、转换数据及长期资源结算存档。"
-	if not expedition.reject_extraction(ExpeditionExtractionRejectionRequest.new(event.operation_id, reason)):
+	var base := _instantiate_scene(BASE_SCENE_PATH)
+	if base == null:
+		_reject_extraction_before_save(expedition, event.operation_id, "撤离未完成：无法准备基地场景，请重试。")
 		return
-	push_error("[GameManager] %s 保留远征、武器牌组和恢复标记，不执行保存或返回。" % reason)
+	if not PlayerSaveManager.commit_extraction_materials(settlement.wood, settlement.iron, settlement.steel, settlement.gold):
+		base.free()
+		_reject_extraction_before_save(expedition, event.operation_id, "撤离未完成：材料结算保存失败，请重试。")
+		return
+	if not expedition.confirm_extraction_committed(event.operation_id):
+		push_error("[GameManager] 材料已保存，但远征终局确认失败。")
+	_return_after_extraction(expedition, event.operation_id, base)
+
+
+# 只处理当前远征；正在保存或切场的重入通知直接忽略。
+func _can_process_extraction_event(expedition: ExpeditionSystem) -> bool:
+	return (
+		not _transition_in_progress and is_instance_valid(expedition)
+		and get_tree().current_scene == expedition and expedition.scene_file_path == EXPEDITION_SCENE_PATH
+	)
+
+
+# 持久化之前拒绝时释放应用和远征门闩，保留箱内物品。
+func _reject_extraction_before_save(expedition: ExpeditionSystem, operation_id: int, reason: String) -> void:
+	_transition_in_progress = false
+	if not expedition.reject_extraction(ExpeditionExtractionRejectionRequest.new(operation_id, reason)):
+		push_warning("[GameManager] 撤离失败通知已失效，保留当前终局状态。")
+		return
+	push_warning("[GameManager] %s 随身与箱内物品均保留。" % reason)
+
+
+# 已提交的撤离只重新准备基地并切场，不走保存入口。
+func _on_extraction_return_retry_requested(event: ExpeditionExtractionRequestedEvent, expedition: ExpeditionSystem) -> void:
+	if event == null or not _can_process_extraction_event(expedition) or not expedition.is_extraction_return_pending(event.operation_id):
+		return
+	_return_after_extraction(expedition, event.operation_id, _instantiate_scene(BASE_SCENE_PATH))
+
+
+# 场景切换失败保留已入账状态，仅提供返回重试。
+func _return_after_extraction(expedition: ExpeditionSystem, operation_id: int, base: Node) -> void:
+	if base != null and _commit_transition(base):
+		return
+	_transition_in_progress = false
+	expedition.show_extraction_return_retry(operation_id)
 
 
 # 监听者处理返回请求并检查结果，失败时保留当前远征供恢复或重试。

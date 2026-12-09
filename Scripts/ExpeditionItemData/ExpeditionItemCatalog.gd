@@ -57,6 +57,8 @@ func _get_invalid_field(item: ItemDefinition) -> String:
 		return "iron_yield"
 	if item.steel_yield < 0:
 		return "steel_yield"
+	if item.gold_yield < 0:
+		return "gold_yield"
 	if item.drop_weight < 0:
 		return "drop_weight"
 	if String(item.source).strip_edges().is_empty():

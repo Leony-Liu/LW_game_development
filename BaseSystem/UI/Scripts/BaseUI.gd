@@ -1,4 +1,4 @@
-## 管理基地交互提示、远征确认和牌组窗口的显示。
+## 管理基地交互提示、远征确认、牌组编辑和玩家菜单的显示。
 ## 向 Base 上报用户意图，不访问玩家数据或应用流程。
 extends CanvasLayer
 
@@ -8,7 +8,12 @@ signal card_transfer_requested(source_id: String, uid: String)
 
 # 在 Base 接收交互前检查动态卡片场景，必需内容不可静默缺失。
 func validate_configuration() -> bool:
-	return get_node_or_null("%Prompt") != null and get_node_or_null("%ExpeditionConfirmation") != null and get_node_or_null("%DeckEditor") != null and %DeckEditor.card_scene != null
+	return (
+		get_node_or_null("%Prompt") != null and get_node_or_null("%ExpeditionConfirmation") != null
+		and get_node_or_null("%DeckEditor") != null and %DeckEditor.card_scene != null
+		and get_node_or_null("%PlayerMenu") != null and %PlayerMenu.validate_configuration()
+		and get_node_or_null("%MaterialBalances") != null
+	)
 
 # 连接独立 UI 模块，按钮不直接调用 GameManager。
 func _ready() -> void:
@@ -17,11 +22,21 @@ func _ready() -> void:
 	%ExpeditionConfirmation.close_requested.connect(modal_close_requested.emit)
 	%DeckEditor.close_requested.connect(modal_close_requested.emit)
 	%DeckEditor.transfer_requested.connect(card_transfer_requested.emit)
+	%PlayerMenu.close_requested.connect(modal_close_requested.emit)
 
 # 提示只有一个，由 Base 决定最近交互目标。
 func show_prompt(message: String) -> void:
 	%Prompt.text = message
 	%Prompt.visible = not message.is_empty()
+
+# 显示应用注入的长期余额，加载失败时明确提示。
+func show_material_balances(balances: Dictionary) -> void:
+	if balances.is_empty():
+		%MaterialBalances.text = "基地材料读取失败"
+		return
+	%MaterialBalances.text = "木材 %d    铁 %d    精钢 %d    黄金 %d" % [
+		balances["wood"], balances["iron"], balances["steel"], balances["gold"]
+	]
 
 # E 已由 Base 消费；确认只由独立按钮触发。
 func show_confirmation() -> void:
@@ -34,15 +49,16 @@ func show_editor(weapon: WeaponInstance) -> void:
 	show_prompt("")
 	%DeckEditor.open_for_edit(weapon)
 
-# Tab 复用同一个窗口实例，只接收实战牌组。
-func show_combat_view(cards: Array[CardInstance]) -> void:
+# 基地菜单的背包为空，武器页接收基地当前实战牌组。
+func show_player_menu(cards: Array[CardInstance]) -> void:
 	show_prompt("")
-	%DeckEditor.open_combat_view(cards)
+	%PlayerMenu.open_menu(cards, {})
 
 # 关闭所有模态表现，控制恢复仍由 Base 负责。
 func hide_modals() -> void:
 	%ExpeditionConfirmation.hide()
 	%DeckEditor.close_editor()
+	%PlayerMenu.close_menu()
 
 # 保存或初始化失败时保留确认窗口，允许取消或重试。
 func show_entry_failure() -> void:

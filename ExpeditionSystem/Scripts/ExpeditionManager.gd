@@ -6,22 +6,36 @@ extends Node
 const ExpeditionPlayerData = preload("res://Scripts/RefCounted/ExpeditionPlayerData.gd")
 const CardWorkbenchSession = preload("res://Scripts/RefCounted/CardWorkbenchSession.gd")
 const BattleEndedEvent = preload("res://ExpeditionSystem/BattleSystem/Scripts/BattleEndedEvent.gd")
+const LootPickup = preload("res://ExpeditionSystem/WorldSystem/RoomSystem/Scripts/LootPickup.gd")
+const LootCargo = preload("res://Scripts/RefCounted/ExpeditionLootCargo.gd")
+const ConversionStorage = preload("res://ExpeditionSystem/WorldSystem/RoomSystem/Scripts/ConversionStorageFacility.gd")
+const ExtractionSettlement = preload("res://ExpeditionSystem/Scripts/ExpeditionExtractionSettlement.gd")
+const TEST_GOBLET_DATA_PATH := "res://Tests/Fixtures/ExpeditionItems/GoldGoblet.tres"
+const TEST_GOBLET_ICON_PATH := "res://Arts/Props/GoldGoblet.png"
+const TEST_GOBLET_POSITIONS: Array[Vector3] = [
+	Vector3(-1.6, 0.1, 2.5), Vector3(-3.0, 0.1, 2.5), Vector3(-4.4, 0.1, 2.5),
+	Vector3(-1.6, 0.1, 4.1), Vector3(-3.0, 0.1, 4.1), Vector3(-4.4, 0.1, 4.1),
+]
 
 signal death_confirmed
 signal return_to_base_requested
 signal extraction_requested(operation_id: int)
+signal extraction_return_retry_requested(operation_id: int)
 signal soul_balance_changed(current_balance: int)
 
-enum TerminalState { ACTIVE, EXTRACTING, DEAD }
+enum TerminalState { ACTIVE, EXTRACTING, DEAD, EXTRACTED }
 var _terminal_state := TerminalState.ACTIVE
 var _extraction_operation_id := 0
 
 @export var world_manager: WorldManager
 @export var battle_manager: BattleManager
 @export var result_ui: ExpeditionResultUI
-@export var weapon_deck_editor: Control
+@export var player_menu: Control
+@export var conversion_storage_panel: Control
 @export var expedition_map: Control
 @export var card_workbench: Control
+@export var loot_catalog: ExpeditionItemCatalog
+@export var enable_test_goblets: bool = false
 
 @export_category("玩家战斗属性")
 @export var player_attributes_configured: bool = false
@@ -42,7 +56,12 @@ var _is_starting_battle := false
 var _result_pending := false
 var _deck_initialized := false
 var _expedition_player_data: ExpeditionPlayerData
-var _deck_viewer_open := false
+var _active_loot_catalog: ExpeditionItemCatalog
+var _test_goblet: ExpeditionItemData
+var _test_goblets_placed := false
+var _player_menu_open := false
+var _storage_panel_open := false
+var _storage_facility: ConversionStorage
 var _map_open := false
 var _workbench_open := false
 var _encounter_accepted := false
@@ -76,8 +95,10 @@ func _process(_delta: float) -> void:
 		_clear_encounter_state()
 	if _map_open and not _can_keep_map_open():
 		_close_expedition_map(false)
-	if _deck_viewer_open and not _can_keep_deck_viewer_open():
-		_close_deck_viewer(false)
+	if _player_menu_open and not _can_keep_exploration_modal():
+		_close_player_menu(false)
+	if _storage_panel_open and not _can_keep_storage_panel_open():
+		_close_storage_panel(_can_keep_exploration_modal())
 	if is_instance_valid(world_manager):
 		world_manager.update_interaction_targets(_can_begin_terminal_operation())
 
@@ -92,7 +113,8 @@ func request_extraction(room: RoomData, facility: Node3D) -> bool:
 		return false
 	_terminal_state = TerminalState.EXTRACTING
 	_close_expedition_map(false)
-	_close_deck_viewer(false)
+	_close_player_menu(false)
+	_close_storage_panel(false)
 	_extraction_operation_id += 1
 	world_manager.update_interaction_targets(false)
 	print("[ExpeditionManager] 撤离请求已接受，开始校验结算依赖。")
@@ -114,11 +136,66 @@ func reject_extraction(operation_id: int, reason: String) -> bool:
 func is_extraction_pending(operation_id: int) -> bool:
 	return _terminal_state == TerminalState.EXTRACTING and operation_id == _extraction_operation_id
 
+
+# 只按箱内数量汇总材料，在乘加前校验精度及存档上限。
+func build_extraction_settlement(operation_id: int) -> ExtractionSettlement:
+	if not is_extraction_pending(operation_id) or _expedition_player_data == null:
+		return ExtractionSettlement.new(operation_id, "撤离未完成：远征操作已失效。")
+	var cargo := _expedition_player_data.get_loot_cargo()
+	if cargo == null or _active_loot_catalog == null:
+		return ExtractionSettlement.new(operation_id, "撤离未完成：缺少储物箱或物品目录。")
+	var quantities: Dictionary = cargo.get_storage_snapshot()["quantities"]
+	var totals: Array[int] = [0, 0, 0, 0]
+	for item_id in quantities:
+		var item := _active_loot_catalog.get_item(item_id)
+		if item == null:
+			return ExtractionSettlement.new(operation_id, "撤离未完成：箱内物品 ID %d 缺少定义。" % item_id)
+		var quantity: int = quantities[item_id]
+		if quantity <= 0:
+			return ExtractionSettlement.new(operation_id, "撤离未完成：箱内物品 ID %d 的数量无效。" % item_id)
+		var yields: Array[int] = [item.wood_yield, item.iron_yield, item.steel_yield, item.gold_yield]
+		for index in totals.size():
+			@warning_ignore("integer_division")
+			var max_yield: int = (ExtractionSettlement.MAX_MATERIAL_COUNT - totals[index]) / quantity
+			if yields[index] < 0 or yields[index] > max_yield:
+				return ExtractionSettlement.new(operation_id, "撤离未完成：箱内物品 ID %d 的转化超出存档范围。" % item_id)
+			totals[index] += yields[index] * quantity
+	return ExtractionSettlement.new(operation_id, "", totals[0], totals[1], totals[2], totals[3])
+
+
+# 存档提交后锁定终局，当前实例只允许完成返回。
+func confirm_extraction_committed(operation_id: int) -> bool:
+	if not is_extraction_pending(operation_id):
+		return false
+	_terminal_state = TerminalState.EXTRACTED
+	return true
+
+
+# 查询同一操作是否已经结算、仍待切场。
+func is_extraction_return_pending(operation_id: int) -> bool:
+	return _terminal_state == TerminalState.EXTRACTED and operation_id == _extraction_operation_id
+
+
+# 切场失败时锁住探索输入，并显示只重试返回的按钮。
+func show_extraction_return_retry(operation_id: int) -> void:
+	if not is_extraction_return_pending(operation_id):
+		return
+	if not world_manager.is_exploration_modal_valid():
+		if not world_manager.begin_exploration_modal():
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	result_ui.show_extraction_return_retry()
+
+
+# 重试意图携带原撤离身份，由应用层重新准备基地。
+func _on_extraction_return_retry_pressed() -> void:
+	if is_extraction_return_pending(_extraction_operation_id):
+		extraction_return_retry_requested.emit(_extraction_operation_id)
+
 # 在焦点遍历前消费 Tab；关闭时不拦截其他系统的 Esc。
 func _input(event: InputEvent) -> void:
 	if owner == null or get_tree().current_scene != owner or (event is InputEventKey and event.echo):
 		return
-	if _workbench_open and (event.is_action_pressed("toggle_expedition_map") or event.is_action_pressed("toggle_weapon_deck_viewer")):
+	if (_workbench_open or _storage_panel_open) and (event.is_action_pressed("toggle_expedition_map") or event.is_action_pressed("toggle_weapon_deck_viewer")):
 		get_viewport().set_input_as_handled()
 		return
 	if event.is_action_pressed("toggle_expedition_map"):
@@ -129,17 +206,20 @@ func _input(event: InputEvent) -> void:
 			_open_expedition_map()
 	elif event.is_action_pressed("toggle_weapon_deck_viewer"):
 		get_viewport().set_input_as_handled()
-		if _deck_viewer_open:
-			_close_deck_viewer(true)
+		if _player_menu_open:
+			_close_player_menu(true)
 		elif _can_begin_terminal_operation() and not GameManager.is_scene_transition_pending():
-			_open_deck_viewer()
-	elif _deck_viewer_open and event.is_action_pressed("ui_cancel"):
+			_open_player_menu()
+	elif _player_menu_open and event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
-		_close_deck_viewer(true)
+		_close_player_menu(true)
+	elif _storage_panel_open and event.is_action_pressed("ui_cancel"):
+		get_viewport().set_input_as_handled()
+		_close_storage_panel(true)
 
 # M 只在既有探索资格满足且没有牌组模态时打开地图。
 func _open_expedition_map() -> void:
-	if _workbench_open or _map_open or _deck_viewer_open or not _can_begin_terminal_operation() or GameManager.is_scene_transition_pending():
+	if _workbench_open or _map_open or _player_menu_open or not _can_begin_terminal_operation() or GameManager.is_scene_transition_pending():
 		return
 	if not is_instance_valid(expedition_map):
 		push_error("[ExpeditionManager] 地图未打开：缺少 ExpeditionMap 场景引用。")
@@ -181,7 +261,7 @@ func _on_expedition_map_updated(snapshot: Dictionary) -> void:
 func open_workbench() -> bool:
 	if _workbench_open:
 		return _can_keep_workbench_open() and is_instance_valid(card_workbench) and card_workbench.has_valid_context()
-	if _map_open or _deck_viewer_open or not _can_begin_terminal_operation() or GameManager.is_scene_transition_pending():
+	if _map_open or _player_menu_open or not _can_begin_terminal_operation() or GameManager.is_scene_transition_pending():
 		return false
 	if not is_instance_valid(card_workbench) or get_workbench_session() == null:
 		push_error("[ExpeditionManager] 工作台未打开：缺少界面或业务会话。")
@@ -205,9 +285,28 @@ func _on_workbench_requested(room: RoomData, facility: Node3D) -> void:
 	if not open_workbench():
 		push_warning("[ExpeditionManager] 工作台请求未打开：当前远征或模态状态不允许。")
 
+# 入包成功才消耗地上批次；失败保留原位并提示玩家。
+func _on_loot_pickup_requested(pickup: LootPickup) -> void:
+	if not _can_begin_terminal_operation() or not world_manager.is_pickup_context_valid(pickup) or not pickup.is_claim_pending():
+		return
+	var cargo := _expedition_player_data.get_loot_cargo() if _expedition_player_data != null else null
+	if cargo == null:
+		pickup.show_status("随身容器不可用")
+		return
+	var result := cargo.try_add_loot(pickup.item_id, pickup.quantity)
+	match result:
+		LootCargo.Result.OK:
+			pickup.mark_claimed()
+		LootCargo.Result.CAPACITY_EXCEEDED:
+			pickup.show_status("随身承重不足")
+		LootCargo.Result.UNKNOWN_ITEM:
+			pickup.show_status("未知远征物品")
+		_:
+			pickup.show_status("当前无法拾取")
+
 # 共用现有探索模态有效性及战斗/场景门闩。
 func _can_keep_workbench_open() -> bool:
-	return _deck_initialized and _can_keep_deck_viewer_open()
+	return _deck_initialized and _can_keep_exploration_modal()
 
 # 手动关闭恢复打开前状态，自动关闭不覆盖新世界阶段的控制。
 func close_workbench(manual: bool = true) -> void:
@@ -220,20 +319,21 @@ func close_workbench(manual: bool = true) -> void:
 	if is_instance_valid(world_manager):
 		world_manager.end_exploration_modal(restore_controls)
 
-# 复用既有终局、遭遇及战斗门闩，只读传递远征 CardInstance。
-func _open_deck_viewer() -> void:
-	if _deck_viewer_open or not _can_begin_terminal_operation() or GameManager.is_scene_transition_pending():
+# 在探索中打开统一菜单，提供随身快照和只读实战牌组。
+func _open_player_menu() -> void:
+	if _player_menu_open or _map_open or not _can_begin_terminal_operation() or GameManager.is_scene_transition_pending():
 		return
-	if not is_instance_valid(weapon_deck_editor) or weapon_deck_editor.card_scene == null:
-		push_error("[ExpeditionManager] 实战牌组未打开：共享牌组 UI 配置缺失。")
+	var cargo := _expedition_player_data.get_loot_cargo()
+	if not is_instance_valid(player_menu) or not player_menu.validate_configuration() or cargo == null:
+		push_error("[ExpeditionManager] 玩家菜单未打开：界面或随身容器配置缺失。")
 		return
 	if not world_manager.begin_exploration_modal():
 		return
-	_deck_viewer_open = true
-	weapon_deck_editor.open_combat_view(get_player_deck())
+	_player_menu_open = true
+	player_menu.open_menu(get_player_deck(), _cargo_display(cargo.get_carried_snapshot(), true))
 
 # 模态期间允许维持窗口，但任何世界、战斗或场景冲突都会使其失效。
-func _can_keep_deck_viewer_open() -> bool:
+func _can_keep_exploration_modal() -> bool:
 	return (
 		is_inside_tree() and owner != null and get_tree().current_scene == owner
 		and not GameManager.is_scene_transition_pending()
@@ -244,21 +344,120 @@ func _can_keep_deck_viewer_open() -> bool:
 	)
 
 # 恢复资格必须在清理前确认；自动关闭绝不回写旧探索模式。
-func _close_deck_viewer(manual: bool = true) -> void:
-	if not _deck_viewer_open:
+func _close_player_menu(manual: bool = true) -> void:
+	if not _player_menu_open:
 		return
-	var restore_controls := manual and _can_keep_deck_viewer_open()
-	_deck_viewer_open = false
-	if is_instance_valid(weapon_deck_editor):
-		weapon_deck_editor.close_editor()
+	var restore_controls := manual and _can_keep_exploration_modal()
+	_player_menu_open = false
+	if is_instance_valid(player_menu):
+		player_menu.close_menu()
 	if is_instance_valid(world_manager):
 		world_manager.end_exploration_modal(restore_controls)
+
+# 仅由已选中的 E 目标打开，协调器提供两边的库存快照。
+func _on_conversion_storage_requested(facility: ConversionStorage) -> void:
+	if not _can_begin_terminal_operation() or GameManager.is_scene_transition_pending():
+		return
+	if world_manager.get_active_interaction_target() != facility or not world_manager.is_conversion_storage_in_range(facility):
+		return
+	var cargo := _expedition_player_data.get_loot_cargo()
+	if not is_instance_valid(conversion_storage_panel) or cargo == null:
+		push_error("[ExpeditionManager] 转化储物箱未打开：界面或远征容器缺失。")
+		return
+	if not world_manager.begin_exploration_modal():
+		return
+	_storage_facility = facility
+	_storage_panel_open = true
+	conversion_storage_panel.open_panel(
+		_cargo_display(cargo.get_carried_snapshot(), false), _cargo_display(cargo.get_storage_snapshot(), false)
+	)
+
+
+# 模态有效且玩家仍在同一初始房箱体范围内才可提交。
+func _can_keep_storage_panel_open() -> bool:
+	return (
+		_storage_panel_open and is_instance_valid(conversion_storage_panel)
+		and _can_keep_exploration_modal() and world_manager.is_conversion_storage_in_range(_storage_facility)
+	)
+
+
+# 清除实体和面板会话；只有仍可恢复的探索模态才交还控制。
+func _close_storage_panel(restore_requested: bool = true) -> void:
+	if not _storage_panel_open:
+		return
+	var restore_controls := restore_requested and _can_keep_exploration_modal()
+	_storage_panel_open = false
+	_storage_facility = null
+	if is_instance_valid(conversion_storage_panel):
+		conversion_storage_panel.close_panel()
+	if is_instance_valid(world_manager):
+		world_manager.end_exploration_modal(restore_controls)
+
+
+# 处理单件放下意图，身份由远征容器再次校验。
+func _on_deposit_instance_requested(instance_id: int) -> void:
+	if not _can_keep_storage_panel_open():
+		return
+	var cargo := _expedition_player_data.get_loot_cargo()
+	var result := cargo.try_deposit_instance(instance_id)
+	var message := "储物箱剩余承重不足。" if result == LootCargo.Result.CAPACITY_EXCEEDED else ""
+	_refresh_storage_panel(cargo, result, message)
+
+
+# 整批移动；空间不足时按原快照计算缺少的承重。
+func _on_deposit_all_requested() -> void:
+	if not _can_keep_storage_panel_open():
+		return
+	var cargo := _expedition_player_data.get_loot_cargo()
+	var result := cargo.try_deposit_all()
+	var message := ""
+	if result == LootCargo.Result.CAPACITY_EXCEEDED:
+		var carried := cargo.get_carried_snapshot()
+		var storage := cargo.get_storage_snapshot()
+		var shortage: int = carried["weight_grams"] - (storage["limit_grams"] - storage["weight_grams"])
+		message = "储物箱还差 %s kg 承重，未转移任何物品。" % String.num(shortage / 1000.0, 3).trim_suffix(".0")
+	_refresh_storage_panel(cargo, result, message)
+
+
+# 提交成功或失败后均以真实库存刷新面板。
+func _refresh_storage_panel(cargo: LootCargo, result: LootCargo.Result, message: String) -> void:
+	if result != LootCargo.Result.OK and message.is_empty():
+		message = "当前无法转移，请核对随身物品。"
+	conversion_storage_panel.refresh(
+		_cargo_display(cargo.get_carried_snapshot(), false), _cargo_display(cargo.get_storage_snapshot(), false), message
+	)
+
+
+# 由远征补齐物品定义，界面只接收按种类或实例排列的展示数据。
+func _cargo_display(snapshot: Dictionary, grouped: bool) -> Dictionary:
+	var rows: Array[Dictionary] = []
+	var entries: Dictionary = snapshot["quantities"] if grouped else snapshot["instances"]
+	for key in entries:
+		var item_id: int = key if grouped else entries[key]
+		var item := _active_loot_catalog.get_item(item_id)
+		if item == null:
+			push_error("[ExpeditionManager] 无法展示物品 ID %d：缺少物品定义。" % item_id)
+			continue
+		rows.append({
+			"instance_id": 0 if grouped else key,
+			"name": item.display_name,
+			"quantity": entries[key] if grouped else 1,
+			"weight_grams": item.weight_grams,
+			"wood_yield": item.wood_yield,
+			"iron_yield": item.iron_yield,
+			"steel_yield": item.steel_yield,
+			"gold_yield": item.gold_yield,
+			"icon": item.icon,
+		})
+	return {"items": rows, "weight_grams": snapshot["weight_grams"], "limit_grams": snapshot["limit_grams"]}
+
 
 # 离开场景时只清理会话，不重新启用即将退出的玩家。
 func _exit_tree() -> void:
 	close_workbench(false)
 	_close_expedition_map(false)
-	_close_deck_viewer(false)
+	_close_player_menu(false)
+	_close_storage_panel(false)
 	clear_player_data()
 
 
@@ -273,23 +472,62 @@ func _unhandled_input(event: InputEvent) -> void:
 		return_to_base_requested.emit()
 
 
-# 初始化只发布完整副本；替换或失败时先释放上次数据。
-func initialize_player_data(source: WeaponInstance, initial_soul: int = 0) -> bool:
+# 初始化武器和战利品容器；只发布完整的本次远征数据。
+func initialize_player_data(
+	source: WeaponInstance, carried_limit_grams: int, storage_limit_grams: int, initial_soul: int = 0
+) -> bool:
 	clear_player_data()
+	var run_catalog := _build_run_loot_catalog()
 	var data := ExpeditionPlayerData.new()
 	if not data.initialize_from_weapon(
 		source, initial_soul, Callable(AllCardData, "get_card_pool"),
-		player_max_hp, player_current_hp
+		player_max_hp, player_current_hp, run_catalog, carried_limit_grams, storage_limit_grams
 	):
 		push_error("[ExpeditionManager] 玩家数据初始化失败。")
+		_test_goblet = null
 		return false
 	_expedition_player_data = data
+	_active_loot_catalog = run_catalog
 	data.get_wallet().balance_changed.connect(_on_soul_balance_changed)
 	_deck_initialized = true
+	if is_node_ready():
+		_place_test_goblets()
 	var cards := get_player_deck()
 	var content_state := "CONFIGURED_EMPTY" if cards.is_empty() else "READY"
 	print("[ExpeditionManager] 玩家数据初始化完成：独立武器副本，内容状态 %s，战斗牌数量 %d。" % [content_state, cards.size()])
 	return true
+
+
+# 开发测试物品使用这趟远征自己的目录，保留正式目录资源。
+func _build_run_loot_catalog() -> ExpeditionItemCatalog:
+	if loot_catalog == null or not enable_test_goblets or not OS.is_debug_build():
+		return loot_catalog
+	var fixture := ResourceLoader.load(TEST_GOBLET_DATA_PATH) as ExpeditionItemData
+	if fixture == null:
+		push_warning("[ExpeditionManager] 无法加载黄金高脚杯测试资源。")
+		return loot_catalog
+	_test_goblet = fixture.duplicate() as ExpeditionItemData
+	if ResourceLoader.exists(TEST_GOBLET_ICON_PATH, "Texture2D"):
+		_test_goblet.icon = ResourceLoader.load(TEST_GOBLET_ICON_PATH, "Texture2D") as Texture2D
+	var catalog := ExpeditionItemCatalog.new()
+	catalog.entries.assign(loot_catalog.entries)
+	catalog.entries.append(_test_goblet)
+	return catalog
+
+
+# 新地图挂载了新的初始房，允许摆放一组新的测试掉落。
+func _on_initial_room_assembled() -> void:
+	_test_goblets_placed = false
+	_place_test_goblets()
+
+
+# 兼容应用切场前注入和编辑器直接打开远征后的注入。
+func _place_test_goblets() -> void:
+	if _test_goblet == null or _test_goblets_placed or not is_instance_valid(world_manager):
+		return
+	_test_goblets_placed = world_manager.place_initial_room_loot(_test_goblet.id, TEST_GOBLET_POSITIONS, _test_goblet.icon)
+	if not _test_goblets_placed:
+		push_warning("[ExpeditionManager] 黄金高脚杯测试掉落未完成摆放。")
 
 
 # 清理仅释放本次远征数据，不写入持久武器或存档。
@@ -297,8 +535,11 @@ func clear_player_data() -> void:
 	if is_instance_valid(world_manager):
 		world_manager.update_interaction_targets(false)
 	close_workbench(false)
+	_close_storage_panel(false)
 	_clear_encounter_state()
 	_deck_initialized = false
+	_active_loot_catalog = null
+	_test_goblet = null
 	if _expedition_player_data != null:
 		var wallet := _expedition_player_data.get_wallet()
 		if wallet != null and wallet.balance_changed.is_connected(_on_soul_balance_changed):
@@ -406,17 +647,26 @@ func _ready() -> void:
 	if not is_instance_valid(expedition_map):
 		push_error("[ExpeditionManager] 地图不可用：缺少 ExpeditionMap 引用。")
 	world_manager.expedition_map_updated.connect(_on_expedition_map_updated)
+	world_manager.initial_room_assembled.connect(_on_initial_room_assembled)
 	_on_expedition_map_updated(world_manager.get_expedition_map_snapshot())
-	if is_instance_valid(weapon_deck_editor):
-		weapon_deck_editor.close_requested.connect(_close_deck_viewer)
+	if is_instance_valid(player_menu):
+		player_menu.close_requested.connect(_close_player_menu)
 	else:
-		push_error("[ExpeditionManager] 实战牌组查看不可用：缺少共享 WeaponDeckEditor 引用。")
+		push_error("[ExpeditionManager] 玩家菜单不可用：缺少 PlayerMenu 引用。")
+	if is_instance_valid(conversion_storage_panel):
+		conversion_storage_panel.close_requested.connect(_close_storage_panel)
+		conversion_storage_panel.deposit_instance_requested.connect(_on_deposit_instance_requested)
+		conversion_storage_panel.deposit_all_requested.connect(_on_deposit_all_requested)
+	else:
+		push_error("[ExpeditionManager] 转化储物箱不可用：缺少 ConversionStoragePanel 引用。")
 	if not world_manager.encounter_requested.is_connected(_on_world_encounter_requested):
 		world_manager.encounter_requested.connect(_on_world_encounter_requested)
 	if not world_manager.world_state_changed.is_connected(_on_world_state_changed):
 		world_manager.world_state_changed.connect(_on_world_state_changed)
 	world_manager.extraction_requested.connect(request_extraction)
 	world_manager.workbench_requested.connect(_on_workbench_requested)
+	world_manager.loot_pickup_requested.connect(_on_loot_pickup_requested)
+	world_manager.conversion_storage_requested.connect(_on_conversion_storage_requested)
 	if not battle_manager.battle_ended.is_connected(_on_battle_ended):
 		battle_manager.battle_ended.connect(_on_battle_ended)
 	battle_manager.enemy_attack_started.connect(_on_enemy_attack_started)
@@ -425,15 +675,17 @@ func _ready() -> void:
 	battle_manager.battle_started.connect(_on_battle_started)
 	result_ui.victory_confirmed.connect(_on_victory_confirmed)
 	result_ui.restart_requested.connect(_on_restart_requested)
+	result_ui.extraction_return_retry_pressed.connect(_on_extraction_return_retry_pressed)
 	battle_manager.set_presentation_ready(false)
 
 
 # 接收有效遭遇事实，并在启动成功后接受原请求。
 func _on_world_encounter_requested(room_data: RoomData, enemy_id: int) -> void:
-	var interrupted_viewer := _deck_viewer_open or _map_open or _workbench_open
+	var interrupted_viewer := _player_menu_open or _map_open or _workbench_open or _storage_panel_open
 	close_workbench(false)
 	_close_expedition_map(false)
-	_close_deck_viewer(false)
+	_close_player_menu(false)
+	_close_storage_panel(false)
 	if _terminal_state != TerminalState.ACTIVE:
 		_reject_encounter(room_data, "远征正在撤离或已进入死亡终局。")
 		return
@@ -523,7 +775,8 @@ func _on_world_state_changed(_previous_state: int, current_state: int) -> void:
 	if current_state != WorldManager.WorldState.EXPLORE:
 		close_workbench(false)
 		_close_expedition_map(false)
-		_close_deck_viewer(false)
+		_close_player_menu(false)
+		_close_storage_panel(false)
 	var presentation_ready := current_state == WorldManager.WorldState.BATTLE
 	if not battle_manager.set_presentation_ready(presentation_ready):
 		push_error("ExpeditionManager: World 已进入 BATTLE，但 Battle 尚未激活。")
@@ -540,7 +793,8 @@ func _on_battle_ended(event: BattleEndedEvent) -> void:
 	world_manager.update_interaction_targets(false)
 	close_workbench(false)
 	_close_expedition_map(false)
-	_close_deck_viewer(false)
+	_close_player_menu(false)
+	_close_storage_panel(false)
 	var health_is_valid := event.player_current_hp > 0.0 if event.is_player_victory else event.player_current_hp == 0.0
 	if not health_is_valid or _expedition_player_data == null or not _expedition_player_data.commit_battle_health(event.player_current_hp):
 		push_error("[ExpeditionManager] 战后生命值提交失败：战斗结果缺少有效 HP 或远征数据。")
@@ -621,7 +875,8 @@ func _on_battle_started() -> void:
 	close_workbench(false)
 	_clear_encounter_state()
 	_close_expedition_map(false)
-	_close_deck_viewer(false)
+	_close_player_menu(false)
+	_close_storage_panel(false)
 	world_manager.cancel_combat_feedback()
 
 

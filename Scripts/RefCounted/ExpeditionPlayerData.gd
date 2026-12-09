@@ -1,4 +1,4 @@
-## 持有单次远征的生命值、独立武器、Soul 钱包与工作台会话。
+## 持有单次远征的生命值、独立武器、钱包、工作台会话与战利品容器。
 ## 不访问存档或场景，也不负责战斗与结算。
 class_name ExpeditionPlayerData
 extends RefCounted
@@ -6,18 +6,21 @@ extends RefCounted
 const ExpeditionWallet = preload("res://Scripts/RefCounted/ExpeditionWallet.gd")
 const CardWorkbenchSession = preload("res://Scripts/RefCounted/CardWorkbenchSession.gd")
 const CardOfferGenerator = preload("res://Scripts/RefCounted/CardOfferGenerator.gd")
+const LootCargo = preload("res://Scripts/RefCounted/ExpeditionLootCargo.gd")
 
 var _weapon_instance: WeaponInstance
 var _wallet: ExpeditionWallet
 var _workbench_session: CardWorkbenchSession
+var _loot_cargo: LootCargo
 var _max_hp: float = 0.0
 var _current_hp: float = 0.0
 
 
-# 完整复制成功后才发布新数据，失败时不保留旧远征副本。
+# 创建武器副本与空战利品容器，全部成功后才发布本次数据。
 func initialize_from_weapon(
 	source: WeaponInstance, initial_soul: int, pool_source: Callable,
-	initial_max_hp: float, initial_current_hp: float
+	initial_max_hp: float, initial_current_hp: float, loot_catalog: ExpeditionItemCatalog,
+	carried_limit_grams: int, storage_limit_grams: int
 ) -> bool:
 	clear()
 	if not is_finite(initial_max_hp) or not is_finite(initial_current_hp) or initial_current_hp <= 0.0 or initial_current_hp > initial_max_hp:
@@ -35,6 +38,11 @@ func initialize_from_weapon(
 	var weapon := source.clone()
 	if weapon == null:
 		return false
+	var cargo := LootCargo.new()
+	var cargo_result := cargo.initialize(loot_catalog, carried_limit_grams, storage_limit_grams)
+	if cargo_result != LootCargo.Result.OK:
+		push_error("[ExpeditionPlayerData] 初始化战利品容器失败：%s。" % LootCargo.Result.keys()[cargo_result])
+		return false
 	var wallet := ExpeditionWallet.new()
 	if not wallet.initialize(initial_soul):
 		return false
@@ -49,6 +57,7 @@ func initialize_from_weapon(
 	_weapon_instance = weapon
 	_wallet = wallet
 	_workbench_session = session
+	_loot_cargo = cargo
 	_max_hp = initial_max_hp
 	_current_hp = initial_current_hp
 	return true
@@ -82,6 +91,11 @@ func get_wallet() -> ExpeditionWallet:
 	return _wallet
 
 
+# 供远征内部协调战利品业务，随玩家数据生命周期释放。
+func get_loot_cargo() -> LootCargo:
+	return _loot_cargo
+
+
 # 提供远征拥有的武器，供远征系统检查或编辑完整双牌组。
 func get_weapon_instance() -> WeaponInstance:
 	return _weapon_instance
@@ -101,6 +115,7 @@ func get_reserve_deck() -> Array[CardInstance]:
 func clear() -> void:
 	_current_hp = 0.0
 	_max_hp = 0.0
+	_loot_cargo = null
 	var session := _workbench_session
 	_workbench_session = null
 	if session != null:

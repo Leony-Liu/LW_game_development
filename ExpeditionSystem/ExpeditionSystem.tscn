@@ -12,21 +12,26 @@
 [ext_resource type="PackedScene" uid="uid://ct4htxn1thykf" path="res://ExpeditionSystem/BattleSystem/BattleSystem.tscn" id="3_h5q8n"]
 [ext_resource type="PackedScene" uid="uid://c3jaitphg2byh" path="res://ExpeditionSystem/WorldSystem/RoomSystem/Prefab/Door.tscn" id="4_vrybq"]
 [ext_resource type="Script" uid="uid://7sgfq2eckdfg" path="res://ExpeditionSystem/UISystem/Scripts/ExpeditionResultUI.gd" id="5_result_ui"]
-[ext_resource type="PackedScene" path="res://BaseSystem/UI/WeaponDeckEditor.tscn" id="6_deck_editor"]
+[ext_resource type="PackedScene" path="res://BaseSystem/UI/PlayerMenu.tscn" id="6_player_menu"]
 [ext_resource type="PackedScene" path="res://ExpeditionSystem/UISystem/ExpeditionMap.tscn" id="7_map"]
 [ext_resource type="PackedScene" path="res://ExpeditionSystem/UISystem/CardWorkbench.tscn" id="8_workbench"]
+[ext_resource type="Resource" path="res://Scripts/ExpeditionItemData/ExpeditionItemCatalog.tres" id="9_loot_catalog"]
+[ext_resource type="PackedScene" path="res://ExpeditionSystem/UISystem/ConversionStoragePanel.tscn" id="10_storage_panel"]
 
 [node name="Expedition‌System" type="Node" unique_id=692706964]
 script = ExtResource("1_entry")
 
-[node name="ExpeditionManager" type="Node" parent="." unique_id=1711523906 node_paths=PackedStringArray("world_manager", "battle_manager", "result_ui", "weapon_deck_editor", "expedition_map", "card_workbench")]
+[node name="ExpeditionManager" type="Node" parent="." unique_id=1711523906 node_paths=PackedStringArray("world_manager", "battle_manager", "result_ui", "player_menu", "conversion_storage_panel", "expedition_map", "card_workbench")]
 script = ExtResource("1_2pn7p")
 world_manager = NodePath("../WorldSystem")
 battle_manager = NodePath("../BattleSystem")
 result_ui = NodePath("../UISystem")
-weapon_deck_editor = NodePath("../UISystem/DeckEditor")
+player_menu = NodePath("../UISystem/PlayerMenu")
+conversion_storage_panel = NodePath("../UISystem/ConversionStoragePanel")
 expedition_map = NodePath("../UISystem/ExpeditionMap")
 card_workbench = NodePath("../UISystem/CardWorkbench")
+loot_catalog = ExtResource("9_loot_catalog")
+enable_test_goblets = true
 player_attributes_configured = true
 player_entity_id = "player"
 player_entity_name = "player"
@@ -73,12 +78,14 @@ action_transition_delay = 0.5
 [node name="CombatHUD" parent="BattleSystem/UI" parent_id_path=PackedInt32Array(1786665297, 288347225) index="1" unique_id=241856801]
 visible = true
 
-[node name="UISystem" type="CanvasLayer" parent="." unique_id=1716876260 node_paths=PackedStringArray("victory_panel", "game_over_panel", "confirm_button", "restart_button")]
+[node name="UISystem" type="CanvasLayer" parent="." unique_id=1716876260 node_paths=PackedStringArray("victory_panel", "game_over_panel", "confirm_button", "restart_button", "extraction_retry_panel", "extraction_retry_button")]
 script = ExtResource("5_result_ui")
 victory_panel = NodePath("VictoryPanel")
 game_over_panel = NodePath("GameOverPanel")
 confirm_button = NodePath("VictoryPanel/CenterContainer/PanelContainer/VBoxContainer/ConfirmButton")
 restart_button = NodePath("GameOverPanel/CenterContainer/PanelContainer/VBoxContainer/RestartButton")
+extraction_retry_panel = NodePath("ExtractionRetryPanel")
+extraction_retry_button = NodePath("ExtractionRetryPanel/Center/Panel/Content/RetryButton")
 
 [node name="VictoryPanel" type="ColorRect" parent="UISystem" unique_id=262216113]
 visible = false
@@ -150,12 +157,54 @@ horizontal_alignment = 1
 layout_mode = 2
 text = "返回基地"
 
-[node name="DeckEditor" parent="UISystem" instance=ExtResource("6_deck_editor")]
-visible = false
+[node name="PlayerMenu" parent="UISystem" instance=ExtResource("6_player_menu")]
+
+[node name="ConversionStoragePanel" parent="UISystem" instance=ExtResource("10_storage_panel")]
 
 [node name="ExpeditionMap" parent="UISystem" instance=ExtResource("7_map")]
 
 [node name="CardWorkbench" parent="UISystem" instance=ExtResource("8_workbench")]
+
+[node name="ExtractionRetryPanel" type="ColorRect" parent="UISystem"]
+visible = false
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.023, 0.028, 0.035, 0.82)
+
+[node name="Center" type="CenterContainer" parent="UISystem/ExtractionRetryPanel"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Panel" type="PanelContainer" parent="UISystem/ExtractionRetryPanel/Center"]
+layout_mode = 2
+
+[node name="Content" type="VBoxContainer" parent="UISystem/ExtractionRetryPanel/Center/Panel"]
+custom_minimum_size = Vector2(375, 0)
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="Title" type="Label" parent="UISystem/ExtractionRetryPanel/Center/Panel/Content"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 24
+text = "撤离材料已结算"
+horizontal_alignment = 1
+
+[node name="Message" type="Label" parent="UISystem/ExtractionRetryPanel/Center/Panel/Content"]
+layout_mode = 2
+text = "暂时无法切换场景，请重试返回基地。"
+horizontal_alignment = 1
+
+[node name="RetryButton" type="Button" parent="UISystem/ExtractionRetryPanel/Center/Panel/Content"]
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+text = "重试返回基地"
 
 [editable path="WorldSystem/PlayerVisualRoot/PlayerVisual"]
 [editable path="BattleSystem"]

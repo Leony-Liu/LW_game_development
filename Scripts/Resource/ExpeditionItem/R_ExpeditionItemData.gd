@@ -7,11 +7,13 @@ extends Resource
 @export var id: int
 @export var display_name: String
 @export var weight_grams: int
+@export var icon: Texture2D
 
 @export_category("单件转化产出")
 @export var wood_yield: int
 @export var iron_yield: int
 @export var steel_yield: int
+@export var gold_yield: int
 
 @export_category("来源")
 @export var drop_weight: int

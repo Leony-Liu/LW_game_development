@@ -1,11 +1,15 @@
-## 远征初始化请求，只在同步调用期间借用玩家持有的来源武器。
-## 接收方必须复制武器与容器，不得保留或修改此引用。
+## 交接本次远征的承重上限和同步借用的玩家武器。
+## 接收方复制武器与容器，承重数值按本次出发时的快照使用。
 class_name ExpeditionInitializationRequest
 extends RefCounted
 
 var source_weapon: WeaponInstance
+var carried_limit_grams: int
+var storage_limit_grams: int
 
 
-# 保存只读借用引用，实际复制由远征数据模型完成。
-func _init(weapon: WeaponInstance) -> void:
+# 保存来源武器引用和两项承重；数据初始化由远征负责。
+func _init(weapon: WeaponInstance, carried_limit: int, storage_limit: int) -> void:
 	source_weapon = weapon
+	carried_limit_grams = carried_limit
+	storage_limit_grams = storage_limit

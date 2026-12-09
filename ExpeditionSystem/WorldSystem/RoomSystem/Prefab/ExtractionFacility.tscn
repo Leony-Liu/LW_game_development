@@ -3,6 +3,7 @@
 [ext_resource type="Script" uid="uid://cid2wca8ustub" path="res://ExpeditionSystem/WorldSystem/RoomSystem/Scripts/ExtractionFacility.gd" id="1_facility"]
 
 [ext_resource type="PackedScene" path="res://Arts/Props/Building/RuinedHall/lift_platform_painted.glb" id="Model"]
+[ext_resource type="PackedScene" path="res://ExpeditionSystem/WorldSystem/RoomSystem/Prefab/ConversionStorageFacility.tscn" id="3_storage"]
 
 [sub_resource type="BoxShape3D" id="DeckBox"]
 size = Vector3(2.6, 0.92, 2.46)
@@ -14,10 +15,11 @@ size = Vector3(0.4, 6.4, 0.5)
 resource_local_to_scene = true
 radius = 1.5
 
-[node name="ExtractionFacility" type="Node3D" unique_id=1434819917 node_paths=PackedStringArray("interaction_area", "prompt_label")]
+[node name="ExtractionFacility" type="Node3D" unique_id=1434819917 node_paths=PackedStringArray("interaction_area", "prompt_label", "conversion_storage")]
 script = ExtResource("1_facility")
 interaction_area = NodePath("InteractionArea")
 prompt_label = NodePath("Prompt")
+conversion_storage = NodePath("ConversionStorageFacility")
 
 [node name="Visuals" type="Node3D" parent="." unique_id=720776627]
 
@@ -53,3 +55,6 @@ text = "按 E 撤离"
 font_size = 28
 autowrap_mode = 3
 width = 560.0
+
+[node name="ConversionStorageFacility" parent="." instance=ExtResource("3_storage")]
+position = Vector3(1.85, 0, 1.1)

@@ -1,0 +1,244 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://BaseSystem/UI/Scripts/PlayerMenu.gd" id="1_menu"]
+[ext_resource type="PackedScene" path="res://BaseSystem/UI/WeaponDeckEditor.tscn" id="2_weapon"]
+
+[sub_resource type="StyleBoxFlat" id="Frame"]
+content_margin_left = 26.0
+content_margin_top = 22.0
+content_margin_right = 26.0
+content_margin_bottom = 22.0
+bg_color = Color(0.083, 0.094, 0.106, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.38, 0.35, 0.29, 1)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_left = 8
+corner_radius_bottom_right = 8
+
+[sub_resource type="StyleBoxFlat" id="Surface"]
+content_margin_left = 18.0
+content_margin_top = 16.0
+content_margin_right = 18.0
+content_margin_bottom = 16.0
+bg_color = Color(0.112, 0.126, 0.14, 1)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_left = 6
+corner_radius_bottom_right = 6
+
+[sub_resource type="Gradient" id="IconGradient"]
+colors = PackedColorArray(0.36, 0.4, 0.43, 1, 0.17, 0.21, 0.24, 1)
+
+[sub_resource type="GradientTexture2D" id="PlaceholderTexture"]
+gradient = SubResource("IconGradient")
+width = 36
+height = 36
+fill_from = Vector2(0, 0)
+fill_to = Vector2(1, 1)
+
+[node name="PlayerMenu" type="Control"]
+visible = false
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_menu")
+
+[node name="Dimmer" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+color = Color(0.023, 0.028, 0.035, 0.82)
+
+[node name="Frame" type="PanelContainer" parent="."]
+layout_mode = 1
+anchor_left = 0.045
+anchor_top = 0.075
+anchor_right = 0.955
+anchor_bottom = 0.925
+theme_override_styles/panel = SubResource("Frame")
+
+[node name="Content" type="VBoxContainer" parent="Frame"]
+layout_mode = 2
+theme_override_constants/separation = 18
+
+[node name="Header" type="HBoxContainer" parent="Frame/Content"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Spacer" type="Control" parent="Frame/Content/Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
+[node name="BackpackTab" type="Button" parent="Frame/Content/Header"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(138, 50)
+layout_mode = 2
+theme_override_font_sizes/font_size = 23
+toggle_mode = true
+text = "背包"
+
+[node name="WeaponTab" type="Button" parent="Frame/Content/Header"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(138, 50)
+layout_mode = 2
+theme_override_font_sizes/font_size = 23
+toggle_mode = true
+text = "武器"
+
+[node name="SpacerRight" type="Control" parent="Frame/Content/Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
+[node name="CloseButton" type="Button" parent="Frame/Content/Header"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(68, 42)
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "关闭"
+
+[node name="Divider" type="HSeparator" parent="Frame/Content"]
+layout_mode = 2
+
+[node name="Pages" type="Control" parent="Frame/Content"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="BackpackPage" type="HBoxContainer" parent="Frame/Content/Pages"]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+theme_override_constants/separation = 16
+
+[node name="Categories" type="VBoxContainer" parent="Frame/Content/Pages/BackpackPage"]
+custom_minimum_size = Vector2(135, 0)
+layout_mode = 2
+
+[node name="All" type="Button" parent="Frame/Content/Pages/BackpackPage/Categories"]
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+theme_override_font_sizes/font_size = 19
+toggle_mode = true
+button_pressed = true
+mouse_filter = 2
+focus_mode = 0
+text = "全部"
+
+[node name="Inventory" type="PanelContainer" parent="Frame/Content/Pages/BackpackPage"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_styles/panel = SubResource("Surface")
+
+[node name="Column" type="VBoxContainer" parent="Frame/Content/Pages/BackpackPage/Inventory"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="ItemsScroll" type="ScrollContainer" parent="Frame/Content/Pages/BackpackPage/Inventory/Column"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="LootGrid" type="GridContainer" parent="Frame/Content/Pages/BackpackPage/Inventory/Column/ItemsScroll"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/h_separation = 12
+theme_override_constants/v_separation = 12
+
+[node name="EmptyState" type="Label" parent="Frame/Content/Pages/BackpackPage/Inventory/Column"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_font_sizes/font_size = 22
+text = "没有随身物品"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Capacity" type="HBoxContainer" parent="Frame/Content/Pages/BackpackPage/Inventory/Column"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="WeightTitle" type="Label" parent="Frame/Content/Pages/BackpackPage/Inventory/Column/Capacity"]
+layout_mode = 2
+text = "随身承重"
+
+[node name="WeightBar" type="ProgressBar" parent="Frame/Content/Pages/BackpackPage/Inventory/Column/Capacity"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 8)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+show_percentage = false
+
+[node name="Weight" type="Label" parent="Frame/Content/Pages/BackpackPage/Inventory/Column/Capacity"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="Detail" type="PanelContainer" parent="Frame/Content/Pages/BackpackPage"]
+custom_minimum_size = Vector2(292, 0)
+layout_mode = 2
+theme_override_styles/panel = SubResource("Surface")
+
+[node name="DetailPrompt" type="Label" parent="Frame/Content/Pages/BackpackPage/Detail"]
+unique_name_in_owner = true
+layout_mode = 2
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="ItemDetails" type="VBoxContainer" parent="Frame/Content/Pages/BackpackPage/Detail"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 20
+
+[node name="Placeholder" type="TextureRect" parent="Frame/Content/Pages/BackpackPage/Detail/ItemDetails"]
+unique_name_in_owner = true
+visible = false
+texture = SubResource("PlaceholderTexture")
+
+[node name="ItemIcon" type="TextureRect" parent="Frame/Content/Pages/BackpackPage/Detail/ItemDetails"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(88, 88)
+layout_mode = 2
+size_flags_horizontal = 4
+mouse_filter = 2
+expand_mode = 1
+stretch_mode = 5
+
+[node name="ItemName" type="Label" parent="Frame/Content/Pages/BackpackPage/Detail/ItemDetails"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 24
+autowrap_mode = 3
+
+[node name="ItemFacts" type="Label" parent="Frame/Content/Pages/BackpackPage/Detail/ItemDetails"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+
+[node name="DetailDivider" type="HSeparator" parent="Frame/Content/Pages/BackpackPage/Detail/ItemDetails"]
+layout_mode = 2
+
+[node name="ItemYield" type="Label" parent="Frame/Content/Pages/BackpackPage/Detail/ItemDetails"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+
+[node name="WeaponView" parent="Frame/Content/Pages" instance=ExtResource("2_weapon")]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1

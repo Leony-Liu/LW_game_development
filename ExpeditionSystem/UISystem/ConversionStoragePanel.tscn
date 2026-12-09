@@ -1,0 +1,186 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ExpeditionSystem/UISystem/Scripts/ConversionStoragePanel.gd" id="1_panel"]
+
+[sub_resource type="StyleBoxFlat" id="Frame"]
+content_margin_left = 24.0
+content_margin_top = 20.0
+content_margin_right = 24.0
+content_margin_bottom = 20.0
+bg_color = Color(0.083, 0.094, 0.106, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.38, 0.35, 0.29, 1)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_left = 8
+corner_radius_bottom_right = 8
+
+[sub_resource type="StyleBoxFlat" id="Side"]
+content_margin_left = 18.0
+content_margin_top = 16.0
+content_margin_right = 18.0
+content_margin_bottom = 16.0
+bg_color = Color(0.112, 0.126, 0.14, 1)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_left = 6
+corner_radius_bottom_right = 6
+
+[node name="ConversionStoragePanel" type="Control"]
+visible = false
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_panel")
+
+[node name="Dimmer" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+color = Color(0.023, 0.028, 0.035, 0.82)
+
+[node name="Frame" type="PanelContainer" parent="."]
+layout_mode = 1
+anchor_left = 0.18
+anchor_top = 0.16
+anchor_right = 0.82
+anchor_bottom = 0.84
+theme_override_styles/panel = SubResource("Frame")
+
+[node name="Content" type="VBoxContainer" parent="Frame"]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="Header" type="HBoxContainer" parent="Frame/Content"]
+layout_mode = 2
+
+[node name="Title" type="Label" parent="Frame/Content/Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 25
+text = "转化储物箱"
+
+[node name="CloseButton" type="Button" parent="Frame/Content/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(70, 40)
+text = "关闭"
+
+[node name="Columns" type="HBoxContainer" parent="Frame/Content"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 18
+
+[node name="CarriedSide" type="PanelContainer" parent="Frame/Content/Columns"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_styles/panel = SubResource("Side")
+
+[node name="Body" type="VBoxContainer" parent="Frame/Content/Columns/CarriedSide"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 10
+
+[node name="Caption" type="HBoxContainer" parent="Frame/Content/Columns/CarriedSide/Body"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="Title" type="Label" parent="Frame/Content/Columns/CarriedSide/Body/Caption"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 20
+text = "随身容器"
+
+[node name="CarriedWeight" type="Label" parent="Frame/Content/Columns/CarriedSide/Body/Caption"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+
+[node name="Divider" type="HSeparator" parent="Frame/Content/Columns/CarriedSide/Body"]
+layout_mode = 2
+mouse_filter = 2
+
+[node name="CarriedScroll" type="ScrollContainer" parent="Frame/Content/Columns/CarriedSide/Body"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="CarriedRows" type="VBoxContainer" parent="Frame/Content/Columns/CarriedSide/Body/CarriedScroll"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 6
+
+[node name="StorageSide" type="PanelContainer" parent="Frame/Content/Columns"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_styles/panel = SubResource("Side")
+
+[node name="Body" type="VBoxContainer" parent="Frame/Content/Columns/StorageSide"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 10
+
+[node name="Caption" type="HBoxContainer" parent="Frame/Content/Columns/StorageSide/Body"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="Title" type="Label" parent="Frame/Content/Columns/StorageSide/Body/Caption"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 20
+text = "储物箱"
+
+[node name="StorageWeight" type="Label" parent="Frame/Content/Columns/StorageSide/Body/Caption"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+
+[node name="Divider" type="HSeparator" parent="Frame/Content/Columns/StorageSide/Body"]
+layout_mode = 2
+mouse_filter = 2
+
+[node name="StorageScroll" type="ScrollContainer" parent="Frame/Content/Columns/StorageSide/Body"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="StorageRows" type="VBoxContainer" parent="Frame/Content/Columns/StorageSide/Body/StorageScroll"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 1
+theme_override_constants/separation = 6
+
+[node name="Footer" type="HBoxContainer" parent="Frame/Content"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Status" type="Label" parent="Frame/Content/Footer"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 17
+theme_override_colors/font_color = Color(0.96, 0.78, 0.52, 1)
+autowrap_mode = 3
+
+[node name="DepositAll" type="Button" parent="Frame/Content/Footer"]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(140, 42)
+theme_override_font_sizes/font_size = 18
+text = "转移全部"

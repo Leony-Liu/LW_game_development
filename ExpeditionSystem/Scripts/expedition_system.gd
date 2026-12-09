@@ -3,9 +3,12 @@
 class_name ExpeditionSystem
 extends Node
 
+const ExtractionSettlement = preload("res://ExpeditionSystem/Scripts/ExpeditionExtractionSettlement.gd")
+
 signal death_confirmed
 signal return_to_base_requested
 signal extraction_requested(event: ExpeditionExtractionRequestedEvent)
+signal extraction_return_retry_requested(event: ExpeditionExtractionRequestedEvent)
 
 var _expedition_manager: ExpeditionManager
 
@@ -28,6 +31,8 @@ func _ready() -> void:
 		_expedition_manager.return_to_base_requested.connect(_on_return_to_base_requested)
 	if not _expedition_manager.extraction_requested.is_connected(_on_extraction_requested):
 		_expedition_manager.extraction_requested.connect(_on_extraction_requested)
+	if not _expedition_manager.extraction_return_retry_requested.is_connected(_on_extraction_return_retry_requested):
+		_expedition_manager.extraction_return_retry_requested.connect(_on_extraction_return_retry_requested)
 
 
 # 释放缓存，不跨场景生命周期持有内部节点。
@@ -35,12 +40,14 @@ func _exit_tree() -> void:
 	_expedition_manager = null
 
 
-# 验证来源后委托 Manager 复制远征独立数据。
+# 验证请求后委托 Manager 初始化武器和本次承重。
 func initialize_player_data(request: ExpeditionInitializationRequest) -> ExpeditionInitializationResult:
-	if request == null or request.source_weapon == null or not _ensure_manager():
+	if request == null or request.source_weapon == null or request.carried_limit_grams <= 0 or request.storage_limit_grams <= 0 or not _ensure_manager():
 		push_error("[ExpeditionSystem] 玩家数据初始化失败：请求或内部 Manager 无效。")
 		return ExpeditionInitializationResult.new(false)
-	return ExpeditionInitializationResult.new(_expedition_manager.initialize_player_data(request.source_weapon))
+	return ExpeditionInitializationResult.new(_expedition_manager.initialize_player_data(
+		request.source_weapon, request.carried_limit_grams, request.storage_limit_grams
+	))
 
 
 # 保持原有调试与探索门闩由 Manager 判定。
@@ -56,6 +63,29 @@ func is_extraction_pending(operation_id: int) -> bool:
 # 将拒绝请求交给 Manager 的原有终局门闩。
 func reject_extraction(request: ExpeditionExtractionRejectionRequest) -> bool:
 	return request != null and _ensure_manager() and _expedition_manager.reject_extraction(request.operation_id, request.reason)
+
+
+# 提供箱内结算结果，应用层无需读取远征内部容器。
+func build_extraction_settlement(operation_id: int) -> ExtractionSettlement:
+	if not _ensure_manager():
+		return ExtractionSettlement.new(operation_id, "撤离未完成：远征数据不可用。")
+	return _expedition_manager.build_extraction_settlement(operation_id)
+
+
+# 通知远征该撤离操作已完成文件提交。
+func confirm_extraction_committed(operation_id: int) -> bool:
+	return _ensure_manager() and _expedition_manager.confirm_extraction_committed(operation_id)
+
+
+# 应用只允许已提交的撤离操作进入返回重试。
+func is_extraction_return_pending(operation_id: int) -> bool:
+	return _ensure_manager() and _expedition_manager.is_extraction_return_pending(operation_id)
+
+
+# 委托远征展示返回重试，无需应用持有 UI 引用。
+func show_extraction_return_retry(operation_id: int) -> void:
+	if _ensure_manager():
+		_expedition_manager.show_extraction_return_retry(operation_id)
 
 
 # 直接 Editor 初始化失败时停止探索并清理远征数据；可重复调用。
@@ -77,3 +107,8 @@ func _on_return_to_base_requested() -> void:
 # 保留撤离操作身份并包装为公开 Event。
 func _on_extraction_requested(operation_id: int) -> void:
 	extraction_requested.emit(ExpeditionExtractionRequestedEvent.new(operation_id))
+
+
+# 转发已结算操作的返回意图，不触发新的材料结算。
+func _on_extraction_return_retry_requested(operation_id: int) -> void:
+	extraction_return_retry_requested.emit(ExpeditionExtractionRequestedEvent.new(operation_id))

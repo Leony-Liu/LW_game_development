@@ -8,6 +8,7 @@ signal interaction_requested
 @export var interaction_area: Area3D
 @export var prompt_label: Label3D
 @export var prompt_text: String = "按 E 撤离"
+@export var conversion_storage: Node3D
 
 var _player: CharacterBody3D
 var _interaction_enabled := false
