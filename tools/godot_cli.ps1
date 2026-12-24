@@ -1,4 +1,4 @@
-﻿# Canonical Godot CLI wrapper for the Codex workspace.
+﻿# Canonical Godot CLI wrapper for this project.
 #
 # Goals:
 # - Use Godot 4.7.2 for this workspace, independent of PATH.
@@ -82,7 +82,38 @@ function Resolve-GodotExecutable {
 $GodotExe = Resolve-GodotExecutable
 $UsingConsoleExe = [System.IO.Path]::GetFileName($GodotExe) -match '(?i)console'
 
-# Isolated runtime/editor/temp directories for automated Codex runs.
+# Check packaged Windows builds without booting a second engine or capturing pipes.
+$FileVersion = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($GodotExe).FileVersion
+if ($FileVersion -and $FileVersion -notmatch ('^' + [regex]::Escape($RequiredVersionPrefix) + '(\.|$)')) {
+    throw "Expected Godot $RequiredVersionPrefix, got '$FileVersion' from $GodotExe."
+}
+
+# Forward a standalone console query without creating runtime directories.
+if ($UsingConsoleExe -and $null -ne $GodotArgs -and $GodotArgs.Count -eq 1 -and $GodotArgs[0] -ceq "--version") {
+    $Probe = New-Object System.Diagnostics.Process
+    $Probe.StartInfo.FileName = $GodotExe
+    $Probe.StartInfo.Arguments = "--version"
+    $Probe.StartInfo.WorkingDirectory = $ProjectRoot
+    $Probe.StartInfo.UseShellExecute = $false
+    $Probe.StartInfo.CreateNoWindow = $true
+    try {
+        if (-not $Probe.Start()) { throw "Unable to start Godot version check." }
+        Write-Verbose "Godot version check PID: $($Probe.Id)"
+        if (-not $Probe.WaitForExit(30000)) {
+            $Probe.Kill()
+            $Probe.WaitForExit()
+            throw "Godot version check timed out."
+        }
+        $global:LASTEXITCODE = $Probe.ExitCode
+        if ($Probe.ExitCode -ne 0) { throw "Godot exited with code $($Probe.ExitCode)." }
+    }
+    finally {
+        $Probe.Dispose()
+    }
+    return
+}
+
+# Isolated runtime/editor/temp directories for automated runs.
 $RoamingDir = Join-Path $RuntimeRoot "AppData\Roaming"
 $LocalDir   = Join-Path $RuntimeRoot "AppData\Local"
 $TempDir    = Join-Path $RuntimeRoot "Temp"
@@ -116,7 +147,7 @@ try {
     try {
         Write-Host "[godot_cli] Godot: $GodotExe"
         Write-Verbose "Project root: $ProjectRoot"
-        Write-Verbose "Codex runtime: $RuntimeRoot"
+        Write-Verbose "Automation runtime: $RuntimeRoot"
 
         $GodotExitCode = 0
 

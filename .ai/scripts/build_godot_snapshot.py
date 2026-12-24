@@ -3,7 +3,7 @@
 """
 build_godot_snapshot.py
 
-为网页端大模型生成 Godot 项目的“源码快照” Markdown 文件。
+为离线交接生成 Godot 项目的“源码快照” Markdown 文件。
 
 特点：
 - 不读取 .godot / .git 等缓存目录
@@ -11,21 +11,11 @@ build_godot_snapshot.py
 - 完整收集常见 Godot 源码 / 场景 / Resource / 配置 / 数据文本
 - 每个文本文件都有明确边界、行号、大小与 SHA-256
 - 自动附带 Git 分支、提交、status、最近提交
-- 默认排除 AI 文档，避免以后出现“快照把快照自己再次打包”的递归
+- 排除 AGENTS.md 及历史快照，避免以后出现“快照把快照自己再次打包”的递归
 - 无第三方依赖，Windows / macOS / Linux 都可运行
 
-最简单用法：
-    在项目根目录运行（也支持从其他工作目录通过脚本绝对路径运行）：
-       python .ai/scripts/build_godot_snapshot.py
-
-指定项目目录：
-    python .ai/scripts/build_godot_snapshot.py "D:\\Game project\\Godot\\LW_game_development"
-
-指定输出文件：
-    python .ai/scripts/build_godot_snapshot.py --output .ai/generated/custom_snapshot.md
-
-取消单文件大小限制：
-    python .ai/scripts/build_godot_snapshot.py --max-file-mb 0
+临时交接示例（将 TASK_ID 换成本次任务目录，拒绝覆盖已有文件）：
+    python .ai/scripts/build_godot_snapshot.py -o .ai/tmp/TASK_ID/source.md
 """
 
 from __future__ import annotations
@@ -483,7 +473,9 @@ def build_snapshot(
     )
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text("".join(parts), encoding="utf-8")
+    # 独占创建，避免并发生成覆盖已有快照。
+    with output_path.open("x", encoding="utf-8") as output:
+        output.writelines(parts)
 
     return included_count, skipped_count, total_included_bytes
 
@@ -552,6 +544,10 @@ def main() -> int:
     else:
         output_path = (root / output_arg).resolve()
 
+    if output_path.exists():
+        print(f"[ERROR] 目标已存在，拒绝覆盖：{output_path}", file=sys.stderr)
+        return 1
+
     if args.max_file_mb < 0:
         print("[ERROR] --max-file-mb 不能小于 0。", file=sys.stderr)
         return 2
@@ -562,12 +558,16 @@ def main() -> int:
     print(f"[INFO] Output  : {output_path}")
     print("[INFO] Scanning...")
 
-    included, skipped, source_bytes = build_snapshot(
-        root=root,
-        output_path=output_path,
-        max_file_bytes=max_file_bytes,
-        line_numbers=not args.no_line_numbers,
-    )
+    try:
+        included, skipped, source_bytes = build_snapshot(
+            root=root,
+            output_path=output_path,
+            max_file_bytes=max_file_bytes,
+            line_numbers=not args.no_line_numbers,
+        )
+    except OSError as exc:
+        print(f"[ERROR] 快照写入失败，已有目标不会被覆盖：{exc}", file=sys.stderr)
+        return 1
 
     print()
     print("[OK] Snapshot generated.")

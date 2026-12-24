@@ -2,7 +2,6 @@
 ## 先完成玩家数据保存，再提交场景切换；不保存远征运行时状态。
 extends Node
 
-const WeaponInstance = preload("res://Scripts/RefCounted/WeaponInstance.gd")
 const BASE_SCENE_PATH: String = "res://BaseSystem/Base.tscn"
 const EXPEDITION_SCENE_PATH: String = "res://ExpeditionSystem/ExpeditionSystem.tscn"
 @export var new_game_config: Resource = preload("res://Scripts/NewGame.tres")
@@ -24,34 +23,23 @@ func _bootstrap_direct_expedition() -> void:
 	var scene := get_tree().current_scene
 	if scene == null or scene.scene_file_path != EXPEDITION_SCENE_PATH:
 		return
-	if not _ensure_player_weapon() or not _prepare_expedition(scene) or not PlayerSaveManager.save_with_expedition_marker(true):
+	if not _open_profile() or not _prepare_expedition(scene) or not PlayerLoadoutSystem.save_with_expedition_marker(true):
 		push_error("[GameManager] 直接远征初始化失败；保留原存档并停用探索。")
 		var expedition := scene as ExpeditionSystem
 		if expedition != null:
 			expedition.abort_failed_initialization()
 
 
-# 新游戏选择属于应用配置，既有武器绝不按起始数组重置。
-func _ensure_player_weapon() -> bool:
-	if not PlayerSaveManager.ensure_loaded():
-		return false
-	if PlayerSaveManager.get_current_weapon() != null:
-		return true
-	if new_game_config == null:
-		push_error("[GameManager] 缺少必需的新游戏配置。")
-		return false
-	var weapon := AllWeaponData.get_weapon(new_game_config.initial_weapon_id)
-	if weapon == null:
-		push_error("[GameManager] 新游戏武器 ID %d 无法解析。" % new_game_config.initial_weapon_id)
-		return false
-	return PlayerSaveManager.initialize_new_weapon(WeaponInstance.create_starting(weapon, AllCardData.get_cards()))
+# 只有首次建档使用起始配置；已存空装备也允许进基地。
+func _open_profile() -> bool:
+	return PlayerLoadoutSystem.open_profile(new_game_config as NewGameConfig)
 
 
 # 正常进入基地，中断恢复则直接进入全新远征。
 func start_game() -> bool:
-	if _transition_in_progress or not _ensure_player_weapon():
+	if _transition_in_progress or not _open_profile():
 		return false
-	if PlayerSaveManager.was_expedition_active():
+	if PlayerLoadoutSystem.was_expedition_active():
 		return start_expedition()
 	var scene := _instantiate_scene(BASE_SCENE_PATH)
 	return scene != null and _commit_transition(scene)
@@ -59,7 +47,7 @@ func start_game() -> bool:
 
 # 基地设施确认与中断恢复共用保存感知的远征入口。
 func start_expedition() -> bool:
-	if _transition_in_progress or not _ensure_player_weapon():
+	if _transition_in_progress or not _open_profile():
 		return false
 	var scene := _instantiate_scene(EXPEDITION_SCENE_PATH)
 	if scene == null:
@@ -76,13 +64,10 @@ func _prepare_expedition(scene: Node) -> bool:
 	if expedition == null:
 		push_error("[GameManager] 远征准备失败：场景根节点缺少 ExpeditionSystem Entry。")
 		return false
-	var limits := PlayerSaveManager.get_expedition_cargo_limits()
-	if limits.is_empty():
-		push_error("[GameManager] 远征准备失败：无法读取玩家承重上限。")
+	var request := PlayerLoadoutSystem.prepare_expedition()
+	if request == null:
+		push_error("[GameManager] 缺少有效出征装备或玩家数据。")
 		return false
-	var request := ExpeditionInitializationRequest.new(
-		PlayerSaveManager.get_current_weapon(), limits["carried_limit_grams"], limits["storage_limit_grams"]
-	)
 	var result := expedition.initialize_player_data(request)
 	if not result.succeeded:
 		push_error("[GameManager] 远征准备失败：远征玩家数据初始化失败。")
@@ -127,7 +112,7 @@ func _on_extraction_requested(event: ExpeditionExtractionRequestedEvent, expedit
 	if base == null:
 		_reject_extraction_before_save(expedition, event.operation_id, "撤离未完成：无法准备基地场景，请重试。")
 		return
-	if not PlayerSaveManager.commit_extraction_materials(settlement.wood, settlement.iron, settlement.steel, settlement.gold):
+	if not PlayerLoadoutSystem.commit_extraction(settlement):
 		base.free()
 		_reject_extraction_before_save(expedition, event.operation_id, "撤离未完成：材料结算保存失败，请重试。")
 		return
@@ -199,14 +184,14 @@ func _instantiate_scene(path: String) -> Node:
 
 # 只在保存成功后提交；切换失败则持久化回滚原标记。
 func _save_and_transition(scene: Node, active: bool) -> bool:
-	var previous := PlayerSaveManager.was_expedition_active()
-	if not PlayerSaveManager.save_with_expedition_marker(active):
+	var previous := PlayerLoadoutSystem.was_expedition_active()
+	if not PlayerLoadoutSystem.save_with_expedition_marker(active):
 		push_error("[GameManager] 场景切换取消：玩家数据保存失败。")
 		scene.free()
 		return false
 	if _commit_transition(scene):
 		return true
-	if not PlayerSaveManager.save_with_expedition_marker(previous):
+	if not PlayerLoadoutSystem.save_with_expedition_marker(previous):
 		push_error("[GameManager] 场景未切换且恢复标记回滚写入失败；停止流程，请修复存储后重试。")
 	return false
 

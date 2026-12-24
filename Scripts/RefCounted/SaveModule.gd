@@ -1,3 +1,5 @@
+## 存档模块的公共适配契约，不持有文件句柄。
+## 业务模块显式声明支持的范围、版本和只读校验。
 class_name SaveModule
 extends RefCounted
 
@@ -27,3 +29,15 @@ func can_save() -> bool:
 # 当玩家退回主菜单（卸载存档）时，SaveManager 会统一调用此方法清空本模块在内存中的数据，防止前一个存档的数据残留。
 func clear_data():
 	push_error("SaveModule: 必须重写 clear_data() 方法！")
+
+# 未实现范围契约的旧模块不参与新档提交。
+func supports_scope(_scope: StringName) -> bool:
+	return false
+
+# 未支持的范围无可用版本。
+func get_schema_version(_scope: StringName) -> int:
+	return 0
+
+# 正式模块应在不改变当前状态的情况下验证完整快照。
+func validate_save_data(_data: Variant) -> bool:
+	return false

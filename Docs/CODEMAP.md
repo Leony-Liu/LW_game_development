@@ -2,9 +2,9 @@
 
 ## 0. Purpose and usage
 
-This is the repository navigation map for Codex. Use it before a broad repository search: locate the likely implementation files here, then inspect those real files. Real workspace files override this document. This file does not define gameplay rules, architecture rules, milestone status, or production scope.
+This is the repository navigation map for developers and agents. Use it before a broad repository search: locate the likely implementation files here, then inspect those real files. Real workspace files override this document. This file does not define gameplay rules, architecture rules, milestone status, or production scope.
 
-核对日期：2026-10-28。当前导航包括武器双牌组、玩家存档、主菜单、Base 设施 E/确认/编辑、远征 L 和开门战斗；P 临时入口已移除。未重做全仓审计；早期 52 脚本/22 场景/12 资源仅是历史基线，不是当前总量。逻辑证据与历史记录见 `Docs/ARCHITECTURE.md` 第 12 节。`[LIVE]` 表示保存接线，`[SOURCE]` 表示源码证据，均不代表视觉验收。
+早期核对日期为 2026-10-28，以下按任务局部维护。当前导航包括武器双牌组、玩家存档、主菜单、Base 设施 E/确认/编辑、远征 L 和开门战斗；P 临时入口已移除。未重做全仓审计；早期 52 脚本/22 场景/12 资源仅是历史基线，不是当前总量。逻辑证据与历史记录见 `Docs/ARCHITECTURE.md` 第 12 节。`[LIVE]` 表示保存接线，`[SOURCE]` 表示源码证据，均不代表视觉验收。
 
 ```text
 task
@@ -23,12 +23,13 @@ task
 | `BaseSystem/Base.tscn` | Root `Base`; `Node3D`, `BaseSystem/Scripts/Base.gd` | Existing Field, Facility/testentrance, Facility/testcardeditor, Lights, PlayerVisual and BaseUI | Nearest Area3D target + E opens confirmation/editor; confirmation calls save-aware GameManager.start_expedition() |
 | `Scripts/GameManager.gd` | Autoload `GameManager`; `Node` | Application flow and save-before-transition coordination | `start_game()`, `start_expedition()`, `return_to_base()`, death return and recovery |
 | `Scripts/SaveManager.gd` | Autoload `SaveManager`; `Node` | Save slots, module registry, checked JSON I/O | Atomic file commit; bool operation results; legacy BattleSaveModule remains inactive |
-| `Scripts/PlayerSaveManager.gd` | Autoload `PlayerSaveManager`; after static databases | Weapon persistence coordinator | save/load, current weapon access, combat deck handoff and marker; initial choice belongs to GameManager |
+| `PlayerLoadoutSystem/player_loadout_system.gd` | Autoload `PlayerLoadoutSystem`; after static databases | Player persistence coordinator | save/load, current weapon access, combat deck handoff and marker; initial choice belongs to GameManager |
+| `Scripts/Content/ContentCatalog.gd` | Autoload `ContentCatalog` | Official read-only CSV definitions | Material and loot queries, initialization state |
 | `Scripts/CardData/AllCardData.gd` | Autoload `AllCardData`; `Node` | Loads `CardData` resources by ID | Card lookup, card database, persistent card construction |
 | `Scripts/WeaponData/AllWeaponData.gd` | Autoload `AllWeaponData`; `Node`, after `AllCardData` | Validates and indexes static `WeaponData` | Two starting arrays; testweapon 3001; missing optional card references warn and skip during creation |
 | `Scripts/EnemyData/AllEnemyData.gd` | Autoload `AllEnemyData`; `Node` | Loads `EnemyData` resources by ID | Enemy lookup, map enemy assignment, battle entity setup |
 | `ExpeditionSystem/ExpeditionSystem.tscn` | Top-level root; `ExpeditionSystem/Scripts/expedition_system.gd` Entry | Expedition assembly and application-facing boundary | Expedition, World/Battle composition, or saved node-reference wiring |
-| `ExpeditionSystem/Scripts/expedition_system.gd` | Root Entry; `ExpeditionSystem` | Typed initialization, terminal queries, extraction rejection, failure abort, and outward signals | `GameManager` to Expedition boundary; see `Docs/SYSTEM_REGISTRY.md` |
+| `ExpeditionSystem/Scripts/expedition_system.gd` | Root Entry; `ExpeditionSystem` | Typed initialization, terminal queries, extraction settlement, rejection and return retry, failure abort, and outward signals | `GameManager` to Expedition boundary; see `Docs/SYSTEM_REGISTRY.md` |
 | `ExpeditionSystem/Scripts/ExpeditionInitializationRequest.gd`, `ExpeditionInitializationResult.gd`, `ExpeditionExtractionRequestedEvent.gd`, `ExpeditionExtractionRejectionRequest.gd` | Typed public contracts | Initialization and extraction payloads | Application-level Expedition calls/events |
 | `ExpeditionSystem/Scripts/ExpeditionManager.gd` | Attached to `ExpeditionManager`; `Node` | Expedition-level World/Battle coordination location | Explore/Battle handoff or expedition lifecycle |
 | `ExpeditionSystem/BattleSystem/BattleSystem.tscn` | Root script `BattleManager.gd` | Resident battle subsystem assembly | Battle scene wiring and subsystem ownership |
@@ -39,12 +40,20 @@ Configured Autoloads in `project.godot`:
 ```text
 GameManager      -> Scripts/GameManager.gd
 SaveManager      -> Scripts/SaveManager.gd
+ContentCatalog   -> Scripts/Content/ContentCatalog.gd
 AllCardData      -> Scripts/CardData/AllCardData.gd
 AllWeaponData    -> Scripts/WeaponData/AllWeaponData.gd (after AllCardData)
 AllEnemyData     -> Scripts/EnemyData/AllEnemyData.gd
-PlayerSaveManager -> Scripts/PlayerSaveManager.gd (after static databases)
+PlayerLoadoutSystem -> PlayerLoadoutSystem/player_loadout_system.gd (after static databases)
 godot_mcp_runtime -> development infrastructure, not gameplay ownership
 ```
+
+### 官方材料与战利品
+
+- 编辑 [materials.csv](../Content/Core/materials.csv)、[loot.csv](../Content/Core/loot.csv)、[loot_yields.csv](../Content/Core/loot_yields.csv)。UTF-8，表头按名称匹配。局部 ID 使用小写英文开头，后接小写英文、数字或下划线。单件重量和每项产量必须是正整数。图标可空，非空时相对 `Content/Core/`。
+- `Scripts/Content/ContentID.gd` 解析 `namespace:type/local_id`。例如 `core:loot/wooden_bowl`。本批只加载 core，跨包语法不代表已启用第三方包。
+- `Scripts/Content/ContentLoader.gd` 先校验三张表，再构建同目录下 `MaterialDefinition.gd`、`LootDefinition.gd` 的内存实例。启动时 `ContentCatalog` 只发布完整目录。修改 CSV 后重启游戏。保留 CSV 的 Keep 导入设置及 `export_presets.cfg` 的原始文件包含规则。
+- 旧远征入口 `Scripts/ExpeditionItemData/ExpeditionItemCatalog.gd` 仅服务原型。不要将正式配置复制到旧目录。
 
 ### Current input routes
 
@@ -54,7 +63,7 @@ godot_mcp_runtime -> development infrastructure, not gameplay ownership
 | Tab / `toggle_weapon_deck_viewer` | Physical Tab → active Base or ExpeditionManager `_input()` before GUI focus traversal; shared WeaponDeckEditor COMBAT_VIEW, Tab / ui_cancel / close button closes; EDIT remains open on Tab |
 | M / `toggle_expedition_map` | Physical M → ExpeditionManager `_input()`; toggles ExpeditionMap only in idle EXPLORE; no Esc shortcut; mutually exclusive with the deck viewer |
 | P / `start_expedition` | Legacy InputMap declaration remains, but no active gameplay input handler was found; it does not create a return/extraction bypass. Use the Base entrance facility |
-| E / `interact` at initial-room extraction facility | WorldManager's shared nearest-target dispatch → ExtractionFacility → BattleRoom → RoomSet → WorldManager → ExpeditionManager.request_extraction() → GameManager; original settlement rejection remains |
+| E / `interact` at initial-room extraction facility | WorldManager's shared nearest-target dispatch → ExtractionFacility → BattleRoom → RoomSet → WorldManager → ExpeditionManager.request_extraction() → GameManager; via ExpeditionSystem. See settlement and retry below |
 | L / `return_to_base` | Development only: `OS.is_debug_build()` guards the Expedition input/eligibility and `GameManager.return_to_base()`; retains saved debug return, explicitly performs no extraction reward settlement; release cannot use this shortcut |
 | F / `combat_draw_to_full`, Space / `combat_advance_time` | `project.godot` → `BattleManager._unhandled_input()`; battle input gates remain owned by BattleManager |
 | WASD / mouse / Shift / Esc | Shared `PlayerController.gd` and `HeadController.gd` in `PlayerVisual.tscn`; Base has no separate movement implementation |
@@ -81,12 +90,12 @@ Task 2 enemy Soul rewards: `Scripts/Resource/Enemy/R_EnemyData.gd` exports `soul
 | Task / concern | Read first | Then inspect | Notes |
 | --- | --- | --- | --- |
 | Main scene / Autoloads / input map | `project.godot` | Referenced scene or Autoload script | Main scene is UID-backed; verify both config and scene |
-| Main menu / application or Base <-> Expedition flow | `Scripts/GameManager.gd` | `MainMenuSystem/MainMenu.gd`, `Scripts/PlayerSaveManager.gd`, `BaseSystem/Base.tscn`, `BaseSystem/Scripts/Base.gd` | Normal Start enters Base; interrupted Start directly creates Expedition; entrance E confirmation uses start_expedition(); direct Editor expedition receives same handoff |
-| Base facilities / weapon deck editor | `BaseSystem/Scripts/Base.gd`, `BaseSystem/UI/BaseUI.tscn` | `BaseSystem/UI/WeaponDeckEditor.tscn`, `BaseSystem/UI/Scripts/WeaponDeckEditor.gd`, `BaseSystem/UI/Scripts/WeaponDeckCard.gd`, `BaseSystem/UI/Scripts/WeaponDeckRegion.gd`, `ExpeditionSystem/BattleSystem/CardSystem/Card.tscn`, `Scripts/RefCounted/CardContainer.gd` | Base owns transfers; separated upper combat grid and lower horizontal reserve row; adapter reuses CardLogic.display_instance with presentation_only; same persistent instance, no new save trigger |
+| Main menu / application or Base <-> Expedition flow | `Scripts/GameManager.gd` | `MainMenuSystem/MainMenu.gd`, `PlayerLoadoutSystem/player_loadout_system.gd`, `BaseSystem/Base.tscn`, `BaseSystem/Scripts/Base.gd` | Normal Start enters Base; interrupted Start directly creates Expedition; entrance E confirmation uses start_expedition(); direct Editor expedition receives same handoff |
+| Base facilities / weapon deck editor | `BaseSystem/Scripts/Base.gd`, `BaseSystem/UI/BaseUI.tscn` | `BaseSystem/UI/WeaponDeckEditor.tscn`, `BaseSystem/UI/Scripts/WeaponDeckEditor.gd`, `BaseSystem/UI/Scripts/WeaponDeckCard.gd`, `BaseSystem/UI/Scripts/WeaponDeckRegion.gd`, `ExpeditionSystem/BattleSystem/CardSystem/Card.tscn`, `Scripts/RefCounted/CardContainer.gd` | Base submits transfer requests; separated upper combat grid and lower horizontal reserve row; adapter reuses CardLogic.display_instance with presentation_only; UID preserved, successful transfers commit immediately |
 | Read-only Combat Deck in Base / Expedition | `BaseSystem/UI/Scripts/WeaponDeckEditor.gd`, `BaseSystem/Scripts/Base.gd`, `ExpeditionSystem/Scripts/ExpeditionManager.gd` | `BaseSystem/UI/BaseUI.tscn`, `ExpeditionSystem/ExpeditionSystem.tscn/UISystem/DeckEditor`, `ExpeditionSystem/WorldSystem/Scripts/WorldManager.gd`, `Scripts/GameManager.gd` | One shared scene; open_for_edit / open_combat_view / close_editor; World begin/end_exploration_modal coordinates PlayerVisual; GameManager.is_scene_transition_pending reads the existing transition gate |
 | Expedition lifecycle / World <-> Battle coordination | `ExpeditionSystem/Scripts/ExpeditionManager.gd` | `Scripts/RefCounted/ExpeditionPlayerData.gd`, `ExpeditionSystem/ExpeditionSystem.tscn`, `ExpeditionSystem/WorldSystem/Scripts/WorldManager.gd`, `ExpeditionSystem/BattleSystem/Scripts/BattleManager.gd` | GameManager supplies persistent weapon source; ExpeditionPlayerData owns independent clone; each encounter uses latest expedition combat snapshot; victory continues exploration, death/return notify GameManager |
 | Independent expedition weapon / deep copy | `Scripts/RefCounted/ExpeditionPlayerData.gd` | `Scripts/RefCounted/WeaponInstance.gd`, `Scripts/RefCounted/CardContainer.gd`, `Scripts/RefCounted/CardInstance.gd`, `ExpeditionSystem/Scripts/ExpeditionManager.gd` | initialize_from_weapon / clone / clear; separate weapon, containers and cards; preserve UID/order/capacity/modifiers and static template references; no save or settlement |
-| Persistent player / battle input | `Scripts/PlayerSaveManager.gd` | `Scripts/RefCounted/WeaponInstance.gd`, `Scripts/RefCounted/CardContainer.gd`, `Scripts/RefCounted/PlayerCardSaveModule.gd`, `ExpeditionSystem/Scripts/ExpeditionManager.gd` | WeaponInstance owns ordered combat/reserve containers; only combat goes to Battle; ExpeditionManager Inspector supplies current combat attributes |
+| Persistent player / battle input | `PlayerLoadoutSystem/player_loadout_system.gd` | `Scripts/RefCounted/WeaponInstance.gd`, `Scripts/RefCounted/CardContainer.gd`, `PlayerLoadoutSystem/player_profile_save_module.gd`, `ExpeditionSystem/Scripts/ExpeditionManager.gd` | WeaponInstance owns ordered combat/reserve containers; only combat goes to Battle; ExpeditionManager Inspector supplies current combat attributes |
 | Initial weapon / authored starting references | `Scripts/NewGame.tres`, `Scripts/Resource/NewGameConfig.gd` | `Scripts/GameManager.gd`, `Scripts/WeaponData/Weapons/testweapon.tres`, `Scripts/RefCounted/WeaponInstance.gd` | initial_weapon_id 3001; create only when no saved weapon exists, preserve existing deck identities and contents |
 | Map generation | `ExpeditionSystem/WorldSystem/Scripts/WorldGenerator.gd` | `Scripts/MapBlueprint.gd`, `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/Resource/RoomData.gd`, `Scripts/EnemyData/AllEnemyData.gd` | `generate()` returns `rooms` and `doors` dictionaries |
 | Discovery map / physical room occupancy | `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/BattleRoom.gd`, `ExpeditionSystem/WorldSystem/Scripts/WorldManager.gd` | `BattleRoom.tscn/RoomEntryArea`, `RoomSet.gd`, `ExpeditionSystem/Scripts/ExpeditionManager.gd`, `ExpeditionSystem/UISystem/ExpeditionMap.tscn`, `ExpeditionSystem/UISystem/Scripts/ExpeditionMap.gd` | Actual player binding and origin-inside check → register_player_entered_room → discovered-only snapshot; player_room_coords is separate from the door/encounter target current_room_coords |
@@ -112,8 +121,10 @@ Task 2 enemy Soul rewards: `Scripts/Resource/Enemy/R_EnemyData.gd` exports `soul
 | Static weapon definitions / database | `Scripts/Resource/Weapon/R_weapondata.gd` | `Scripts/WeaponData/AllWeaponData.gd`, `Scripts/WeaponData/Weapons/` | id/name/description plus starting_combat_deck_card_ids / starting_reserve_deck_card_ids; testweapon 3001; initial selection in Scripts/NewGame.tres |
 | Card buffs | `ExpeditionSystem/BattleSystem/CardSystem/Scripts/CardBuff.gd` | `ExpeditionSystem/BattleSystem/CardSystem/Scripts/RuntimeCard.gd`, `ExpeditionSystem/BattleSystem/CardSystem/Scripts/CardManager.gd`, `ExpeditionSystem/BattleSystem/Scripts/BattleManager.gd` | Runtime modifiers on individual cards or pending with `BattleManager` for the next attack |
 | Enemy data | `Scripts/Resource/Enemy/R_EnemyData.gd` | `Scripts/Resource/Enemy/R_EnemyAction.gd`, `Scripts/EnemyData/AllEnemyData.gd`, `Scripts/EnemyData/EnemyDatas/` | Static enemy attributes and action pools |
-| Save infrastructure | `Scripts/SaveManager.gd` | `Scripts/RefCounted/SaveModule.gd`, `Scripts/RefCounted/PlayerCardSaveModule.gd` | Player containers and expedition_was_active only; no room/battle runtime checkpoint |
-| Persistent player data | `Scripts/PlayerSaveManager.gd` | `Scripts/RefCounted/WeaponInstance.gd`, `Scripts/RefCounted/CardContainer.gd`, `Scripts/RefCounted/PlayerCardSaveModule.gd` | get_current_weapon(), initialize_new_weapon(); get_expedition_deck() / validate_deck_handoff() remain persistent snapshot APIs; no direct expedition-container handoff |
+| Loot definitions and pickup | `Scripts/ExpeditionItemData/ExpeditionItemCatalog.gd`, `Scripts/Resource/ExpeditionItem/R_ExpeditionItemData.gd` | `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/LootPickup.gd`, `Scripts/RefCounted/ExpeditionLootCargo.gd` | build_index(), try_add_loot(), try_deposit_instance(), get_storage_snapshot() |
+| Extraction settlement and retry | `Scripts/GameManager.gd`, `ExpeditionSystem/Scripts/expedition_system.gd` | `ExpeditionSystem/Scripts/ExpeditionExtractionSettlement.gd`, `PlayerLoadoutSystem/player_loadout_system.gd`, `PlayerLoadoutSystem/player_profile_save_module.gd` | Trace operation_id, commit_extraction(), _commit(). Retry return without saving again |
+| Save infrastructure | `Scripts/SaveManager.gd` | `Scripts/RefCounted/SaveModule.gd`, `PlayerLoadoutSystem/player_profile_save_module.gd` | Weapon containers, expedition marker, cargo limits and material balances; no room/battle runtime checkpoint |
+| Persistent player data | `PlayerLoadoutSystem/player_loadout_system.gd` | `Scripts/RefCounted/WeaponInstance.gd`, `Scripts/RefCounted/CardContainer.gd`, `PlayerLoadoutSystem/player_profile_save_module.gd` | open_profile(), get_weapon_snapshot(), transfer_card(), prepare_expedition() |
 | Card UI visuals / interaction | `ExpeditionSystem/BattleSystem/CardSystem/Card.tscn` | `ExpeditionSystem/BattleSystem/CardSystem/Scripts/card/Card_Logic.gd`, `ExpeditionSystem/BattleSystem/CardSystem/Scripts/card/Card_Interaction.gd`, `ExpeditionSystem/BattleSystem/CardSystem/Scripts/card/Card_Animation.gd` | Scene owns UI composition; `RuntimeCard` owns battle card state |
 | Automated Godot validation | `tools/godot_cli.ps1` | Target `.gd` / `.tscn` plus `project.godot` | Use the smallest targeted CLI check that proves the task |
 
@@ -130,8 +141,8 @@ Task 2 enemy Soul rewards: `Scripts/Resource/Enemy/R_EnemyData.gd` exports `soul
 | 修改伤害结算 / 排期 / 时间 | `ExpeditionSystem/BattleSystem/EntitySystem/Scripts/CombatEntity.gd`、`ExpeditionSystem/BattleSystem/CombatSystem/Scripts/Timeline.gd` | `ExpeditionSystem/BattleSystem/EntitySystem/Scripts/EntityManager.gd`、`ExpeditionSystem/BattleSystem/Scripts/BattleManager.gd`、`ExpeditionSystem/Scripts/CombatAction.gd` | apply_attribute_impact / execute_action / receive_card / notify_action_finished；先核对 GAME_DESIGN 时机，不用 Tween 改逻辑时间 |
 | 添加/替换战斗反馈 | `ExpeditionSystem/WorldSystem/RoomSystem/EnemyVisual/EnemyVisual.tscn` 与 `EnemyVisual.gd`；玩家反馈为 `ExpeditionSystem/WorldSystem/PlayerVisual/Scripts/PlayerDamageFeedback.gd` 与 `ExpeditionSystem/WorldSystem/PlayerVisual/PlayerVisual.tscn` | 新事件才追 `ExpeditionSystem/Scripts/ExpeditionManager.gd`、WorldManager、BattleManager | 保留 bool 启动结果、完成/取消 Callable 与 execution_id/effect_id；保持 EnemyRoot、碰撞与属性不受表现控制 |
 | 修改 HUD / 卡牌表现 | `ExpeditionSystem/BattleSystem/UI/CombatHUD.tscn`、`ExpeditionSystem/BattleSystem/Scripts/CombatHUD.gd`；单卡从 `ExpeditionSystem/BattleSystem/CardSystem/Card.tscn` | 新快照字段再看 BattleManager._refresh_hud；手牌布局看 `ExpeditionSystem/BattleSystem/CardSystem/Scripts/PlayerHandDeck.gd`；交互/动画看 `ExpeditionSystem/BattleSystem/CardSystem/Scripts/card/` | HUD 只收值；卡牌保留 Visuals、导出控件与离场完成通知；行动预览用 action_instance_id |
-| 修改玩家输入 / 远征状态 | `Scripts/PlayerSaveManager.gd`、`Scripts/RefCounted/ExpeditionPlayerData.gd`、`ExpeditionSystem/Scripts/ExpeditionManager.gd` | `ExpeditionSystem/ExpeditionSystem.tscn` 的玩家战斗属性配置；WorldManager / BattleManager 只在边界变化时检查 | GameManager 传来源武器供远征独立复制；每场 EntityData 仍由现有场景配置创建，不持久化 HP/Fuel |
-| 玩家容器存档 / 中断恢复 | `Scripts/PlayerSaveManager.gd`、`Scripts/RefCounted/PlayerCardSaveModule.gd`、`Scripts/GameManager.gd` | `Scripts/SaveManager.gd`、`Scripts/RefCounted/SaveModule.gd`、`Scripts/RefCounted/CardContainer.gd` | 进入远征前保存并置 active；死亡确认保存并清 active；恢复为全新远征，未接通房间/Battle checkpoint |
+| 修改玩家输入 / 远征状态 | `PlayerLoadoutSystem/player_loadout_system.gd`、`Scripts/RefCounted/ExpeditionPlayerData.gd`、`ExpeditionSystem/Scripts/ExpeditionManager.gd` | `ExpeditionSystem/ExpeditionSystem.tscn` 的玩家战斗属性配置；WorldManager / BattleManager 只在边界变化时检查 | GameManager 传来源武器供远征独立复制；每场 EntityData 仍由现有场景配置创建，不持久化 HP/Fuel |
+| 玩家容器存档 / 中断恢复 | `PlayerLoadoutSystem/player_loadout_system.gd`、`PlayerLoadoutSystem/player_profile_save_module.gd`、`Scripts/GameManager.gd` | `Scripts/SaveManager.gd`、`Scripts/RefCounted/SaveModule.gd`、`Scripts/RefCounted/CardContainer.gd` | 进入远征前保存并置 active；死亡确认保存并清 active；恢复为全新远征，未接通房间/Battle checkpoint |
 
 ## 3. System maps
 
@@ -143,7 +154,7 @@ Primary:
 - `MainMenuSystem/MainMenu.gd`
 - `BaseSystem/Base.tscn`
 - `Scripts/GameManager.gd`
-- `BaseSystem/Scripts/Base.gd` (nearest facility E input, modal ownership and live container transfers)
+- `BaseSystem/Scripts/Base.gd` (nearest facility E input, modal ownership and transfer intent and snapshot display)
 - `BaseSystem/UI/BaseUI.tscn` / `BaseSystem/UI/Scripts/BaseUI.gd` (prompt, confirmation and editor composition)
 - `BaseSystem/UI/WeaponDeckEditor.tscn` / `BaseSystem/UI/Scripts/WeaponDeckEditor.gd` (four-column combat grid and overlapping foreground reserve row; native single-axis scrolling)
 - `BaseSystem/UI/WeaponDeckCard.tscn` / `BaseSystem/UI/Scripts/WeaponDeckCard.gd` (Card.tscn composition, uniform scaling, drag and right-click adapter; card presentation remains in CardLogic)
@@ -164,17 +175,17 @@ Primary:
 - `ExpeditionSystem/ExpeditionSystem.tscn`
 
 Related:
-- `Scripts/PlayerSaveManager.gd`
+- `PlayerLoadoutSystem/player_loadout_system.gd`
 - `ExpeditionSystem/WorldSystem/Scripts/WorldManager.gd`
 - `ExpeditionSystem/BattleSystem/Scripts/BattleManager.gd`
 
 Key entry points:
 - `GameManager.start_game()` / `start_expedition()` / `return_to_base()` (save owned data, clear marker, reuse death-return transition)
-- `PlayerSaveManager.get_current_weapon()`; compatible persistent `get_expedition_deck()` / `validate_deck_handoff()` snapshots
+- `PlayerLoadoutSystem.get_weapon_snapshot()` / `prepare_expedition()` return independent copies
 - `ExpeditionManager.initialize_player_data()` / `get_expedition_weapon()` / `get_player_deck()` / `get_player_reserve_deck()` / `clear_player_data()`; compatible `get_player_combat_container()` returns expedition container only
 - `ExpeditionPlayerData.initialize_from_weapon()` / `get_weapon_instance()` / `get_combat_deck()` / `get_reserve_deck()` / `clear()`; all three instance/container models expose `clone()`
 - `ExpeditionManager.can_return_to_base()` / `return_to_base_requested`: debug-build-only L; requires current Expedition, initialized deck, active exploration and no terminal/battle/result conflict; GameManager checks debug build and application transition again
-- `ExpeditionManager.request_extraction()` / `extraction_requested(operation_id)` / `reject_extraction()`: locks a single terminal operation and rejects stale failure callbacks; current GameManager rejects missing resource/settlement dependencies before any persistence
+- `ExpeditionManager.request_extraction()` / `extraction_requested(operation_id)` / `reject_extraction()`: locks a single terminal operation and rejects stale failure callbacks; see GameManager._on_extraction_requested() for commit and _on_extraction_return_retry_requested() for post-save scene retry
 - `BattleManager.is_starting_battle()`: read-only startup gate for Expedition return validation
 - `ExpeditionManager._on_world_encounter_requested()`
 - `ExpeditionManager._on_world_state_changed()`
@@ -367,7 +378,7 @@ Key entry points / signals:
 - `CardLogic.card_played_request`
 - `PlayerHandDeck.card_play_requested`
 - `CardManager.card_play_requested`
-- `CardInstance.new(id, template, instance_uid = "")` / `from_dictionary(data, template)` preserve UID; missing saved templates retain persistent records and are skipped in battle; WeaponInstance creates initial cards, PlayerCardSaveModule restores them
+- `CardInstance.new(id, template, instance_uid = "")` / `from_dictionary(data, template)` preserve UID; new profile validation rejects missing templates; WeaponInstance creates initial cards, PlayerProfileSaveModule restores them
 - `BattleManager._convert_deck_to_runtime()` passes `CardInstance.unique_id` to `RuntimeCard.source_instance_uid`; both dictionary APIs preserve identity
 
 ### Static Data / Resources
@@ -391,16 +402,18 @@ Task 1B currency route: `ExpeditionManager.get_soul_balance()` / `add_soul(amoun
 
 ### Save / Persistence
 
+`PlayerLoadoutSystem/player_loadout_manager.gd` is internal. It stages a `PlayerLoadoutSystem/player_profile.gd` candidate through `PlayerLoadoutSystem/player_profile_save_module.gd`. Only the Entry exposes business operations. `Tests/PlayerLoadout/PlayerLoadoutTest.gd` uses an isolated slot. See [README](README.md) for the CLI command.
+
 Primary:
 - `Scripts/SaveManager.gd`
 - `Scripts/RefCounted/SaveModule.gd`
-- `Scripts/RefCounted/PlayerCardSaveModule.gd`
+- `PlayerLoadoutSystem/player_profile_save_module.gd`
 - `Scripts/RefCounted/WeaponInstance.gd`
 - `Scripts/RefCounted/CardContainer.gd`
 
 Related:
 - `Scripts/RefCounted/CardInstance.gd`
-- `Scripts/PlayerSaveManager.gd`
+- `PlayerLoadoutSystem/player_loadout_system.gd`
 
 Key entry points / signals:
 - `SaveManager.register_module()`
@@ -408,9 +421,9 @@ Key entry points / signals:
 - `SaveManager.load_slot()`
 - `SaveManager.save_game()`
 - `SaveManager.unload_current_save()`
-- `SaveModule.try_load_save_data()` / `can_save()` (checked extension, preserves legacy void load API)
+- `SaveModule.supports_scope()` / `get_schema_version()` / `validate_save_data()` / `try_load_save_data()` / `can_save()`
 - `CardContainer.get_cards()` / `add_card()` / `remove_card()` / `transfer_to()` / dictionary APIs
-- `PlayerSaveManager.save_with_expedition_marker()` (default slot: user://saves/player_cards.json)
+- `PlayerLoadoutSystem.save_with_expedition_marker()` (default slot: user://saves/player_profile.json)
 - `save_started` / `save_finished`
 - `load_started` / `load_finished`
 
@@ -463,7 +476,7 @@ Primary:
 - `addons/godot-mcp/`
 
 Related:
-- `.ai/README.md` (Codex process-artifact ownership and placement; root `AGENTS.md` remains the collaboration contract)
+- `.ai/README.md` (Automation artifact ownership and placement; root `AGENTS.md` remains the collaboration contract)
 - `.ai/runtime/` (generated isolated automation state, logs and verification evidence; migrated from `.codex_runtime/` on 2026-10-29; not gameplay source)
 - `.ai/scripts/build_godot_snapshot.py` (standalone Python source-snapshot generator; discovers the project root above its script location; default output `.ai/generated/PROJECT_DUMP.md`; not a test runner or live implementation authority)
 - `.ai/generated/PROJECT_DUMP.md` (ignored generated snapshot; existing snapshot migrated unchanged, not automatically refreshed)
@@ -474,7 +487,7 @@ Validation entry points:
 - `tools/godot_cli.ps1 --version` resolves the installed 4.7.2 executable; `GODOT_472_PATH` can override discovery. The wrapper isolates automation user/temp data in `.ai/runtime/`.
 - `tools/godot_cli.ps1 --headless --path . --script <absolute_probe.gd>` runs a scoped external probe. Avoid preloading typed gameplay dependencies before Autoload names are registered in a SceneTree script; defer business-script loading until initialization. Track the probe PID and confirm its final marker as well as the exit code.
 - Direct gameplay entry: `tools/godot_cli.ps1 --headless --path . res://ExpeditionSystem/ExpeditionSystem.tscn --quit-after 120`; this checks bounded startup, not a complete encounter or visual quality.
-- No dedicated, versioned automated regression suite was found among project sources/tooling. Older audit probe counts are not runnable test entry points. Build a task-scoped probe in `.ai/tmp/` outside gameplay source when needed.
+- `Tests/Content/ContentCatalogTest.gd` checks IDs, CSV validation, publication and lookup isolation. See [README](README.md) for the CLI command.
 - Editor plugin: `addons/godot-mcp/plugin.gd` (9876); runtime Autoload: `addons/godot-mcp/runtime_bridge.gd` (9877). Avoid launching a second Editor against the user's session; clean up only task-created processes and verify released ports.
 
 ## 4. Important data lifecycle routes
@@ -511,8 +524,8 @@ Door.open_door()
 ```text
 Scripts/Resource/Card/R_carddata.gd (CardData)
 -> AllCardData
--> GameManager selects Scripts/NewGame.tres for a new WeaponInstance; PlayerSaveManager coordinates PlayerCardSaveModule restoration
--> PlayerSaveManager.get_current_weapon() -> GameManager -> ExpeditionManager.initialize_player_data(source)
+-> GameManager selects Scripts/NewGame.tres for a new WeaponInstance; PlayerLoadoutSystem coordinates PlayerProfileSaveModule restoration
+-> PlayerLoadoutSystem.prepare_expedition() -> GameManager -> ExpeditionSystem.initialize_player_data(request)
 -> ExpeditionPlayerData.initialize_from_weapon() -> WeaponInstance.clone() -> CardContainer.clone() -> CardInstance.clone()
 -> ExpeditionManager.get_player_deck() reads latest expedition Combat CardContainer snapshot
 -> BattleManager.start_battle()
@@ -593,7 +606,7 @@ SaveManager
 
 | Path | Status | Reason / preferred route |
 | --- | --- | --- |
-| `ExpeditionSystem/BattleSystem/Scripts/BattleSaveModule.gd` | `[LEGACY]` | No active construction/registration chain; incompatible with Battle's optional Node slot. Remains inactive; use PlayerCardSaveModule only for current player-container persistence. |
+| `ExpeditionSystem/BattleSystem/Scripts/BattleSaveModule.gd` | `[LEGACY]` | No active construction/registration chain; incompatible with Battle's optional Node slot. Remains inactive; use PlayerProfileSaveModule only for current player-container persistence. |
 | `CardData.play()` / `CardEffect.execute()` | `[LEGACY]` | Old direct execution hook. The active battle path reads configured effects through `RuntimeCard.create_action()` and `CardEffect.append_to_action()`, as used by `E_NextAttackDamage.gd`. |
 | `ExpeditionSystem/WorldSystem/DebugFreeCamera.tscn` | `[DO NOT USE AS NEW ARCHITECTURE]` | Unreferenced by the saved current Expedition scene and points to missing `WorldSystem/Scripts/DebugFreeCamera.gd`. Use `PlayerVisual.tscn` plus `PlayerVisual/Scripts/DebugFreeCamera.gd`. |
 | `ExpeditionSystem/ExpeditionSystem.tscn4534689310.tmp` | `[TEMPORARY]` | Tracked editor recovery artifact with obsolete scene wiring. Use `ExpeditionSystem.tscn`. |
@@ -697,8 +710,8 @@ Timeline.action_triggered (enemy action)
 ```text
 CardData
 -> AllCardData
--> GameManager selects Scripts/NewGame.tres for a new WeaponInstance; PlayerSaveManager coordinates PlayerCardSaveModule restoration
--> PlayerSaveManager.get_current_weapon() -> GameManager -> ExpeditionManager.initialize_player_data(source)
+-> GameManager selects Scripts/NewGame.tres for a new WeaponInstance; PlayerLoadoutSystem coordinates PlayerProfileSaveModule restoration
+-> PlayerLoadoutSystem.prepare_expedition() -> GameManager -> ExpeditionSystem.initialize_player_data(request)
 -> ExpeditionPlayerData owns WeaponInstance.clone() with independent combat/reserve containers and cards
 -> ExpeditionManager.get_player_deck() reads latest expedition combat snapshot
 -> BattleManager.start_battle()
@@ -733,7 +746,7 @@ Update `Docs/CODEMAP.md` when any of the following materially changes:
 - a system responsibility moves to another implementation file;
 - a legacy path is removed or replaced;
 - a new major gameplay/system area is introduced;
-- an existing task route would lead Codex to the wrong files.
+- an existing task route would lead an agent to the wrong files.
 
 Normally do not update CODEMAP for:
 
@@ -745,8 +758,8 @@ Normally do not update CODEMAP for:
 - implementation details already easy to locate from the mapped primary file.
 
 ```text
-CODEMAP should change when "where Codex should look" changes,
+CODEMAP should change when "where an agent should look" changes,
 not whenever "what the code does internally" changes.
 ```
 
-A coding task that changes code locations or system routing should update CODEMAP in the same task. If Codex notices CODEMAP is stale while working, it should correct the affected entry as part of that task when safe and in scope. Do not rewrite unrelated CODEMAP sections merely for formatting consistency.
+A coding task that changes code locations or system routing should update CODEMAP in the same task. If an agent notices CODEMAP is stale while working, they should correct the affected entry as part of that task when safe and in scope. Do not rewrite unrelated CODEMAP sections merely for formatting consistency.

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Stable collaboration contract for Web GPT and Desktop Codex.
+Shared project contract for developers and agents. Use this file directly, independent of vendor, model, chat history, private memory, plugin or IDE.
 
 Keep this file compact, generic, and slow-changing. It defines AI workflow and repository safety, not gameplay design, current project status, detailed architecture, code navigation, or task-specific UI workflows.
 
@@ -18,10 +18,11 @@ Modify this file only when repository-wide AI collaboration rules change.
 | Document | Responsibility |
 |---|---|
 | `/AGENTS.md` | AI collaboration workflow and repository safety |
-| `Docs/README.md` | Project overview, current stage, environment, blockers, immediate direction |
+| `Docs/README.md` | Project overview, current stage, environment, blockers, current handoff and immediate direction |
 | `Docs/CODE_STANDARDS.md` | Required code architecture, implementation, and code-generation rules |
 | `Docs/SYSTEM_REGISTRY.md` | Owner-approved System / Subsystem classification and implementation status |
 | `Docs/GAME_DESIGN.md` | Approved gameplay rules, player experience, and design decisions |
+| `Docs/DESIGN_EXPEDITION.md`, `Docs/DESIGN_COMBAT.md`, `Docs/DESIGN_CARDS.md` | Domain parameters and examples linked by the main design. Preserve their individual decision status |
 | `Docs/ARCHITECTURE.md` | Actual system relationships, ownership, contracts, SceneTree, and implementation boundaries |
 | `Docs/CODEMAP.md` | Navigation to real source, scene, and resource files |
 
@@ -42,22 +43,11 @@ For UI tasks, follow `CODE_STANDARDS.md` and inspect current scenes/scripts. Do 
 
 ## Collaboration Model
 
-### Web GPT
-
-- Discusses design and architecture with the user.
-- Uses canonical documents and verified implementation reports.
-- Plans scoped tasks and prepares instructions for Desktop Codex.
-- Identifies decisions requiring user confirmation.
-- Does not assume unverified local repository state.
-
-### Desktop Codex
-
-- Reads required documentation and inspects real workspace files.
-- Uses the smallest relevant file scope.
-- Makes only approved, scoped changes and validates them proportionally.
-- Preserves unrelated user work.
-- Cleans up current-task process artifacts under this file's rules.
-- Reports actual results, deviations, unverified behavior, and unresolved issues.
+- The owner decides gameplay, grants implementation approval and accepts player experience. A natural-language request is sufficient. No translation or vendor-specific prompt is required.
+- Planning and execution are roles. One person or agent may handle both. Planning identifies scope, missing decisions, risks and acceptance checks. Execution verifies the workspace, implements approved changes, validates, cleans up and reports.
+- On takeover read `Docs/README.md` and check Git branch, HEAD, staged, unstaged and untracked changes. Recheck the actual files before relying on a handoff. Preserve work of unknown origin. Coordinate overlapping writes with the owner.
+- For ongoing work use the single current handoff in `Docs/README.md`. Replace stale fields only when scope, decisions, evidence or next actions change. Include the exact approved scope and outstanding checks when handing off unfinished work. Never append session history or create parallel task boards. For read-only work, report in chat only.
+- A plan, status label, old snapshot or another agent's statement cannot grant approval. Reuse explicit owner approval for unchanged scope. If its scope cannot be established, continue independent investigation and clarify only the affected work.
 
 ## Authority and Source of Truth
 
@@ -142,10 +132,12 @@ When creating or substantially modifying `.gd` scripts:
 
 ## Implementation Approval Gate
 
+Match process to the change. Read-only analysis ends with findings. Explicitly requested documentation and routine environment maintenance stay within their stated scope. For a narrow bug fix use the exception below. A task that crosses categories follows the stricter applicable rule. No repeated approval is needed for individual steps of an approved proposal.
+
 New gameplay features, new system capabilities, and significant implementation changes MUST follow the four stages below. Architecture, data-model, persistence, and public-interface changes are always significant.
 
-1. **Analysis (read-only):** Web GPT/Desktop Codex may inspect scripts/scenes, search existing implementations, investigate feasibility, identify ownership and missing decisions, and compare approaches. Production implementation changes are not allowed before approval.
-2. **Concrete proposal:** Before coding, Desktop Codex MUST describe:
+1. **Analysis (read-only):** Agents may inspect scripts/scenes, search existing implementations, investigate feasibility, identify ownership and missing decisions, and compare approaches. Production implementation changes are not allowed before approval.
+2. **Concrete proposal:** Before coding, the executing agent MUST describe:
    - Feature behavior, player experience, and acceptance criteria.
    - Owning System / Subsystem / Component.
    - Exact existing files to modify and new files to create, with each script's responsibility.
@@ -188,9 +180,13 @@ Use the smallest validation that proves the task: (1) source inspection; (2) tar
 
 Prefer targeted runtime checks over broad SceneTree dumps. Put temporary probes/task-specific outputs in `.ai/tmp/<task-id>/` where possible. If a tool requires `.ai/runtime/` or another fixed location, record the exact task-created paths and clean them after validation and process shutdown.
 
-Save validation must use isolated test data and must not overwrite user saves.
+MCP is optional. Use the smallest equivalent CLI or manual check available and report any evidence gaps. No private skill, account or plugin is required to understand the task.
 
-For Codex-launched Godot processes: track process IDs; ensure test processes exit after success, failure, or timeout; verify related MCP ports are released; never terminate the user's Godot Editor, running game, or unrelated processes; report anything that could not be cleaned up.
+Save validation must use isolated test data and must not overwrite user saves. The wrapper shares its automation profile across invocations. Confirm the actual test destination and keep concurrent writers out. If isolation cannot be demonstrated, skip writes and report the gap.
+
+Prefer a repeatable check for each high-risk behavior. Reuse existing tests. Approved regression tests and fixtures belong in `Tests/` and should run without private state, report clear failures and clean up their own data. Extend a relevant case before adding a new file. Do not retain one-off probes as tests.
+
+For agent-launched Godot processes: track process IDs; ensure test processes exit after success, failure, or timeout; verify related MCP ports are released; never terminate the user's Godot Editor, running game, or unrelated processes; report anything that could not be cleaned up.
 
 ## Repository and Git Safety
 
@@ -200,92 +196,26 @@ For Codex-launched Godot processes: track process IDs; ensure test processes exi
 - Never use broad cleanup commands such as `git clean`.
 - Avoid wildcard/directory-wide deletion when exact paths can be identified.
 
-## Codex Process Artifacts and Cleanup
+## Process Artifacts and Cleanup
 
-Use `.ai/` for Codex-specific process artifacts; read `.ai/README.md` for its organization.
+Use [the workspace guide](.ai/README.md). Prefer stdout and in-memory checks. Do not generate logs, snapshots, reports, backups, screenshots or task folders by default. If essential, use exact paths under `.ai/tmp/<task-id>/` and record their initial state, including any tool-specific outputs elsewhere.
 
-- `.ai/scripts/`: maintained process helpers.
-- `.ai/generated/`: generated snapshots only when explicitly approved as durable project artifacts; other current-task outputs remain disposable.
-- `.ai/runtime/`: automation state and runtime-related data.
-- `.ai/tmp/`: disposable task-scoped probes and intermediate files.
-
-Keep project tools, canonical documentation, gameplay code, scenes, Resources, and user-maintained files in their established locations.
-
-### Deliverables versus process artifacts
-
-**Formal deliverables** include approved source code, scenes, Resources, and canonical documentation updates. Reports and attachments are persistent project deliverables only when the project owner explicitly requests or approves their persistent retention; a request to perform an investigation or write a report alone does not authorize permanent retention.
-
-**Process artifacts** are files created only to perform, inspect, debug, compare, test, or validate a task. Examples include temporary screenshots/confirmation images, Contact Sheets, previews, probe logs, console captures, test output, intermediate JSON/CSV/TXT/Markdown, temporary helper scripts, scratch files, working copies, temporary backups, patches, exports, downloaded references, inventories, hash manifests, and task-only folders.
-
-A file is not temporary merely because of its extension or name. Determine whether it is a formal deliverable, a required project/runtime file, or a temporary task aid.
-
-Architecture investigations, code inspections/audits, design and implementation analyses, migration proposals, verification/test reports, runtime investigations, baseline reports, inventories, hash comparisons, task completion summaries, temporary Markdown, and other task-only analysis documents are **process artifacts by default**, even if previously generated as formal task outputs. A Markdown extension, formal title, report structure, technical detail, or usefulness for future reference does not make them permanent project documents.
-
-### Mandatory current-task cleanup
-
-**All process artifacts created by the current task MUST be deleted after their purpose is complete and before the task is reported as finished.** This is pre-authorized for files confirmed to have been created by the current task; no separate deletion approval is required.
-
-- Prefer a dedicated `.ai/tmp/<task-id>/` directory and record exact paths for outputs created elsewhere.
-- Keep process artifacts only until implementation, validation, and review are complete.
-- After validation and shutdown of Codex-launched processes, delete all current-task process artifacts and the task-specific temporary directory.
-- Check for task-created outputs outside the expected temporary directory, including tool-generated files in `.ai/runtime/`.
-- Preserve formal deliverables and pre-existing files.
-- Do not delete shared runtime state, active process data, Godot user data, import data, or other operational files unless they are confirmed task-scoped disposable outputs.
-- Do not use wildcards or broad cleanup commands. Delete only exact paths known to have been created by the current task.
-- If origin, ownership, or active use is uncertain, preserve the file and report it.
-- If cleanup fails, list the exact path and reason; do not claim cleanup is complete.
-
-Do not retain process artifacts merely because they may be useful someday. Extract necessary results, evidence, paths, risks, and recommendations into the final Codex response or an explicitly approved persistent deliverable, then remove temporary reports and working materials before completion.
-
-### Explicit report retention authorization
-
-Audits and investigations follow the default process-artifact cleanup policy; requesting an audit does not automatically authorize retention of its final report.
-
-- Retain a report only when the owner explicitly requests a permanent project report, designates it as a persistent project deliverable, or approves its exact path for long-term retention. If it is needed for a later task, obtain explicit retention approval.
-- An AI-generated task instruction or previous Codex task does not override the owner's latest retention decision.
-- If retention intent is unclear, deliver sufficiently detailed findings in the final response and remove the temporary report. Do not leave an extra Markdown report in `.ai/runtime/` merely to demonstrate completion.
-- For reports generated for analysis, review, decision-making, or implementation planning, complete the investigation, extract conclusions/evidence for the final response, and delete the report and intermediate materials before completion.
-- Transfer only approved, durable project decisions into their responsible canonical documents when that update is authorized. Never copy unapproved proposals into architecture documentation as established facts.
-- Only explicitly approved persistent reports/attachments may remain. Temporary screenshots, Contact Sheets, logs, inventories, hash manifests, intermediate analyses, and helper scripts must still be deleted.
-
-The final response must include enough evidence, exact source paths, findings, risks, and recommendations to support the owner's decision without requiring a persistent process report.
-
-### Pre-existing and historical files
-
-Current-task cleanup applies only to artifacts confirmed to have been created by the current task. It does NOT authorize deletion, movement, renaming, or archiving of pre-existing files.
-
-The default report policy is not authorization to remove existing reports or historical evidence. Distinguish current-task artifacts, pre-existing historical files, and exact paths separately approved for deletion; only the latter may be removed from historical materials.
-
-- Historical files may be changed only after the owner approves the exact paths. Approval of a task, folder, or general cleanup objective does not approve every contained file.
-- Inspect contents, references, current use, and historical value before proposing changes.
-- Preserve active runtime state, user data, historical verification evidence, and uncertain files.
-- Age, task completion, filename, temporary-looking location, or lack of textual references alone does not prove a file is obsolete.
-- Recheck approved candidates immediately before acting. If contents, references, or activity changed, request renewed approval.
-- Change only exact approved paths. Removing an empty historical directory also requires approval.
-- Do not perform broad historical `.ai/` cleanup as an unrelated addition to an ordinary feature task. Review historical materials when explicitly requested or included in the approved scope.
+- Formal deliverables are the approved project changes, including maintained tests, tools and canonical docs. Investigations, plans, inventories, test reports, intermediate exports and helpers are disposable even when useful. Persistent reports require explicit owner authorization for retention. Give findings and evidence directly in the reply.
+- After validation and shutdown, remove **all** confirmed current-task process files and the task-only directory before completion. This cleanup is pre-authorized. Use exact paths, no wildcards or broad deletion. Check for outputs outside the expected folder, including `.ai/runtime/`. Do not remove shared state, user data, import caches or active files. Report uncertain ownership or cleanup failures with exact paths and reasons. Known leftovers prevent a clean completion unless the owner explicitly approves retention of those exact paths.
+- Existing materials are protected. Never delete, move, rename or archive historical files or empty historical directories without separate owner approval of each exact path. Inspect content, references, active use and historical value first. Recheck immediately before acting and renew approval if changed. Age, name, location, lack of references or general cleanup permission are insufficient. Do not include unrelated historical cleanup.
 
 ## Mandatory Task-End Cleanup Review
 
-Before reporting a task complete, verify:
-
-1. Approved implementation deliverables and explicitly authorized persistent reports are saved in their proper locations; task-only analysis/report findings are delivered in the final response.
-2. Implementation, validation, and review are complete.
-3. Codex-launched processes have exited and related ports are released where applicable.
-4. All current-task process artifacts have been deleted.
-5. No unapproved current-task investigation/audit/verification report, proposal, temporary Markdown, screenshot, probe, log, intermediate export, scratch script, or task-only directory remains.
-6. Pre-existing files, user data, unrelated Git changes, and historical materials remain intact unless explicitly approved otherwise.
-7. Any cleanup failure or uncertain file is reported by exact path and reason.
-
-The completion report must distinguish formal deliverables retained, current-task process artifacts deleted, any undeleted process artifacts, pre-existing historical files left untouched, and historical cleanup still awaiting approval.
-
-A task is not cleanup-complete while known current-task process artifacts remain, unless the owner explicitly approves persistent retention of the exact artifact.
+Compare the final diff and new files against the approved scope. Verify deliverables, validation results, process exit and port release where applicable. Check that no task-only artifacts remain, that pre-existing work is intact and that no report was retained without authorization. Distinguish retained deliverables, removed and remaining artifacts, preserved historical files and any pending cleanup in the final response.
 
 ## Documentation Maintenance
 
 Update only the document responsible for the changed information:
 
-- `Docs/README.md`: project stage, environment, blockers, immediate direction, verification boundaries.
+- `Docs/README.md`: project stage, environment, blockers, current handoff and immediate direction, verification boundaries.
 - `Docs/GAME_DESIGN.md`: user-approved gameplay decisions, scope, and design rules.
+- `Docs/DESIGN_*.md`: approved domain parameters and clearly marked examples. Link to their owning rule rather than copying values across documents.
+- `Docs/SYSTEM_REGISTRY.md`: approved classifications and verified implementation status. Respect any active architecture freeze.
 - `Docs/ARCHITECTURE.md`: system ownership, architecture relationships, contracts, SceneTree structure, and cross-system data flow.
 - `Docs/CODEMAP.md`: important file paths, entry points, and navigation guidance.
 

@@ -23,10 +23,11 @@ config/icon="res://icon.svg"
 
 GameManager="*res://Scripts/GameManager.gd"
 SaveManager="*res://Scripts/SaveManager.gd"
+ContentCatalog="*res://Scripts/Content/ContentCatalog.gd"
 AllCardData="*res://Scripts/CardData/AllCardData.gd"
 AllWeaponData="*res://Scripts/WeaponData/AllWeaponData.gd"
 AllEnemyData="*res://Scripts/EnemyData/AllEnemyData.gd"
-PlayerSaveManager="*res://Scripts/PlayerSaveManager.gd"
+PlayerLoadoutSystem="*res://PlayerLoadoutSystem/player_loadout_system.gd"
 godot_mcp_runtime="*uid://bl6s85ugn4sex"
 
 [debug]

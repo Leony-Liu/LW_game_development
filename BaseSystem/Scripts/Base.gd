@@ -27,7 +27,10 @@ func _ready() -> void:
 	base_ui.expedition_confirmed.connect(_on_expedition_confirmed)
 	base_ui.modal_close_requested.connect(_close_modal)
 	base_ui.card_transfer_requested.connect(_on_card_transfer_requested)
-	base_ui.show_material_balances(PlayerSaveManager.get_material_balances())
+	# 直接运行基地场景时也通过同一入口恢复档案。
+	if not PlayerLoadoutSystem.open_profile(GameManager.new_game_config as NewGameConfig):
+		push_error("[Base] 无法打开玩家档，已保留原数据。")
+	base_ui.show_material_balances(PlayerLoadoutSystem.get_material_balances())
 
 # 原生 Area3D 提供范围事实；只选择与真实玩家碰撞体重叠的最近设施。
 func _process(_delta: float) -> void:
@@ -51,7 +54,7 @@ func _input(event: InputEvent) -> void:
 func _open_player_menu() -> void:
 	if _modal != Modal.NONE:
 		return
-	var weapon: WeaponInstance = PlayerSaveManager.get_current_weapon() if PlayerSaveManager.ensure_loaded() else null
+	var weapon: WeaponInstance = PlayerLoadoutSystem.get_weapon_snapshot()
 	_previous_mode = player_visual.current_mode
 	_previous_mouse_mode = Input.mouse_mode
 	if not player_visual.change_mode("modal"):
@@ -114,7 +117,7 @@ func _open_facility(area: Area3D) -> void:
 		base_ui.show_confirmation()
 	else:
 		_modal = Modal.DECK_EDITOR
-		_editing_weapon = PlayerSaveManager.get_current_weapon() if PlayerSaveManager.ensure_loaded() else null
+		_editing_weapon = PlayerLoadoutSystem.get_weapon_snapshot()
 		base_ui.show_editor(_editing_weapon)
 
 # 仅按钮确认后调用已有保存感知入口；失败保持弹窗和锁定状态供重试。
@@ -140,21 +143,14 @@ func _close_modal() -> void:
 	Input.mouse_mode = _previous_mouse_mode
 	_update_interaction_target()
 
-# UI 只提供意图；Base 校验当前武器与源卡牌后移动原实例。
+# 界面只保留副本，收到成功结果才刷新编辑器。
 func _on_card_transfer_requested(source_id: String, uid: String) -> void:
 	if _modal != Modal.DECK_EDITOR or _editing_weapon == null or get_tree().current_scene != self:
 		return
-	if source_id not in ["combat_deck", "reserve_deck"]:
+	var request := PlayerLoadoutSystem.TransferRequest.new(_editing_weapon.unique_id, source_id, uid)
+	var result := PlayerLoadoutSystem.transfer_card(request)
+	if result.weapon == null:
+		base_ui.show_editor_status(result.error)
 		return
-	var source: CardContainer = _editing_weapon.combat_deck if source_id == "combat_deck" else _editing_weapon.reserve_deck
-	var destination: CardContainer = _editing_weapon.reserve_deck if source == _editing_weapon.combat_deck else _editing_weapon.combat_deck
-	if source.find_card(uid) == null:
-		base_ui.show_editor_status("卡牌已不在原牌组，请重新操作。")
-		return
-	if destination.capacity >= 0 and destination.get_cards().size() >= destination.capacity:
-		base_ui.show_editor_status("实战牌组已满（20/20），请先移出一张卡牌。")
-		return
-	if not source.transfer_to(destination, uid):
-		base_ui.show_editor_status("移动失败；原卡牌与牌组保持不变，请查看日志。")
-		return
+	_editing_weapon = result.weapon
 	base_ui.refresh_editor(_editing_weapon)
