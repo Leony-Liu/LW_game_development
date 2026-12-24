@@ -10,12 +10,13 @@ const LootPickup = preload("res://ExpeditionSystem/WorldSystem/RoomSystem/Script
 const LootCargo = preload("res://Scripts/RefCounted/ExpeditionLootCargo.gd")
 const ConversionStorage = preload("res://ExpeditionSystem/WorldSystem/RoomSystem/Scripts/ConversionStorageFacility.gd")
 const ExtractionSettlement = preload("res://ExpeditionSystem/Scripts/ExpeditionExtractionSettlement.gd")
-const TEST_GOBLET_DATA_PATH := "res://Tests/Fixtures/ExpeditionItems/GoldGoblet.tres"
-const TEST_GOBLET_ICON_PATH := "res://Arts/Props/GoldGoblet.png"
-const TEST_GOBLET_POSITIONS: Array[Vector3] = [
-	Vector3(-1.6, 0.1, 2.5), Vector3(-3.0, 0.1, 2.5), Vector3(-4.4, 0.1, 2.5),
-	Vector3(-1.6, 0.1, 4.1), Vector3(-3.0, 0.1, 4.1), Vector3(-4.4, 0.1, 4.1),
-]
+const Contracts = preload("res://ExpeditionSystem/Scripts/ExpeditionLootContracts.gd")
+const TEST_LOOT_PLACED_META: StringName = &"_expedition_test_loot_placed"
+const TEST_LOOT_Y: float = 0.1
+const TEST_LOOT_TOP_Z: float = 2.6
+const TEST_LOOT_ROW_SPACING: float = 1.05
+const TEST_LOOT_COLUMN_SPACING: float = 1.8
+const TEST_LOOT_INNER_X: float = 2.4
 
 signal death_confirmed
 signal return_to_base_requested
@@ -34,8 +35,7 @@ var _extraction_operation_id := 0
 @export var conversion_storage_panel: Control
 @export var expedition_map: Control
 @export var card_workbench: Control
-@export var loot_catalog: ExpeditionItemCatalog
-@export var enable_test_goblets: bool = false
+@export var enable_test_loot_layout: bool = false
 
 @export_category("玩家战斗属性")
 @export var player_attributes_configured: bool = false
@@ -56,9 +56,9 @@ var _is_starting_battle := false
 var _result_pending := false
 var _deck_initialized := false
 var _expedition_player_data: ExpeditionPlayerData
-var _active_loot_catalog: ExpeditionItemCatalog
-var _test_goblet: ExpeditionItemData
-var _test_goblets_placed := false
+var _loot_definitions: Dictionary[StringName, LootDefinition] = {}
+var _material_definitions: Dictionary[StringName, MaterialDefinition] = {}
+var _material_order: Array[StringName] = []
 var _player_menu_open := false
 var _storage_panel_open := false
 var _storage_facility: ConversionStorage
@@ -68,6 +68,9 @@ var _encounter_accepted := false
 var _encounter_reward_active := false
 var _encounter_soul_reward: int = 0
 var _encounter_reward_claimed := false
+var _preview_pickup: LootPickup
+var _preview_cargo_version: int = -1
+var _cargo_version: int = 0
 
 
 # 当前远征的唯一终局门闩，同时拒绝战斗、结果和世界转换冲突。
@@ -101,6 +104,7 @@ func _process(_delta: float) -> void:
 		_close_storage_panel(_can_keep_exploration_modal())
 	if is_instance_valid(world_manager):
 		world_manager.update_interaction_targets(_can_begin_terminal_operation())
+	_refresh_loot_preview()
 
 
 # 接受只代表已锁定操作并上报，应用层仍须验证结算及保存。
@@ -137,30 +141,26 @@ func is_extraction_pending(operation_id: int) -> bool:
 	return _terminal_state == TerminalState.EXTRACTING and operation_id == _extraction_operation_id
 
 
-# 只按箱内数量汇总材料，在乘加前校验精度及存档上限。
+# 只按箱内完整物品件数生成候选结果，不转换材料或新增黄金。
 func build_extraction_settlement(operation_id: int) -> ExtractionSettlement:
 	if not is_extraction_pending(operation_id) or _expedition_player_data == null:
 		return ExtractionSettlement.new(operation_id, "撤离未完成：远征操作已失效。")
 	var cargo := _expedition_player_data.get_loot_cargo()
-	if cargo == null or _active_loot_catalog == null:
-		return ExtractionSettlement.new(operation_id, "撤离未完成：缺少储物箱或物品目录。")
-	var quantities: Dictionary = cargo.get_storage_snapshot()["quantities"]
-	var totals: Array[int] = [0, 0, 0, 0]
-	for item_id in quantities:
-		var item := _active_loot_catalog.get_item(item_id)
-		if item == null:
-			return ExtractionSettlement.new(operation_id, "撤离未完成：箱内物品 ID %d 缺少定义。" % item_id)
-		var quantity: int = quantities[item_id]
-		if quantity <= 0:
-			return ExtractionSettlement.new(operation_id, "撤离未完成：箱内物品 ID %d 的数量无效。" % item_id)
-		var yields: Array[int] = [item.wood_yield, item.iron_yield, item.steel_yield, item.gold_yield]
-		for index in totals.size():
-			@warning_ignore("integer_division")
-			var max_yield: int = (ExtractionSettlement.MAX_MATERIAL_COUNT - totals[index]) / quantity
-			if yields[index] < 0 or yields[index] > max_yield:
-				return ExtractionSettlement.new(operation_id, "撤离未完成：箱内物品 ID %d 的转化超出存档范围。" % item_id)
-			totals[index] += yields[index] * quantity
-	return ExtractionSettlement.new(operation_id, "", totals[0], totals[1], totals[2], totals[3])
+	if cargo == null or _loot_definitions.is_empty():
+		return ExtractionSettlement.new(operation_id, "撤离未完成：缺少储物箱或正式战利品定义。")
+	var quantities: Dictionary = cargo.get_storage_snapshot().get("quantities", {})
+	var candidates: Dictionary = {}
+	for raw_id in quantities:
+		if not (raw_id is String or raw_id is StringName):
+			return ExtractionSettlement.new(operation_id, "撤离未完成：箱内物品引用类型无效。")
+		var content_id := StringName(raw_id)
+		if not _loot_definitions.has(content_id):
+			return ExtractionSettlement.new(operation_id, "撤离未完成：箱内物品 %s 缺少定义。" % content_id)
+		var quantity: Variant = quantities[raw_id]
+		if not quantity is int or quantity <= 0:
+			return ExtractionSettlement.new(operation_id, "撤离未完成：箱内物品 %s 的数量无效。" % content_id)
+		candidates[content_id] = quantity
+	return ExtractionSettlement.new(operation_id, "", candidates)
 
 
 # 存档提交后锁定终局，当前实例只允许完成返回。
@@ -296,11 +296,15 @@ func _on_loot_pickup_requested(pickup: LootPickup) -> void:
 	var result := cargo.try_add_loot(pickup.item_id, pickup.quantity)
 	match result:
 		LootCargo.Result.OK:
+			_cargo_version += 1
+			_preview_pickup = null
 			pickup.mark_claimed()
 		LootCargo.Result.CAPACITY_EXCEEDED:
 			pickup.show_status("随身承重不足")
 		LootCargo.Result.UNKNOWN_ITEM:
 			pickup.show_status("未知远征物品")
+		LootCargo.Result.INVALID_QUANTITY:
+			pickup.show_status("物品数量无效")
 		_:
 			pickup.show_status("当前无法拾取")
 
@@ -400,6 +404,8 @@ func _on_deposit_instance_requested(instance_id: int) -> void:
 		return
 	var cargo := _expedition_player_data.get_loot_cargo()
 	var result := cargo.try_deposit_instance(instance_id)
+	if result == LootCargo.Result.OK:
+		_cargo_version += 1
 	var message := "储物箱剩余承重不足。" if result == LootCargo.Result.CAPACITY_EXCEEDED else ""
 	_refresh_storage_panel(cargo, result, message)
 
@@ -410,6 +416,8 @@ func _on_deposit_all_requested() -> void:
 		return
 	var cargo := _expedition_player_data.get_loot_cargo()
 	var result := cargo.try_deposit_all()
+	if result == LootCargo.Result.OK:
+		_cargo_version += 1
 	var message := ""
 	if result == LootCargo.Result.CAPACITY_EXCEEDED:
 		var carried := cargo.get_carried_snapshot()
@@ -428,28 +436,84 @@ func _refresh_storage_panel(cargo: LootCargo, result: LootCargo.Result, message:
 	)
 
 
-# 由远征补齐物品定义，界面只接收按种类或实例排列的展示数据。
-func _cargo_display(snapshot: Dictionary, grouped: bool) -> Dictionary:
-	var rows: Array[Dictionary] = []
-	var entries: Dictionary = snapshot["quantities"] if grouped else snapshot["instances"]
-	for key in entries:
-		var item_id: int = key if grouped else entries[key]
-		var item := _active_loot_catalog.get_item(item_id)
-		if item == null:
-			push_error("[ExpeditionManager] 无法展示物品 ID %d：缺少物品定义。" % item_id)
+# 由远征补齐正式定义，背包按种类汇总，储物箱保留逐件实例身份。
+func _cargo_display(snapshot: Dictionary, grouped: bool) -> Contracts.ExpeditionLootContainerView:
+	var rows: Array[Contracts.ExpeditionLootView] = []
+	if grouped:
+		var quantities: Dictionary = snapshot.get("quantities", {})
+		for raw_id in quantities:
+			var view := _make_loot_view(StringName(raw_id), int(quantities[raw_id]), 0)
+			if view != null:
+				rows.append(view)
+	else:
+		var instances: Dictionary = snapshot.get("instances", {})
+		for raw_instance_id in instances:
+			var view := _make_loot_view(
+				StringName(instances[raw_instance_id]), 1, int(raw_instance_id)
+			)
+			if view != null:
+				rows.append(view)
+	return Contracts.ExpeditionLootContainerView.new(
+		rows, int(snapshot.get("weight_grams", 0)), int(snapshot.get("limit_grams", 0))
+	)
+
+
+# 从只读定义构造独立展示项，材料按配置顺序列出全部单件产出。
+func _make_loot_view(
+	content_id: StringName, quantity: int, instance_id: int = 0
+) -> Contracts.ExpeditionLootView:
+	var definition: LootDefinition = _loot_definitions.get(content_id)
+	if definition == null:
+		push_error("[ExpeditionManager] 无法展示战利品 %s：缺少正式定义。" % content_id)
+		return null
+	var yield_views: Array[Contracts.ExpeditionLootYieldView] = []
+	var yields: Dictionary[StringName, int] = definition.get_yields()
+	for material_id in _material_order:
+		if not yields.has(material_id):
 			continue
-		rows.append({
-			"instance_id": 0 if grouped else key,
-			"name": item.display_name,
-			"quantity": entries[key] if grouped else 1,
-			"weight_grams": item.weight_grams,
-			"wood_yield": item.wood_yield,
-			"iron_yield": item.iron_yield,
-			"steel_yield": item.steel_yield,
-			"gold_yield": item.gold_yield,
-			"icon": item.icon,
-		})
-	return {"items": rows, "weight_grams": snapshot["weight_grams"], "limit_grams": snapshot["limit_grams"]}
+		var material: MaterialDefinition = _material_definitions.get(material_id)
+		var material_name: String = material.get_display_name() if material != null else String(material_id)
+		yield_views.append(Contracts.ExpeditionLootYieldView.new(
+			material_id, material_name, int(yields[material_id])
+		))
+	return Contracts.ExpeditionLootView.new(
+		content_id, definition.get_display_name(), definition.get_icon(), quantity,
+		definition.get_weight_grams(), instance_id, yield_views
+	)
+
+
+# 只为 World 当前选中的掉落点刷新正式预览与随身承重，不改变目标选择。
+func _refresh_loot_preview() -> void:
+	var pickup: LootPickup = null
+	if is_instance_valid(world_manager):
+		pickup = world_manager.get_active_loot_pickup()
+	if pickup == null:
+		_preview_pickup = null
+		return
+	if pickup == _preview_pickup and _preview_cargo_version == _cargo_version:
+		return
+	if _expedition_player_data == null:
+		return
+	var cargo := _expedition_player_data.get_loot_cargo()
+	if cargo == null:
+		return
+	var snapshot := cargo.get_carried_snapshot()
+	var loot_view := pickup.get_loot_view()
+	if loot_view == null:
+		loot_view = _make_loot_view(pickup.item_id, pickup.quantity)
+	if loot_view == null:
+		return
+	var player: CharacterBody3D = null
+	if is_instance_valid(world_manager) and is_instance_valid(world_manager.player_visual):
+		player = world_manager.player_visual.player
+	pickup.configure_interaction(
+		player, true,
+		Contracts.ExpeditionLootPickupPreview.new(
+			loot_view, int(snapshot.get("weight_grams", 0)), int(snapshot.get("limit_grams", 0))
+		)
+	)
+	_preview_pickup = pickup
+	_preview_cargo_version = _cargo_version
 
 
 # 离开场景时只清理会话，不重新启用即将退出的玩家。
@@ -472,62 +536,194 @@ func _unhandled_input(event: InputEvent) -> void:
 		return_to_base_requested.emit()
 
 
-# 初始化武器和战利品容器；只发布完整的本次远征数据。
+# 校验正式定义后创建武器、空容器和独立上限；只发布完整的本次远征数据。
 func initialize_player_data(
-	source: WeaponInstance, carried_limit_grams: int, storage_limit_grams: int, initial_soul: int = 0
+	source: WeaponInstance, carried_limit_grams: int, storage_limit_grams: int,
+	loot_definitions: Dictionary, material_definitions: Dictionary, initial_soul: int = 0
 ) -> bool:
-	clear_player_data()
-	var run_catalog := _build_run_loot_catalog()
+	if source == null or carried_limit_grams <= 0 or storage_limit_grams <= 0:
+		push_error("[ExpeditionManager] 玩家数据初始化失败：来源武器或承重上限无效。")
+		return false
+	var normalized_materials := _normalize_material_definitions(material_definitions)
+	if normalized_materials.is_empty():
+		push_error("[ExpeditionManager] 玩家数据初始化失败：正式材料定义无效。")
+		return false
+	var normalized_loot := _normalize_loot_definitions(loot_definitions, normalized_materials)
+	if normalized_loot.is_empty():
+		push_error("[ExpeditionManager] 玩家数据初始化失败：正式战利品定义无效。")
+		return false
 	var data := ExpeditionPlayerData.new()
 	if not data.initialize_from_weapon(
 		source, initial_soul, Callable(AllCardData, "get_card_pool"),
-		player_max_hp, player_current_hp, run_catalog, carried_limit_grams, storage_limit_grams
+		player_max_hp, player_current_hp, normalized_loot, carried_limit_grams, storage_limit_grams
 	):
 		push_error("[ExpeditionManager] 玩家数据初始化失败。")
-		_test_goblet = null
 		return false
+	# 新数据完整创建后才清理旧会话并发布，失败不改变现有状态。
+	clear_player_data()
+	_loot_definitions = normalized_loot
+	_material_definitions = normalized_materials
+	_material_order = _sorted_material_order(normalized_materials)
 	_expedition_player_data = data
-	_active_loot_catalog = run_catalog
 	data.get_wallet().balance_changed.connect(_on_soul_balance_changed)
 	_deck_initialized = true
 	if is_node_ready():
-		_place_test_goblets()
+		_try_place_test_loot_layout()
 	var cards := get_player_deck()
 	var content_state := "CONFIGURED_EMPTY" if cards.is_empty() else "READY"
-	print("[ExpeditionManager] 玩家数据初始化完成：独立武器副本，内容状态 %s，战斗牌数量 %d。" % [content_state, cards.size()])
+	print(
+		"[ExpeditionManager] 玩家数据初始化完成：独立武器副本、%d 种战利品定义，内容状态 %s，战斗牌数量 %d。"
+		% [normalized_loot.size(), content_state, cards.size()]
+	)
 	return true
 
 
-# 开发测试物品使用这趟远征自己的目录，保留正式目录资源。
-func _build_run_loot_catalog() -> ExpeditionItemCatalog:
-	if loot_catalog == null or not enable_test_goblets or not OS.is_debug_build():
-		return loot_catalog
-	var fixture := ResourceLoader.load(TEST_GOBLET_DATA_PATH) as ExpeditionItemData
-	if fixture == null:
-		push_warning("[ExpeditionManager] 无法加载黄金高脚杯测试资源。")
-		return loot_catalog
-	_test_goblet = fixture.duplicate() as ExpeditionItemData
-	if ResourceLoader.exists(TEST_GOBLET_ICON_PATH, "Texture2D"):
-		_test_goblet.icon = ResourceLoader.load(TEST_GOBLET_ICON_PATH, "Texture2D") as Texture2D
-	var catalog := ExpeditionItemCatalog.new()
-	catalog.entries.assign(loot_catalog.entries)
-	catalog.entries.append(_test_goblet)
-	return catalog
+# 规范化材料定义副本，拒绝缺失字段、重复键或非法排序值。
+func _normalize_material_definitions(
+	raw_definitions: Dictionary
+) -> Dictionary[StringName, MaterialDefinition]:
+	var checked: Dictionary[StringName, MaterialDefinition] = {}
+	for raw_id in raw_definitions:
+		if not (raw_id is String or raw_id is StringName):
+			return {}
+		var content_id := StringName(raw_id)
+		var definition := raw_definitions[raw_id] as MaterialDefinition
+		if (
+			content_id == &"" or checked.has(content_id) or definition == null
+			or definition.get_content_id() != content_id
+			or definition.get_display_name().strip_edges().is_empty()
+		):
+			return {}
+		checked[content_id] = definition
+	return checked
 
 
-# 新地图挂载了新的初始房，允许摆放一组新的测试掉落。
+# 规范化战利品定义并确认全部产出引用已注册材料。
+func _normalize_loot_definitions(
+	raw_definitions: Dictionary, material_definitions: Dictionary[StringName, MaterialDefinition]
+) -> Dictionary[StringName, LootDefinition]:
+	var checked: Dictionary[StringName, LootDefinition] = {}
+	for raw_id in raw_definitions:
+		if not (raw_id is String or raw_id is StringName):
+			return {}
+		var content_id := StringName(raw_id)
+		var definition := raw_definitions[raw_id] as LootDefinition
+		if (
+			content_id == &"" or checked.has(content_id) or definition == null
+			or definition.get_content_id() != content_id
+			or definition.get_display_name().strip_edges().is_empty()
+			or definition.get_weight_grams() <= 0
+		):
+			return {}
+		var yields := definition.get_yields()
+		if yields.is_empty():
+			return {}
+		for material_id in yields:
+			var amount: Variant = yields[material_id]
+			if not material_definitions.has(material_id):
+				return {}
+			if not amount is int or amount <= 0:
+				return {}
+		checked[content_id] = definition
+	return checked
+
+
+# 材料顺序沿用配置排序值，用于预览与分解提示的一致展示。
+func _sorted_material_order(
+	material_definitions: Dictionary[StringName, MaterialDefinition]
+) -> Array[StringName]:
+	var ids: Array[StringName] = []
+	for id in material_definitions:
+		ids.append(id)
+	ids.sort_custom(func(a: StringName, b: StringName) -> bool:
+		var first := material_definitions[a].get_sort_order()
+		var second := material_definitions[b].get_sort_order()
+		return String(a) < String(b) if first == second else first < second
+	)
+	return ids
+
+
+# 新地图挂载了新的初始房，只在开发构建且开关启用时尝试摆放一次。
 func _on_initial_room_assembled() -> void:
-	_test_goblets_placed = false
-	_place_test_goblets()
+	_try_place_test_loot_layout()
 
 
-# 兼容应用切场前注入和编辑器直接打开远征后的注入。
-func _place_test_goblets() -> void:
-	if _test_goblet == null or _test_goblets_placed or not is_instance_valid(world_manager):
+# 兼容应用切场前注入和直接运行场景后的注入；每张新地图至多摆放一次。
+func _try_place_test_loot_layout() -> void:
+	if not enable_test_loot_layout or not OS.is_debug_build():
 		return
-	_test_goblets_placed = world_manager.place_initial_room_loot(_test_goblet.id, TEST_GOBLET_POSITIONS, _test_goblet.icon)
-	if not _test_goblets_placed:
-		push_warning("[ExpeditionManager] 黄金高脚杯测试掉落未完成摆放。")
+	if not _deck_initialized or _loot_definitions.is_empty():
+		return
+	if (
+		not is_instance_valid(world_manager) or not is_instance_valid(world_manager.room_set)
+		or not is_instance_valid(world_manager.player_visual)
+	):
+		return
+	var rooms: Dictionary = world_manager.mapdata.get("rooms", {})
+	var initial_room: RoomData = rooms.get(world_manager.initial_room_coords)
+	if initial_room == null:
+		return
+	var room_instance := world_manager.room_set.get_room_instance(initial_room)
+	if room_instance == null or not room_instance.is_inside_tree():
+		return
+	if room_instance.has_meta(TEST_LOOT_PLACED_META):
+		return
+	# 先记下本次地图已处理，避免任何重复信号再次生成第二组测试物品。
+	room_instance.set_meta(TEST_LOOT_PLACED_META, true)
+	var requests := _build_test_loot_layout()
+	if requests.is_empty():
+		push_warning("[ExpeditionManager] 开发战利品布局为空，未摆放测试物品。")
+		return
+	if not world_manager.place_initial_room_loot(requests):
+		push_warning("[ExpeditionManager] 开发战利品布局未完成摆放，本张地图不重试。")
+		return
+	print("[ExpeditionManager] 开发战利品摆放完成：%d 种，每种一件。" % requests.size())
+
+
+# 按材料展示顺序生成单列分组，混合产出列置末；仅用于开发验证。
+func _build_test_loot_layout() -> Array[Contracts.ExpeditionLootPlacementRequest]:
+	var requests: Array[Contracts.ExpeditionLootPlacementRequest] = []
+	var single_groups: Dictionary = {}
+	for material_id in _material_order:
+		single_groups[material_id] = []
+	var mixed_group: Array[StringName] = []
+	for content_id in _loot_definitions:
+		var definition := _loot_definitions[content_id]
+		var yields := definition.get_yields()
+		if yields.size() == 1 and single_groups.has(yields.keys()[0]):
+			single_groups[yields.keys()[0]].append(content_id)
+		else:
+			mixed_group.append(content_id)
+	var active_groups: Array = []
+	for material_id in _material_order:
+		if not single_groups[material_id].is_empty():
+			active_groups.append(single_groups[material_id])
+	if not mixed_group.is_empty():
+		active_groups.append(mixed_group)
+	var column_count := active_groups.size()
+	if column_count == 0:
+		return requests
+	var left_count := ceili(column_count / 2.0)
+	var column_positions: Array[float] = []
+	for index in left_count:
+		column_positions.append(
+			-TEST_LOOT_INNER_X - float(left_count - 1 - index) * TEST_LOOT_COLUMN_SPACING
+		)
+	for index in column_count - left_count:
+		column_positions.append(TEST_LOOT_INNER_X + float(index) * TEST_LOOT_COLUMN_SPACING)
+	for column_index in column_count:
+		var group: Array = active_groups[column_index]
+		for row_index in group.size():
+			var content_id: StringName = group[row_index]
+			var view := _make_loot_view(content_id, 1)
+			if view == null:
+				continue
+			var local_position := Vector3(
+				column_positions[column_index], TEST_LOOT_Y,
+				TEST_LOOT_TOP_Z + float(row_index) * TEST_LOOT_ROW_SPACING
+			)
+			requests.append(Contracts.ExpeditionLootPlacementRequest.new(view, local_position))
+	return requests
 
 
 # 清理仅释放本次远征数据，不写入持久武器或存档。
@@ -538,8 +734,12 @@ func clear_player_data() -> void:
 	_close_storage_panel(false)
 	_clear_encounter_state()
 	_deck_initialized = false
-	_active_loot_catalog = null
-	_test_goblet = null
+	_loot_definitions.clear()
+	_material_definitions.clear()
+	_material_order.clear()
+	_preview_pickup = null
+	_preview_cargo_version = -1
+	_cargo_version = 0
 	if _expedition_player_data != null:
 		var wallet := _expedition_player_data.get_wallet()
 		if wallet != null and wallet.balance_changed.is_connected(_on_soul_balance_changed):
@@ -677,6 +877,8 @@ func _ready() -> void:
 	result_ui.restart_requested.connect(_on_restart_requested)
 	result_ui.extraction_return_retry_pressed.connect(_on_extraction_return_retry_pressed)
 	battle_manager.set_presentation_ready(false)
+	# 兼容地图在玩家数据之后入树的顺序；尚无初始房时只会安全跳过。
+	_try_place_test_loot_layout()
 
 
 # 接收有效遭遇事实，并在启动成功后接受原请求。

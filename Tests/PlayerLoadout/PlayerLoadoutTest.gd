@@ -4,8 +4,13 @@ extends SceneTree
 
 const Manager = preload("res://PlayerLoadoutSystem/player_loadout_manager.gd")
 const Storage = preload("res://Scripts/SaveManager.gd")
+const Profile = preload("res://PlayerLoadoutSystem/player_profile.gd")
+const Contracts = preload("res://PlayerLoadoutSystem/warehouse_contracts.gd")
 const Settlement = preload("res://ExpeditionSystem/Scripts/ExpeditionExtractionSettlement.gd")
 const CONFIG = preload("res://Scripts/NewGame.tres")
+const SHIELD := &"core:loot/iron_bound_shield"
+const HAMMER := &"core:loot/discarded_hammer"
+const BOWL := &"core:loot/wooden_bowl"
 
 var _checks := 0
 var _failures := 0
@@ -146,23 +151,82 @@ func _check_reentry() -> void:
 	_storage.unload_current_save()
 	_check(_storage.current_slot_id == _slot, "拒绝重入卸载")
 
-# 只在远征活动期间提交一次，失败保留标记和余额。
+# 只在远征活动期间提交一次，箱内完整物品入库并保留材料与旧黄金。
 func _test_settlement() -> void:
-	var result := Settlement.new(1, "", 2, 3, 4, 5)
+	var result := Settlement.new(1, "", {SHIELD: 2, HAMMER: 1})
 	_check(not _player.commit_extraction(result), "未出征不得结算")
 	_check(_player.save_with_expedition_marker(true) and _reload() and _player.was_expedition_active(), "中断标记")
-	_check(not _player.commit_extraction(Settlement.new(1, "", -1)), "拒绝负数")
+	var seeded: Profile = _player._module.current.clone()
+	seeded.warehouse_loot[SHIELD] = 1
+	seeded.materials[&"core:material/wood"] = 3
+	seeded.prototype_gold = 7
+	_check(_player._commit(seeded) and _player.get_warehouse_snapshot().total_weight_grams == 1200, "准备已有仓库与旧余额")
+	var invalid_cases := [
+		Settlement.new(1, "撤离失败"),
+		Settlement.new(1, "", {&"core:loot/not_exist": 1}),
+		Settlement.new(1, "", {SHIELD: 0}),
+		Settlement.new(1, "", {SHIELD: -1}),
+		Settlement.new(1, "", {SHIELD: 1.5}),
+		Settlement.new(1, "", {SHIELD: "2"}),
+		Settlement.new(1, "", {SHIELD: Profile.MAX_COUNT}),
+		Settlement.new(0, "", {HAMMER: 1}),
+	]
+	for bad in invalid_cases:
+		_check(not _player.commit_extraction(bad), "拒绝非法结算 " + str(bad.loot_quantities))
+	_check(
+		_player.was_expedition_active() and _player.get_warehouse_snapshot().total_weight_grams == 1200,
+		"非法结算不改变仓库与标记"
+	)
 	_block_write()
 	_check(not _player.commit_extraction(result), "拒绝保存失败的结算")
-	_check(_player.was_expedition_active() and _player.get_material_balances().wood == 0, "无部分入账")
+	_check(
+		_player.was_expedition_active() and _player.get_warehouse_snapshot().total_weight_grams == 1200,
+		"保存失败无部分入账"
+	)
 	_unblock_write()
 	_check(_player.commit_extraction(result), "重试结算")
 	_check(not _player.commit_extraction(result), "拒绝重复入账")
+	var after := _player.get_warehouse_snapshot()
+	_check(
+		after.total_weight_grams == 4350 and _item_quantity(after, SHIELD) == 3
+		and _item_quantity(after, HAMMER) == 1,
+		"只并入箱内 3 件共 3150 g"
+	)
+	_check(_player.get_material_balances() == {"wood": 3, "iron": 0, "steel": 0, "gold": 7}, "材料与旧黄金不变")
 	_check(_reload() and not _player.was_expedition_active(), "结束标记重载")
-	_check(_player.get_material_balances() == {"wood": 2, "iron": 3, "steel": 4, "gold": 5}, "材料重载")
+	_check(_player.get_warehouse_snapshot().total_weight_grams == 4350, "入库结果重载")
 	var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(_path)).modules_data.player_profile
 	_check(raw.schema_version == 2 and raw.has("warehouse_loot") and raw.warehouse_limit_grams == 10000, "v2 存档字段")
-	_check(raw.materials.has("core:material/iron") and raw.materials.size() == 3 and raw.prototype_gold == 5, "黄金独立")
+	_check(
+		raw.warehouse_loot.get(String(SHIELD)) == 3 and raw.warehouse_loot.get(String(HAMMER)) == 1
+		and raw.materials.has("core:material/wood") and raw.materials.size() == 1
+		and raw.prototype_gold == 7,
+		"战利品入库且旧黄金独立保留"
+	)
+
+	# 合法超重仍完整入库并清除标记；新出征与再次置标记受超重限制。
+	var overweight: Profile = _player._module.current.clone()
+	overweight.warehouse_loot.clear()
+	overweight.warehouse_loot[SHIELD] = 8
+	overweight.warehouse_loot[BOWL] = 2
+	_check(_player._commit(overweight), "准备超重结算样本")
+	_check(_player.save_with_expedition_marker(true), "超重样本进入活动标记")
+	var heavy := Settlement.new(2, "", {SHIELD: 2, HAMMER: 1})
+	_check(_player.commit_extraction(heavy), "允许合法超重入库")
+	var heavy_snapshot := _player.get_warehouse_snapshot()
+	_check(
+		heavy_snapshot.total_weight_grams == 13050 and heavy_snapshot.overweight_grams == 3050
+		and _item_quantity(heavy_snapshot, SHIELD) == 10 and _item_quantity(heavy_snapshot, HAMMER) == 1,
+		"超重入库件数与重量完整"
+	)
+	_check(_player.get_expedition_block_reason().contains("3050") and _player.prepare_expedition() == null, "超重阻止新出征")
+	_check(not _player.save_with_expedition_marker(true), "超重阻止再次置活动标记")
+	_check(_reload() and _player.get_warehouse_snapshot().total_weight_grams == 13050, "超重入库重载")
+	_check(not _player.was_expedition_active(), "超重入库后标记已清除")
+	var restored: Profile = _player._module.current.clone()
+	restored.warehouse_loot.clear()
+	restored.warehouse_loot[SHIELD] = 1
+	_check(_player._commit(restored), "恢复正常仓库样本供后续用例")
 
 # 同时检查坏档原文保护、模板缺失和保留原内存。
 func _test_invalid() -> void:
@@ -199,3 +263,11 @@ func _test_empty() -> void:
 	_write(JSON.stringify(data))
 	_check(_reload() and _player.get_weapon_snapshot() == null, "无武器重载")
 	_check(_player.prepare_expedition() == null, "空装备不能出征")
+
+
+# 读取仓库快照里指定完整 ID 的件数，缺失返回零。
+func _item_quantity(snapshot: Contracts.WarehouseSnapshot, id: StringName) -> int:
+	for item in snapshot.items:
+		if item.content_id == id:
+			return item.quantity
+	return 0

@@ -6,6 +6,7 @@ extends Node
 const LootPickup = preload("res://ExpeditionSystem/WorldSystem/RoomSystem/Scripts/LootPickup.gd")
 const LootPickupScene = preload("res://ExpeditionSystem/WorldSystem/RoomSystem/Prefab/LootPickup.tscn")
 const ConversionStorage = preload("res://ExpeditionSystem/WorldSystem/RoomSystem/Scripts/ConversionStorageFacility.gd")
+const Contracts = preload("res://ExpeditionSystem/Scripts/ExpeditionLootContracts.gd")
 
 signal encounter_requested(room_data: RoomData, enemy_id: int)
 signal world_state_changed(previous_state: int, current_state: int)
@@ -295,38 +296,73 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	elif target != null:
 		target.request_interaction()
 
-# 将掉落点挂到本地图的真实房间下，场景树负责随房清理。
+# 将正式掉落点挂到本地图的真实房间下，场景树负责随房清理。
 func place_loot_pickup(
-	room: RoomData, item_id: int, quantity: int, local_position: Vector3, visual_texture: Texture2D = null
+	room: RoomData, request: Contracts.ExpeditionLootPlacementRequest
 ) -> LootPickup:
 	if room == null or not is_instance_valid(room_set) or mapdata.get("rooms", {}).get(room.room_position) != room:
 		return null
 	var room_instance := room_set.get_room_instance(room)
 	if room_instance == null or not room_instance.is_assembled or not room_instance.is_inside_tree():
 		return null
-	if item_id <= 0 or quantity <= 0 or not local_position.is_finite():
+	if (
+		request == null or request.loot == null or request.loot.content_id == &""
+		or request.loot.quantity <= 0 or not _is_valid_loot_position(room_instance, request.local_position)
+	):
 		return null
 	var pickup := LootPickupScene.instantiate() as LootPickup
-	pickup.item_id = item_id
-	pickup.quantity = quantity
-	pickup.position = local_position
-	pickup.visual_texture = visual_texture
+	pickup.item_id = request.loot.content_id
+	pickup.quantity = request.loot.quantity
+	pickup.loot_view = request.loot
+	pickup.position = request.local_position
+	pickup.visual_texture = request.loot.icon
 	room_instance.add_child(pickup)
 	return pickup
 
 
-# 在初始房一次摆放多个独立拾取点，失败时撤下本次已摆放节点。
-func place_initial_room_loot(item_id: int, positions: Array[Vector3], texture: Texture2D) -> bool:
+# 在初始房一次摆放多个正式拾取点，任一项失败时撤下本批已摆节点。
+func place_initial_room_loot(requests: Array) -> bool:
 	var room: RoomData = mapdata.get("rooms", {}).get(initial_room_coords)
+	if room == null or not is_instance_valid(room_set):
+		return false
 	var placed: Array[LootPickup] = []
-	for position in positions:
-		var pickup := place_loot_pickup(room, item_id, 1, position, texture)
+	for raw_request in requests:
+		var request := raw_request as Contracts.ExpeditionLootPlacementRequest
+		if request == null:
+			_remove_placed_loot(placed)
+			return false
+		var pickup := place_loot_pickup(room, request)
 		if pickup == null:
-			for previous in placed:
-				previous.queue_free()
+			_remove_placed_loot(placed)
 			return false
 		placed.append(pickup)
 	return true
+
+
+# 只接受仍在房间有效范围内的有限局部坐标，避免把掉落点摆到墙外。
+func _is_valid_loot_position(room_instance: BattleRoom, local_position: Vector3) -> bool:
+	if not local_position.is_finite() or not is_instance_valid(room_instance.room_entry_shape):
+		return false
+	var shape := room_instance.room_entry_shape.shape as BoxShape3D
+	if shape == null or not room_instance.room_entry_shape.is_inside_tree():
+		return false
+	var local_in_shape := room_instance.room_entry_shape.to_local(room_instance.to_global(local_position))
+	var half_size := shape.size * 0.5
+	return (
+		absf(local_in_shape.x) <= half_size.x and absf(local_in_shape.y) <= half_size.y
+		and absf(local_in_shape.z) <= half_size.z
+	)
+
+
+# 回滚本批已加入场景树的节点，立即撤下所有权再延迟释放。
+func _remove_placed_loot(placed: Array[LootPickup]) -> void:
+	for pickup in placed:
+		if not is_instance_valid(pickup):
+			continue
+		var parent := pickup.get_parent()
+		if parent != null:
+			parent.remove_child(pickup)
+		pickup.queue_free()
 
 
 # 使用物理入室状态找掉落点归属，避免穿门拾取相邻房间物品。
@@ -377,6 +413,11 @@ func is_pickup_context_valid(pickup: LootPickup) -> bool:
 		return false
 	var room := _get_occupied_pickup_room()
 	return room != null and pickup.get_parent() == room and pickup.is_player_in_range(player_visual.player)
+
+
+# 只向协调器提供当前最近且仍有效的 F 目标，不参与 E 设施仲裁。
+func get_active_loot_pickup() -> LootPickup:
+	return _active_loot_pickup if is_pickup_context_valid(_active_loot_pickup) else null
 
 
 # 将有效拾取意图上报给远征，不在 World 中改库存。

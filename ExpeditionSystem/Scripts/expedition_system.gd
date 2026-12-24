@@ -4,6 +4,8 @@ class_name ExpeditionSystem
 extends Node
 
 const ExtractionSettlement = preload("res://ExpeditionSystem/Scripts/ExpeditionExtractionSettlement.gd")
+const LootDefinition = preload("res://Scripts/Content/LootDefinition.gd")
+const MaterialDefinition = preload("res://Scripts/Content/MaterialDefinition.gd")
 
 signal death_confirmed
 signal return_to_base_requested
@@ -40,13 +42,34 @@ func _exit_tree() -> void:
 	_expedition_manager = null
 
 
-# 验证请求后委托 Manager 初始化武器和本次承重。
+# 验证请求与正式目录后注入只读定义，委托 Manager 初始化本次远征。
 func initialize_player_data(request: ExpeditionInitializationRequest) -> ExpeditionInitializationResult:
 	if request == null or request.source_weapon == null or request.carried_limit_grams <= 0 or request.storage_limit_grams <= 0 or not _ensure_manager():
 		push_error("[ExpeditionSystem] 玩家数据初始化失败：请求或内部 Manager 无效。")
 		return ExpeditionInitializationResult.new(false)
+	if not ContentCatalog.is_initialized():
+		push_error("[ExpeditionSystem] 玩家数据初始化失败：正式内容目录尚未就绪。")
+		return ExpeditionInitializationResult.new(false)
+	var loot_definitions: Dictionary[StringName, LootDefinition] = {}
+	for id in ContentCatalog.get_loot_ids():
+		var loot := ContentCatalog.get_loot(id) as LootDefinition
+		if loot == null:
+			push_error("[ExpeditionSystem] 玩家数据初始化失败：战利品定义缺失 %s。" % id)
+			return ExpeditionInitializationResult.new(false)
+		loot_definitions[id] = loot
+	var material_definitions: Dictionary[StringName, MaterialDefinition] = {}
+	for id in ContentCatalog.get_material_ids():
+		var material := ContentCatalog.get_material(id) as MaterialDefinition
+		if material == null:
+			push_error("[ExpeditionSystem] 玩家数据初始化失败：材料定义缺失 %s。" % id)
+			return ExpeditionInitializationResult.new(false)
+		material_definitions[id] = material
+	if loot_definitions.is_empty() or material_definitions.is_empty():
+		push_error("[ExpeditionSystem] 玩家数据初始化失败：正式战利品或材料目录为空。")
+		return ExpeditionInitializationResult.new(false)
 	return ExpeditionInitializationResult.new(_expedition_manager.initialize_player_data(
-		request.source_weapon, request.carried_limit_grams, request.storage_limit_grams
+		request.source_weapon, request.carried_limit_grams, request.storage_limit_grams,
+		loot_definitions, material_definitions
 	))
 
 
@@ -109,6 +132,6 @@ func _on_extraction_requested(operation_id: int) -> void:
 	extraction_requested.emit(ExpeditionExtractionRequestedEvent.new(operation_id))
 
 
-# 转发已结算操作的返回意图，不触发新的材料结算。
+# 转发已入库操作的返回意图，不触发新的战利品入库。
 func _on_extraction_return_retry_requested(operation_id: int) -> void:
 	extraction_return_retry_requested.emit(ExpeditionExtractionRequestedEvent.new(operation_id))

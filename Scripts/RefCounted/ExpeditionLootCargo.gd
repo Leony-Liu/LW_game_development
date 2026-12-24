@@ -1,9 +1,8 @@
 ## 持有单次远征的随身容器与转化储物箱，负责承重校验和物品转移。
-## 每件物品有远征内唯一实例 ID；两个容器共享静态物品定义。
+## 每件物品有远征内唯一实例 ID；两个容器共享注入的正式只读定义。
 class_name ExpeditionLootCargo
 extends RefCounted
 
-const ItemCatalog = preload("res://Scripts/ExpeditionItemData/ExpeditionItemCatalog.gd")
 const MAX_INSTANCE_ID: int = 9223372036854775807
 
 enum Result {
@@ -19,40 +18,41 @@ enum Result {
 	INSTANCE_ID_EXHAUSTED,
 }
 
-var _catalog: ItemCatalog
+var _loot_definitions: Dictionary[StringName, LootDefinition] = {}
 var _last_instance_id: int = 0
-var _carried_instances: Dictionary[int, int] = {}
-var _storage_instances: Dictionary[int, int] = {}
+var _carried_instances: Dictionary[int, StringName] = {}
+var _storage_instances: Dictionary[int, StringName] = {}
 var _carried_limit_grams: int = 0
 var _storage_limit_grams: int = 0
 var _carried_weight_grams: int = 0
 var _storage_weight_grams: int = 0
 
 
-# 校验目录和上限后初始化一次；每趟远征使用新实例。
-func initialize(catalog: ItemCatalog, carried_limit_grams: int, storage_limit_grams: int) -> Result:
-	if _catalog != null:
+# 校验完整定义集合与独立上限后初始化一次；每趟远征使用新实例。
+func initialize(loot_definitions: Dictionary, carried_limit_grams: int, storage_limit_grams: int) -> Result:
+	if not _loot_definitions.is_empty():
 		return Result.ALREADY_INITIALIZED
 	if carried_limit_grams <= 0 or storage_limit_grams <= 0:
 		return Result.INVALID_CAPACITY
-	if catalog == null or catalog.build_index() != OK:
+	var checked := _validated_definitions(loot_definitions)
+	if checked.is_empty():
 		return Result.INVALID_CATALOG
-	_catalog = catalog
+	_loot_definitions = checked
 	_carried_limit_grams = carried_limit_grams
 	_storage_limit_grams = storage_limit_grams
 	return Result.OK
 
 
-# 预检成功后为每件拾取物品分配独立实例 ID。
-func try_add_loot(item_id: int, quantity: int) -> Result:
-	if _catalog == null:
+# 预检成功后按完整内容 ID 为每件拾取物品分配远征内唯一实例 ID。
+func try_add_loot(item_id: StringName, quantity: int = 1) -> Result:
+	if _loot_definitions.is_empty():
 		return Result.NOT_INITIALIZED
 	if quantity <= 0:
 		return Result.INVALID_QUANTITY
-	var item := _catalog.get_item(item_id)
-	if item == null:
+	var definition: LootDefinition = _loot_definitions.get(item_id)
+	if definition == null:
 		return Result.UNKNOWN_ITEM
-	if not _fits(quantity, item.weight_grams, _carried_limit_grams - _carried_weight_grams):
+	if not _fits(quantity, definition.get_weight_grams(), _carried_limit_grams - _carried_weight_grams):
 		return Result.CAPACITY_EXCEEDED
 	if quantity > MAX_INSTANCE_ID - _last_instance_id:
 		return Result.INSTANCE_ID_EXHAUSTED
@@ -60,17 +60,17 @@ func try_add_loot(item_id: int, quantity: int) -> Result:
 	for index in quantity:
 		_last_instance_id += 1
 		_carried_instances[_last_instance_id] = item_id
-	_carried_weight_grams += quantity * item.weight_grams
+	_carried_weight_grams += quantity * definition.get_weight_grams()
 	return Result.OK
 
 
 # 按拾取顺序选取同类实例，校验通过后保留原 ID 转入储物箱。
-func try_deposit(item_id: int, quantity: int) -> Result:
-	if _catalog == null:
+func try_deposit(item_id: StringName, quantity: int = 1) -> Result:
+	if _loot_definitions.is_empty():
 		return Result.NOT_INITIALIZED
 	if quantity <= 0:
 		return Result.INVALID_QUANTITY
-	if _catalog.get_item(item_id) == null:
+	if not _loot_definitions.has(item_id):
 		return Result.UNKNOWN_ITEM
 
 	var selected_ids: Array[int] = []
@@ -98,22 +98,24 @@ func try_deposit_all() -> Result:
 
 # 两边库存只在全部实例有效且总重放得下时同时更新。
 func _deposit_instances(selected_ids: Array[int]) -> Result:
-	if _catalog == null:
+	if _loot_definitions.is_empty():
 		return Result.NOT_INITIALIZED
 	if selected_ids.is_empty():
 		return Result.INSUFFICIENT_QUANTITY
 
+	var seen := {}
 	var remaining_weight := _storage_limit_grams - _storage_weight_grams
 	var transferred_weight := 0
 	for instance_id in selected_ids:
-		if not _carried_instances.has(instance_id):
+		if seen.has(instance_id) or not _carried_instances.has(instance_id):
 			return Result.INSUFFICIENT_QUANTITY
-		var item := _catalog.get_item(_carried_instances[instance_id])
-		if item == null or item.weight_grams <= 0:
+		seen[instance_id] = true
+		var definition: LootDefinition = _loot_definitions.get(_carried_instances[instance_id])
+		if definition == null or definition.get_weight_grams() <= 0:
 			return Result.UNKNOWN_ITEM
-		if item.weight_grams > remaining_weight - transferred_weight:
+		if definition.get_weight_grams() > remaining_weight - transferred_weight:
 			return Result.CAPACITY_EXCEEDED
-		transferred_weight += item.weight_grams
+		transferred_weight += definition.get_weight_grams()
 
 	for instance_id in selected_ids:
 		_storage_instances[instance_id] = _carried_instances[instance_id]
@@ -133,9 +135,37 @@ func get_storage_snapshot() -> Dictionary:
 	return _make_snapshot(_storage_instances, _storage_weight_grams, _storage_limit_grams)
 
 
+# 复制并校验注入集合，任一记录无效时整批拒绝。
+func _validated_definitions(loot_definitions: Dictionary) -> Dictionary[StringName, LootDefinition]:
+	var checked: Dictionary[StringName, LootDefinition] = {}
+	if loot_definitions.is_empty():
+		return checked
+	for raw_id in loot_definitions:
+		if not (raw_id is String or raw_id is StringName):
+			return {}
+		var content_id := StringName(raw_id)
+		var definition := loot_definitions[raw_id] as LootDefinition
+		if (
+			content_id == &"" or checked.has(content_id) or definition == null
+			or definition.get_content_id() != content_id or definition.get_weight_grams() <= 0
+		):
+			return {}
+		var yields := definition.get_yields()
+		if yields.is_empty():
+			return {}
+		for material_id in yields:
+			var amount: Variant = yields[material_id]
+			if material_id == &"":
+				return {}
+			if not amount is int or amount <= 0:
+				return {}
+		checked[content_id] = definition
+	return checked
+
+
 # 用整除预检数量，避免先乘出超过整数上限的重量。
 func _fits(quantity: int, unit_weight: int, remaining_weight: int) -> bool:
-	if unit_weight <= 0:
+	if unit_weight <= 0 or remaining_weight < 0:
 		return false
 	@warning_ignore("integer_division")
 	var maximum_quantity := remaining_weight / unit_weight
@@ -143,8 +173,10 @@ func _fits(quantity: int, unit_weight: int, remaining_weight: int) -> bool:
 
 
 # 从实例汇总件数；只向调用方提供可独立修改的字典。
-func _make_snapshot(instances: Dictionary[int, int], weight_grams: int, limit_grams: int) -> Dictionary:
-	var quantities: Dictionary[int, int] = {}
+func _make_snapshot(
+	instances: Dictionary[int, StringName], weight_grams: int, limit_grams: int
+) -> Dictionary:
+	var quantities: Dictionary[StringName, int] = {}
 	for item_id in instances.values():
 		quantities[item_id] = quantities.get(item_id, 0) + 1
 	return {

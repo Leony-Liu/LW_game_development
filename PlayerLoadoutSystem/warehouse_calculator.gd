@@ -149,6 +149,46 @@ func apply_dismantle(profile: Profile, preview: Contracts.DismantlePreview) -> b
 			profile.materials[mat_id] = profile.materials.get(mat_id, 0) + gain
 	return true
 
+
+# 将撤离箱内战利品并入候选仓库；先全量校验，再一次性写入，允许合法超重。
+func merge_loot(profile: Profile, additions: Dictionary) -> bool:
+	if profile == null or not additions is Dictionary:
+		return false
+	var current_weight := calculate_weight(profile.warehouse_loot)
+	if current_weight < 0:
+		return false
+	var merged: Dictionary[StringName, int] = {}
+	var seen := {}
+	var added_weight := 0
+	for raw_id in additions:
+		if not (raw_id is String or raw_id is StringName):
+			return false
+		var id := StringName(raw_id)
+		if id == &"" or seen.has(id) or not _loot.has(id):
+			return false
+		seen[id] = true
+		var amount: Variant = additions[raw_id]
+		if not amount is int or amount < 1 or amount > Profile.MAX_COUNT:
+			return false
+		var owned: Variant = profile.warehouse_loot.get(id, 0)
+		if not owned is int or owned < 0 or owned > Profile.MAX_COUNT:
+			return false
+		var total := _checked_add(owned, amount)
+		if total < 0:
+			return false
+		var line_weight := _checked_multiply(_loot[id].get_weight_grams(), amount)
+		if line_weight < 0:
+			return false
+		added_weight = _checked_add(added_weight, line_weight)
+		if added_weight < 0:
+			return false
+		merged[id] = total
+	if _checked_add(current_weight, added_weight) < 0:
+		return false
+	for id in merged:
+		profile.warehouse_loot[id] = merged[id]
+	return true
+
 # 非负安全加法，超过 JSON 精确整数上限时返回 -1。
 func _checked_add(a: int, b: int) -> int:
 	if a < 0 or b < 0 or b > Profile.MAX_COUNT - a:

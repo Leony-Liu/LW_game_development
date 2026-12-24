@@ -24,15 +24,16 @@ task
 | `Scripts/GameManager.gd` | Autoload `GameManager`; `Node` | Application flow and save-before-transition coordination | `start_game()`, `start_expedition()`, `return_to_base()`, death return and recovery |
 | `Scripts/SaveManager.gd` | Autoload `SaveManager`; `Node` | Save slots, module registry, checked JSON I/O | Atomic file commit; bool operation results; legacy BattleSaveModule remains inactive |
 | `PlayerLoadoutSystem/player_loadout_system.gd` | Autoload `PlayerLoadoutSystem`; after static databases | Player persistence and warehouse Entry | open_profile, weapon/warehouse snapshots, dismantle preview/commit, deck handoff and marker, expedition block reason |
-| `PlayerLoadoutSystem/warehouse_contracts.gd` / `warehouse_calculator.gd` | RefCounted contracts and Manager-owned calculator Component | WarehouseSnapshot / MaterialView / Dismantle Request-Preview-Result; checked math, weight, preview, apply |
+| `PlayerLoadoutSystem/warehouse_contracts.gd` / `warehouse_calculator.gd` | RefCounted contracts and Manager-owned calculator Component | WarehouseSnapshot / MaterialView / Dismantle Request-Preview-Result; checked math, weight, preview, apply, and candidate warehouse `merge_loot()` |
 | `Scripts/Content/ContentCatalog.gd` | Autoload `ContentCatalog` | Official read-only CSV definitions | Material and loot queries, initialization state |
 | `Scripts/CardData/AllCardData.gd` | Autoload `AllCardData`; `Node` | Loads `CardData` resources by ID | Card lookup, card database, persistent card construction |
 | `Scripts/WeaponData/AllWeaponData.gd` | Autoload `AllWeaponData`; `Node`, after `AllCardData` | Validates and indexes static `WeaponData` | Two starting arrays; testweapon 3001; missing optional card references warn and skip during creation |
 | `Scripts/EnemyData/AllEnemyData.gd` | Autoload `AllEnemyData`; `Node` | Loads `EnemyData` resources by ID | Enemy lookup, map enemy assignment, battle entity setup |
 | `ExpeditionSystem/ExpeditionSystem.tscn` | Top-level root; `ExpeditionSystem/Scripts/expedition_system.gd` Entry | Expedition assembly and application-facing boundary | Expedition, World/Battle composition, or saved node-reference wiring |
 | `ExpeditionSystem/Scripts/expedition_system.gd` | Root Entry; `ExpeditionSystem` | Typed initialization, terminal queries, extraction settlement, rejection and return retry, failure abort, and outward signals | `GameManager` to Expedition boundary; see `Docs/SYSTEM_REGISTRY.md` |
-| `ExpeditionSystem/Scripts/ExpeditionInitializationRequest.gd`, `ExpeditionInitializationResult.gd`, `ExpeditionExtractionRequestedEvent.gd`, `ExpeditionExtractionRejectionRequest.gd` | Typed public contracts | Initialization and extraction payloads | Application-level Expedition calls/events |
-| `ExpeditionSystem/Scripts/ExpeditionManager.gd` | Attached to `ExpeditionManager`; `Node` | Expedition-level World/Battle coordination location | Explore/Battle handoff or expedition lifecycle |
+| `ExpeditionSystem/Scripts/ExpeditionInitializationRequest.gd`, `ExpeditionInitializationResult.gd`, `ExpeditionExtractionRequestedEvent.gd`, `ExpeditionExtractionRejectionRequest.gd`, `ExpeditionExtractionSettlement.gd` | Typed public contracts | Initialization, extraction event, and box-loot candidate result payloads | Application-level Expedition calls/events |
+| `ExpeditionSystem/Scripts/ExpeditionLootContracts.gd` | Runtime data contracts (`ExpeditionLootView`, pickup preview, container view, placement request) | Formal loot display, F preview, placement and UI snapshots | Loot pickup, cargo display, PlayerMenu, ConversionStoragePanel |
+| `ExpeditionSystem/Scripts/ExpeditionManager.gd` | Attached to `ExpeditionManager`; `Node` | Expedition-level World/Battle/loot coordination and development layout | Explore/Battle handoff, cargo display, F pickup, extraction settlement, map loot placement |
 | `ExpeditionSystem/BattleSystem/BattleSystem.tscn` | Root script `BattleManager.gd` | Resident battle subsystem assembly | Battle scene wiring and subsystem ownership |
 | `tools/godot_cli.ps1` | PowerShell wrapper | Canonical Godot 4.7.2 CLI entry point | Automated parse, load, editor, or targeted scene validation |
 
@@ -54,7 +55,9 @@ godot_mcp_runtime -> development infrastructure, not gameplay ownership
 - 编辑 [materials.csv](../Content/Core/materials.csv)、[loot.csv](../Content/Core/loot.csv)、[loot_yields.csv](../Content/Core/loot_yields.csv)。UTF-8，表头按名称匹配。局部 ID 使用小写英文开头，后接小写英文、数字或下划线。单件重量和每项产量必须是正整数。图标可空，非空时相对 `Content/Core/`。
 - `Scripts/Content/ContentID.gd` 解析 `namespace:type/local_id`。例如 `core:loot/wooden_bowl`。本批只加载 core，跨包语法不代表已启用第三方包。
 - `Scripts/Content/ContentLoader.gd` 先校验三张表，再构建同目录下 `MaterialDefinition.gd`、`LootDefinition.gd` 的内存实例。启动时 `ContentCatalog` 只发布完整目录。修改 CSV 后重启游戏。保留 CSV 的 Keep 导入设置及 `export_presets.cfg` 的原始文件包含规则。
-- 旧远征入口 `Scripts/ExpeditionItemData/ExpeditionItemCatalog.gd` 仅服务原型。不要将正式配置复制到旧目录。
+- 正式战利品由 `ExpeditionSystem/Scripts/ExpeditionLootContracts.gd` 在展示、放置与 UI 间传递独立视图。`ExpeditionManager` 从 Entry 注入的 `ContentCatalog` 定义生成视图、校验 ID 与重量；`ExpeditionLootCargo` 使用完整 `StringName` 与整数实例 ID，不读取旧原型目录。
+- 初始房开发验证摆放由 `ExpeditionManager.enable_test_loot_layout` 控制，仅在调试构建且开关启用时按木材、铁、精钢、皮革、布料、混合产出分组，每种 20 种正式战利品各一件。每张新地图至多摆一次；发布构建不生成测试物品。
+- 旧远征入口 `Scripts/ExpeditionItemData/ExpeditionItemCatalog.gd`、`ExpeditionItemData` 与 `Tests/Fixtures/ExpeditionItems/` 仅保留旧原型/测试夹具，不再由 Expedition 加载或生成。不要将正式配置复制到旧目录。
 
 ### Current input routes
 
@@ -65,10 +68,12 @@ godot_mcp_runtime -> development infrastructure, not gameplay ownership
 | M / `toggle_expedition_map` | Physical M → ExpeditionManager `_input()`; toggles ExpeditionMap only in idle EXPLORE; no Esc shortcut; mutually exclusive with the deck viewer |
 | P / `start_expedition` | Legacy InputMap declaration remains, but no active gameplay input handler was found; it does not create a return/extraction bypass. Use the Base entrance facility |
 | E / `interact` at initial-room extraction facility | WorldManager's shared nearest-target dispatch → ExtractionFacility → BattleRoom → RoomSet → WorldManager → ExpeditionManager.request_extraction() → GameManager; via ExpeditionSystem. See settlement and retry below |
+| F / `pickup_loot` at loot pickup | `WorldManager._unhandled_key_input()` queries the nearest valid `LootPickup`; `ExpeditionManager._refresh_loot_preview()` supplies the formal preview + current carried weight; F emits the pickup intent and only successful `try_add_loot()` claims/removes the item |
+| E / `interact` at conversion storage | WorldManager's nearest-target dispatch → `ConversionStorageFacility` → `conversion_storage_requested` → `ExpeditionManager._on_conversion_storage_requested()` opens `ConversionStoragePanel`; single-instance drag or deposit-all only submits intent to cargo |
 | L / `return_to_base` | Development only: `OS.is_debug_build()` guards the Expedition input/eligibility and `GameManager.return_to_base()`; retains saved debug return, explicitly performs no extraction reward settlement; release cannot use this shortcut |
 | F / `combat_draw_to_full`, Space / `combat_advance_time` | `project.godot` → `BattleManager._unhandled_input()`; battle input gates remain owned by BattleManager |
 | WASD / mouse / Shift / Esc | Shared `PlayerController.gd` and `HeadController.gd` in `PlayerVisual.tscn`; Base has no separate movement implementation |
-| E door / workbench interaction | `WorldManager._unhandled_key_input()` reuses `interact`; nearest valid door/facility, path tie-break, one consumed press. Managed Door/ExtractionFacility disable local E listeners; standalone legacy paths remain. Workbench itself has no E listener |
+| E door / workbench / storage interaction | `WorldManager._unhandled_key_input()` reuses `interact`; nearest valid door/facility/storage, path tie-break, one consumed press. Managed Door/ExtractionFacility disable local E listeners; standalone legacy paths remain. Workbench itself has no E listener |
 
 ## 2. Task routing / Fast lookup
 
@@ -122,10 +127,10 @@ Task 2 enemy Soul rewards: `Scripts/Resource/Enemy/R_EnemyData.gd` exports `soul
 | Static weapon definitions / database | `Scripts/Resource/Weapon/R_weapondata.gd` | `Scripts/WeaponData/AllWeaponData.gd`, `Scripts/WeaponData/Weapons/` | id/name/description plus starting_combat_deck_card_ids / starting_reserve_deck_card_ids; testweapon 3001; initial selection in Scripts/NewGame.tres |
 | Card buffs | `ExpeditionSystem/BattleSystem/CardSystem/Scripts/CardBuff.gd` | `ExpeditionSystem/BattleSystem/CardSystem/Scripts/RuntimeCard.gd`, `ExpeditionSystem/BattleSystem/CardSystem/Scripts/CardManager.gd`, `ExpeditionSystem/BattleSystem/Scripts/BattleManager.gd` | Runtime modifiers on individual cards or pending with `BattleManager` for the next attack |
 | Enemy data | `Scripts/Resource/Enemy/R_EnemyData.gd` | `Scripts/Resource/Enemy/R_EnemyAction.gd`, `Scripts/EnemyData/AllEnemyData.gd`, `Scripts/EnemyData/EnemyDatas/` | Static enemy attributes and action pools |
-| Loot definitions and pickup | `Scripts/ExpeditionItemData/ExpeditionItemCatalog.gd`, `Scripts/Resource/ExpeditionItem/R_ExpeditionItemData.gd` | `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/LootPickup.gd`, `Scripts/RefCounted/ExpeditionLootCargo.gd` | build_index(), try_add_loot(), try_deposit_instance(), get_storage_snapshot() |
-| Extraction settlement and retry | `Scripts/GameManager.gd`, `ExpeditionSystem/Scripts/expedition_system.gd` | `ExpeditionSystem/Scripts/ExpeditionExtractionSettlement.gd`, `PlayerLoadoutSystem/player_loadout_system.gd`, `PlayerLoadoutSystem/player_profile_save_module.gd` | Trace operation_id, commit_extraction(), _commit(). Retry return without saving again |
+| Formal loot pickup and storage | `ExpeditionSystem/Scripts/ExpeditionLootContracts.gd`, `Scripts/RefCounted/ExpeditionLootCargo.gd` | `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/LootPickup.gd`, `ExpeditionSystem/WorldSystem/Scripts/WorldManager.gd`, `ExpeditionSystem/UISystem/Scripts/ConversionStoragePanel.gd`, `BaseSystem/UI/Scripts/PlayerMenu.gd` | Full `StringName` IDs and integer instance IDs; `try_add_loot()`, `try_deposit()`, `try_deposit_instance()`, `try_deposit_all()`, `_deposit_instances()`, `_make_snapshot()`; F preview from `_cargo_display()` |
+| Extraction settlement and retry | `Scripts/GameManager.gd`, `ExpeditionSystem/Scripts/expedition_system.gd` | `ExpeditionSystem/Scripts/ExpeditionExtractionSettlement.gd`, `PlayerLoadoutSystem/player_loadout_system.gd`, `PlayerLoadoutSystem/player_loadout_manager.gd`, `PlayerLoadoutSystem/warehouse_calculator.gd` | `build_extraction_settlement()` copies storage `loot_quantities`; commit merges only box loot into warehouse, allows overweight, preserves materials/prototype_gold, clears active once; retry return never saves again |
 | Save infrastructure | `Scripts/SaveManager.gd` | `Scripts/RefCounted/SaveModule.gd`, `PlayerLoadoutSystem/player_profile_save_module.gd` | Global format_version 1; PROFILE module schema v2 adds warehouse_loot and warehouse_limit_grams; migrate_save_data on load only, write-back verifies current schema; no room/battle checkpoint |
-| Persistent player data | `PlayerLoadoutSystem/player_loadout_system.gd` | `PlayerLoadoutSystem/warehouse_contracts.gd`, `PlayerLoadoutSystem/warehouse_calculator.gd`, `PlayerLoadoutSystem/player_profile_save_module.gd` | open_profile(), get_warehouse_snapshot(), preview_dismantle(), dismantle_loot(), get_expedition_block_reason(), get_weapon_snapshot(), transfer_card(), prepare_expedition() |
+| Persistent player data | `PlayerLoadoutSystem/player_loadout_system.gd` | `PlayerLoadoutSystem/warehouse_contracts.gd`, `PlayerLoadoutSystem/warehouse_calculator.gd`, `PlayerLoadoutSystem/player_profile_save_module.gd` | open_profile(), get_warehouse_snapshot(), preview_dismantle(), dismantle_loot(), commit_extraction(), merge_loot(), get_expedition_block_reason(), get_weapon_snapshot(), transfer_card(), prepare_expedition() |
 | Card UI visuals / interaction | `ExpeditionSystem/BattleSystem/CardSystem/Card.tscn` | `ExpeditionSystem/BattleSystem/CardSystem/Scripts/card/Card_Logic.gd`, `ExpeditionSystem/BattleSystem/CardSystem/Scripts/card/Card_Interaction.gd`, `ExpeditionSystem/BattleSystem/CardSystem/Scripts/card/Card_Animation.gd` | Scene owns UI composition; `RuntimeCard` owns battle card state |
 | Automated Godot validation | `tools/godot_cli.ps1` | Target `.gd` / `.tscn` plus `project.godot` | Use the smallest targeted CLI check that proves the task |
 
@@ -177,16 +182,22 @@ Primary:
 
 Related:
 - `PlayerLoadoutSystem/player_loadout_system.gd`
+- `ExpeditionSystem/Scripts/ExpeditionLootContracts.gd`
+- `Scripts/RefCounted/ExpeditionLootCargo.gd`
 - `ExpeditionSystem/WorldSystem/Scripts/WorldManager.gd`
+- `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/LootPickup.gd`
 - `ExpeditionSystem/BattleSystem/Scripts/BattleManager.gd`
 
 Key entry points:
 - `GameManager.start_game()` / `start_expedition()` / `return_to_base()` (save owned data, clear marker, reuse death-return transition)
 - `PlayerLoadoutSystem.get_weapon_snapshot()` / `prepare_expedition()` return independent copies
-- `ExpeditionManager.initialize_player_data()` / `get_expedition_weapon()` / `get_player_deck()` / `get_player_reserve_deck()` / `clear_player_data()`; compatible `get_player_combat_container()` returns expedition container only
-- `ExpeditionPlayerData.initialize_from_weapon()` / `get_weapon_instance()` / `get_combat_deck()` / `get_reserve_deck()` / `clear()`; all three instance/container models expose `clone()`
+- `ExpeditionManager.initialize_player_data()` receives Entry-injected `ContentCatalog` definitions; `get_expedition_weapon()` / `get_player_deck()` / `get_player_reserve_deck()` / `clear_player_data()`; compatible `get_player_combat_container()` returns expedition container only
+- `ExpeditionPlayerData.initialize_from_weapon()` receives normalized loot definitions; `get_weapon_instance()` / `get_combat_deck()` / `get_reserve_deck()` / `get_loot_cargo()` / `clear()`; all three instance/container models expose `clone()`
+- `ExpeditionLootCargo.initialize()` / `try_add_loot()` / `try_deposit()` / `try_deposit_instance()` / `try_deposit_all()` / `get_carried_snapshot()` / `get_storage_snapshot()`: full ID validation, integer-gram capacity, independent snapshot maps
+- `WorldManager.place_loot_pickup(room, placement_request)` / `place_initial_room_loot(requests)` / `get_active_loot_pickup()` / `is_pickup_context_valid()` / `is_conversion_storage_in_range()`: dev layout placement rolls back the batch on failure; F target is separate from E target arbitration
+- `ExpeditionManager.enable_test_loot_layout` + `_build_test_loot_layout()`: debug-only initial-room layout grouped by wood/iron/steel/leather/cloth/mixed; once per new map; release builds spawn nothing
 - `ExpeditionManager.can_return_to_base()` / `return_to_base_requested`: debug-build-only L; requires current Expedition, initialized deck, active exploration and no terminal/battle/result conflict; GameManager checks debug build and application transition again
-- `ExpeditionManager.request_extraction()` / `extraction_requested(operation_id)` / `reject_extraction()`: locks a single terminal operation and rejects stale failure callbacks; see GameManager._on_extraction_requested() for commit and _on_extraction_return_retry_requested() for post-save scene retry
+- `ExpeditionManager.request_extraction()` / `extraction_requested(operation_id)` / `reject_extraction()` / `build_extraction_settlement()` / `confirm_extraction_committed()`: locks a single terminal operation, builds a storage-only loot candidate, rejects stale callbacks; see GameManager._on_extraction_requested() for merge commit and _on_extraction_return_retry_requested() for post-save scene retry
 - `BattleManager.is_starting_battle()`: read-only startup gate for Expedition return validation
 - `ExpeditionManager._on_world_encounter_requested()`
 - `ExpeditionManager._on_world_state_changed()`
@@ -453,6 +464,11 @@ Discovery map UI:
 - `WorldManager.get_expedition_map_snapshot()` / `expedition_map_updated(snapshot)` → `ExpeditionManager` → `ExpeditionMap.display_map(snapshot)`; no undiscovered room data reaches the drawing layer
 - `WorldManager.begin_expedition_map()` / `end_expedition_map()` → `PlayerVisualManager.suspend_exploration_input()` / `resume_exploration_input()`; no temporary mode change
 
+Expedition loot UI:
+- `ExpeditionSystem/WorldSystem/RoomSystem/Prefab/LootPickup.tscn` / `RoomSystem/Scripts/LootPickup.gd`: billboard placeholder/icon, `Prompt` Label3D with name, unit weight, all single-item material yields, current carried weight and F; selected only through `WorldManager.get_active_loot_pickup()`
+- `BaseSystem/UI/PlayerMenu.tscn` / `BaseSystem/UI/Scripts/PlayerMenu.gd`: shared backpack/weapon menu; `_build_inventory()` consumes `ExpeditionLootContainerView` (grouped items) and still accepts Base's empty `{}`; `_show_item()` lists dynamic `ExpeditionLootYieldView` entries
+- `ExpeditionSystem/UISystem/ConversionStoragePanel.tscn` / `UISystem/Scripts/ConversionStoragePanel.gd`: per-instance carried/storage rows; drag payload and deposit-all submit intents; refresh rebuilds both lists from `ExpeditionLootContainerView`
+
 Primary card UI area:
 - `ExpeditionSystem/BattleSystem/CardSystem/CardSystem.tscn`
 - `ExpeditionSystem/BattleSystem/CardSystem/player_hand_deck.tscn`
@@ -490,6 +506,7 @@ Validation entry points:
 - `tools/godot_cli.ps1 --headless --path . --script <absolute_probe.gd>` runs a scoped external probe. Avoid preloading typed gameplay dependencies before Autoload names are registered in a SceneTree script; defer business-script loading until initialization. Track the probe PID and confirm its final marker as well as the exit code.
 - Direct gameplay entry: `tools/godot_cli.ps1 --headless --path . res://ExpeditionSystem/ExpeditionSystem.tscn --quit-after 120`; this checks bounded startup, not a complete encounter or visual quality.
 - `Tests/Content/ContentCatalogTest.gd` checks IDs, CSV validation, publication and lookup isolation. See [README](README.md) for the CLI command.
+- `Tests/Expedition/ExpeditionLootTest.gd` drives real Base ↔ Expedition scenes with an isolated SaveManager/Manager: initial-room layout, preview/F pickup, cargo capacity, single/all deposit, extraction commit/retry/duplicate guards, reload, Base dismantle, overweight, and re-expedition. See [README](README.md) for the CLI command.
 - Editor plugin: `addons/godot-mcp/plugin.gd` (9876); runtime Autoload: `addons/godot-mcp/runtime_bridge.gd` (9877). Avoid launching a second Editor against the user's session; clean up only task-created processes and verify released ports.
 
 ## 4. Important data lifecycle routes
@@ -574,7 +591,7 @@ SaveManager
 | `BaseSystem/UI/WeaponDeckEditor.tscn` | `Control` / `WeaponDeckEditor.gd` | DeckLayers: vertical four-column CombatGrid, opaque foreground ReservePanel with horizontal ReserveRow; counts, close and status |
 | `BaseSystem/UI/WarehousePanel.tscn` | `Control` / `BaseSystem/UI/Scripts/WarehousePanel.gd` | Shared VIEW / DISMANTLE panel: summary weights and five materials + soul, ItemsScroll list, quantity SpinBox +/- / all / clear controls, preview and result feedback |
 | `BaseSystem/UI/WeaponDeckCard.tscn` | `Control` / `WeaponDeckCard.gd` | Instanced Card.tscn with presentation_only and display_instance(CardInstance); adapter owns only scaling and deck input |
-| `ExpeditionSystem/ExpeditionSystem.tscn` | Top-level root; no root script | ExpeditionManager with combat attributes and injected deck, WorldSystem, resident BattleSystem, UISystem assembly |
+| `ExpeditionSystem/ExpeditionSystem.tscn` | Top-level root; `ExpeditionSystem` Entry | Formal loot layout switch, World/Battle composition, Manager/UI wiring |
 | `ExpeditionSystem/BattleSystem/BattleSystem.tscn` | `BattleSystem` / `BattleManager.gd` | Battle composition and exported references; `Timeline`, `EnemyAI`, and `EntityManager` remain inline |
 | `ExpeditionSystem/BattleSystem/UI/CombatHUD.tscn` | `CombatHUD` / `CombatHUD.gd` | Independently editable HUD hierarchy, layout, styles, and internal label references |
 | `ExpeditionSystem/WorldSystem/PlayerVisual/PlayerVisual.tscn` | `PlayerVisual` / `PlayerVisualManager.gd` | Exploration player, head, camera bob, damage shake pivot, player camera, damage overlay, debug camera |
@@ -610,6 +627,7 @@ SaveManager
 | Path | Status | Reason / preferred route |
 | --- | --- | --- |
 | `ExpeditionSystem/BattleSystem/Scripts/BattleSaveModule.gd` | `[LEGACY]` | No active construction/registration chain; incompatible with Battle's optional Node slot. Remains inactive; use PlayerProfileSaveModule only for current player-container persistence. |
+| `Scripts/ExpeditionItemData/ExpeditionItemCatalog.gd`, `Scripts/Resource/ExpeditionItem/R_ExpeditionItemData.gd`, `Tests/Fixtures/ExpeditionItems/` | `[LEGACY]` | Old prototype catalog/fixtures (including GoldGoblet). No longer loaded or instantiated by Expedition; formal loot uses ContentCatalog, ExpeditionLootContracts and ExpeditionLootCargo. Retain as historical test resources. |
 | `CardData.play()` / `CardEffect.execute()` | `[LEGACY]` | Old direct execution hook. The active battle path reads configured effects through `RuntimeCard.create_action()` and `CardEffect.append_to_action()`, as used by `E_NextAttackDamage.gd`. |
 | `ExpeditionSystem/WorldSystem/DebugFreeCamera.tscn` | `[DO NOT USE AS NEW ARCHITECTURE]` | Unreferenced by the saved current Expedition scene and points to missing `WorldSystem/Scripts/DebugFreeCamera.gd`. Use `PlayerVisual.tscn` plus `PlayerVisual/Scripts/DebugFreeCamera.gd`. |
 | `ExpeditionSystem/ExpeditionSystem.tscn4534689310.tmp` | `[TEMPORARY]` | Tracked editor recovery artifact with obsolete scene wiring. Use `ExpeditionSystem.tscn`. |
@@ -626,6 +644,24 @@ ExpeditionSystem.tscn
 -> WorldGenerator.generate()
 -> RoomSet.build_rooms()
 -> DoorSet.build_doors()
+```
+
+### Formal loot pickup, storage and extraction
+
+```text
+ContentCatalog (Entry injects read-only loot/material definitions)
+-> ExpeditionManager.initialize_player_data() -> ExpeditionPlayerData -> ExpeditionLootCargo
+-> initial_room_assembled -> _try_place_test_loot_layout() (debug + enable_test_loot_layout only)
+-> WorldManager.place_initial_room_loot(requests) -> LootPickup instances in the real initial room
+-> F: WorldManager.get_active_loot_pickup() -> ExpeditionManager._refresh_loot_preview()
+-> ExpeditionManager._on_loot_pickup_requested() -> cargo.try_add_loot(full_id, qty) -> mark_claimed()
+-> E conversion storage -> ConversionStoragePanel -> try_deposit_instance()/try_deposit_all()
+-> E extraction -> GameManager._on_extraction_requested()
+-> ExpeditionManager.build_extraction_settlement(operation_id) -> loot_quantities (storage only)
+-> PlayerLoadoutSystem.commit_extraction(result) -> WarehouseCalculator.merge_loot(candidate)
+-> one _commit(): warehouse += box loot, active marker cleared; materials and prototype_gold unchanged
+-> confirm_extraction_committed() -> transition Base
+-> Base dismantle screen -> preview_dismantle() -> dismantle_loot() -> materials + weight release
 ```
 
 ### Door interaction / encounter pre-flow

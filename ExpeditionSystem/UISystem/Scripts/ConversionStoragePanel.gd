@@ -6,6 +6,8 @@ signal close_requested
 signal deposit_instance_requested(instance_id: int)
 signal deposit_all_requested
 
+const Contracts = preload("res://ExpeditionSystem/Scripts/ExpeditionLootContracts.gd")
+
 var _session_id: int = 0
 var _carried_ids: Dictionary[int, bool] = {}
 
@@ -19,7 +21,10 @@ func _ready() -> void:
 
 
 # 开启独立会话并显示两边的最新库存。
-func open_panel(carried: Dictionary, storage: Dictionary) -> void:
+func open_panel(
+	carried: Contracts.ExpeditionLootContainerView,
+	storage: Contracts.ExpeditionLootContainerView
+) -> void:
 	_session_id += 1
 	refresh(carried, storage)
 	show()
@@ -37,12 +42,16 @@ func close_panel() -> void:
 
 
 # 用两份快照重画列表；右侧只展示，左侧每件可单独拖动。
-func refresh(carried: Dictionary, storage: Dictionary, message: String = "") -> void:
+func refresh(
+	carried: Contracts.ExpeditionLootContainerView,
+	storage: Contracts.ExpeditionLootContainerView,
+	message: String = ""
+) -> void:
 	_carried_ids.clear()
 	_clear_rows(%CarriedRows)
 	_clear_rows(%StorageRows)
-	_rebuild_rows(%CarriedRows, carried["items"], true)
-	_rebuild_rows(%StorageRows, storage["items"], false)
+	_rebuild_rows(%CarriedRows, carried.items, true)
+	_rebuild_rows(%StorageRows, storage.items, false)
 	%CarriedWeight.text = _weight_label(carried)
 	%StorageWeight.text = _weight_label(storage)
 	%DepositAll.disabled = _carried_ids.is_empty()
@@ -50,7 +59,9 @@ func refresh(carried: Dictionary, storage: Dictionary, message: String = "") -> 
 
 
 # 每一行对应一个实例，即使多个实例共用同一个物品定义。
-func _rebuild_rows(container: VBoxContainer, items: Array, draggable: bool) -> void:
+func _rebuild_rows(
+	container: VBoxContainer, items: Array[Contracts.ExpeditionLootView], draggable: bool
+) -> void:
 	if items.is_empty():
 		var empty := Label.new()
 		empty.text = "空"
@@ -59,7 +70,9 @@ func _rebuild_rows(container: VBoxContainer, items: Array, draggable: bool) -> v
 		container.add_child(empty)
 		return
 	for item in items:
-		var label := "%s  ·  %s kg" % [item["name"], _kg(item["weight_grams"])]
+		var label := "%s  ·  %s kg" % [item.display_name, _kg(item.weight_grams)]
+		if item.quantity > 1:
+			label = "%s ×%d  ·  %s kg" % [item.display_name, item.quantity, _kg(item.weight_grams)]
 		if draggable:
 			var row := Button.new()
 			row.text = label
@@ -67,7 +80,7 @@ func _rebuild_rows(container: VBoxContainer, items: Array, draggable: bool) -> v
 			row.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 			row.tooltip_text = label
 			row.custom_minimum_size.y = 42.0
-			var instance_id: int = item["instance_id"]
+			var instance_id := item.instance_id
 			_carried_ids[instance_id] = true
 			row.set_drag_forwarding(_begin_drag.bind(row, instance_id, label), Callable(), Callable())
 			container.add_child(row)
@@ -116,9 +129,9 @@ func _clear_rows(container: VBoxContainer) -> void:
 
 
 # 承重显示保留克级精度，内部状态仍使用整数克。
-func _weight_label(snapshot: Dictionary) -> String:
+func _weight_label(snapshot: Contracts.ExpeditionLootContainerView) -> String:
 	return "%s / %s kg" % [
-		_kg(snapshot["weight_grams"]), _kg(snapshot["limit_grams"])
+		_kg(snapshot.weight_grams), _kg(snapshot.limit_grams)
 	]
 
 

@@ -32,8 +32,10 @@ monitorable = false
 shape = SubResource("Shape_Interaction")
 
 [node name="Prompt" type="Label3D" parent="."]
-position = Vector3(0, 1, 0)
+position = Vector3(0, 1.25, 0)
 visible = false
 billboard = 1
 text = "F - 拾取"
-font_size = 28
+font_size = 24
+autowrap_mode = 3
+width = 760.0

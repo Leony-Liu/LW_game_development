@@ -15,66 +15,48 @@
 | 项目 | 当前值 |
 | --- | --- |
 | 目标 | 阶段 1 · 开发版八处设施与数据方案 |
-| 状态及授权 | 第 01–03 批已实施，第三批主体已提交至 `2473c1f`，两项后续修复及回归测试尚未提交。第 04 批方案已记录，待负责人批准，尚未实施 |
-| 已知差距 | 新目录已独立加载，但现有远征仍使用旧整数 ID、高脚杯测试物品与原型材料结算，尚未把完整战利品撤离入仓库；普通游玩中仓库库存仍主要需测试准备。仓库扩容消耗、武器分解与生产设施未实现 |
-| 待验证 | 仓库与分解台有界面操作、滚动手感和布局仍待人工验收。正式掉落来源、权重与平衡数值待定 |
-| 下一步 | 接手 Agent 核对下方第 04 批方案、工作区和负责人授权。范围一致且已明确批准时执行，否则先确认待批事项 |
-| 完成条件 | 正式战利品可预览、拾取、存放、成功撤离入库，手动分解后可再次出征。验证失败恢复、重载和防重复入账 |
+| 状态及授权 | 第 01–04 批已实施；第 04 批“正式战利品接入远征”及三项提议已按负责人批准范围完成，并通过隔离回归，待负责人首轮实机验收。第三批两项修复已包含在 `1fb9e0a`；第 04 批改动尚未提交 |
+| 已知差距 | 正式掉落来源、出现权重与平衡数值仍待设计，发布构建尚无实际战利品来源；仓库扩容消耗、武器分解、生产设施、死亡武器损失、魂长期结算与正式鉴定仍未实现。普通游玩中的仓库库存目前由开发验证布局与隔离测试覆盖 |
+| 待验证 | 正式拾取提示、背包、单件拖放与滚动手感、Base 设施布局及提示文本仍待人工验收；真实战斗败北→死亡确认、OS 鼠标拖拽手势与发布构建无测试掉落路径尚未实机覆盖 |
+| 下一步 | 负责人从基地入口完成一次完整循环：出征→拾取→转存→撤离→分解→再出征，记录放弃物品、材料缺口与设施使用理由，再按反馈推进阶段 1 其余设施与正式掉落方案 |
+| 完成条件 | 正式战利品可预览、拾取、存放、成功撤离入库，手动分解后可再次出征；失败恢复、重载与防重复入账已通过隔离验证，待负责人实机接受玩家体验 |
 
 本表只保留当前工作。移交时原位替换受影响的行，进行中的任务写清已批准范围、涉及路径、已有证据及未验证项。仅在状态发生变化时更新，不累积任务历史。表格本身不能授予实施权限。
 
 <details>
-<summary><strong>第 04 批 · 正式战利品接入远征｜待审批实施方案</strong></summary>
+<summary><strong>第 04 批 · 正式战利品接入远征｜实施与验证摘要</strong></summary>
 
-**接手基线**　记录时分支为 `upgrade/godot-4.7-test`。请使用同一工作区，核对并保留第三批修复涉及的 `BaseSystem/UI/Scripts/WarehousePanel.gd`、`PlayerLoadoutSystem/player_profile_save_module.gd` 和 `Tests/PlayerLoadout/WarehouseTest.gd`。只检出上述提交会缺少快速确认误分解和混合版本存档误迁移的修复。修复后隔离环境曾通过内容 63、玩家档 69、仓库 150 项，第四批完成后需复跑。
+**实施结果**　按负责人批准范围完成三项提议与方案：
 
-**待负责人批准的三项**
+1. 取消六个黄金高脚杯的运行时生成。仅调试构建且 `ExpeditionManager.enable_test_loot_layout` 启用时，初始房按木材、铁、精钢、皮革、布料、混合产出分 6 列摆放 20 种正式战利品各一件；每张新地图至多一次，发布构建不生成。
+2. 成功撤离不再兑换材料或黄金，只将转化储物箱内的完整物品按种类、件数并入基地仓库；材料只在基地手动分解后增加。随身物品在成功撤离时丢弃，死亡/调试返回不带回。
+3. `player_profile` 模块保持 v2，保留既有库存、材料与 `prototype_gold` 兼容字段并不再新增黄金；未清档、未升级格式、未删除旧测试资源。
 
-1. 取消六个黄金高脚杯的运行时生成。只在调试构建且测试开关启用时，在初始房按木材、铁、精钢、皮革、布料、混合产出分组摆放现有 20 种正式战利品，每种一件。沿用 CSV 的真实重量与产量。此布局只供开发验证，发布构建不生成测试物品。
-2. 停止撤离自动兑换材料和黄金。成功撤离只将转化储物箱内的完整物品按种类、件数并入基地仓库，材料在基地手动分解后才增加。
-3. 保持本地 PROFILE 的 player_profile 模块 v2，保留既有库存、材料和 prototype_gold 兼容字段，停止新增黄金。不清档、不升级格式、不删除旧测试资源。
+**实际契约**　完整 `StringName` 物品 ID 与远征内 `int` 实例 ID；重量按整数克；随身/储物箱/仓库分别 2/5/10 kg 开发初值。`ExpeditionLootContracts` 传递独立展示/预览/摆放数据；`ExpeditionLootCargo` 快照保留实例映射与按 ID 汇总件数；`WorldManager.get_active_loot_pickup()` 只读查询当前 F 目标，`_refresh_loot_preview()` 按目标与随身库存变化补全预览，E 目标仲裁不包含掉落点；`build_extraction_settlement()` 只携带箱内 `loot_quantities`；`PlayerLoadoutSystem.commit_extraction()` 经 `warehouse_calculator.merge_loot()` 校验后一次提交，允许合法超重。保存前失败走 `reject_extraction()` 保留全部物品与活动标记；保存后切场失败只重试返回，禁止重复结算。实现细节与导航见 `CODEMAP.md`，对外契约见 `SYSTEM_REGISTRY.md`。
 
-**玩法与边界**　依据 [主设计](GAME_DESIGN.md) 第 4.3、10.1、11、12.1、14–16 节及 [远征与基地](DESIGN_EXPEDITION.md)。复用 ContentCatalog 与 `Content/Core/` 三张 CSV。物品种类用完整 `StringName`，如 `core:loot/iron_bound_shield`，不硬编码命名空间限制。单件 `instance_id: int` 只在当次远征内有效。随身、储物箱、基地仓库分别读取玩家档上限，开发初值为 2、5、10 kg。重量按整数克计算。普通掉落来源与随机权重、破箱、任务奖励、死亡武器损失、魂结算、正式鉴定和工坊加载均不在本批。正式来源未定前，发布构建仍缺实际掉落来源。
+**已执行验证**　隔离 CLI 环境复跑：内容目录 63/0、玩家档 89/0、仓库与分解 150/0、远征正式战利品端到端 407/0（`EXPEDITION_LOOT_RESULT checks=407 failures=0`，退出码 0）。端到端测试使用真实 `Base.tscn`/`ExpeditionSystem.tscn` 与隔离 `SaveManager`/`Manager`，覆盖 6 次真实远征：20 件布局与防重复、拾取预览与分解台产出对照、F/Tab/E 路由、2 kg 与 5 kg 满载拒绝、单件拖放与全部转存、README 3150 g 算例、写盘失败重试、保存后切场重试与旧事件、超重入库与分解解除、重载、Base 手动分解及再次出征、调试/死亡应用返回不带回。`Tests/PlayerLoadout/PlayerLoadoutTest.gd` 覆盖入库校验（未知引用、非正/非整数、计数上限与累加溢出、超重入库、旧材料与黄金保留）。
 
-**拟改动文件与职责**　复用现有 Entry、Manager、场景与信号，不增加系统或 Autoload。以下为拟实施边界，先核对现有调用方，需扩围时按 AGENTS.md 确认。
+**未验/边界**　未做真机视觉与手感受检；单件拖放走面板拖放校验与信号路径而非 OS 鼠标手势；死亡只覆盖应用死亡确认返回路径，未打完整战斗败北；调试 L 直接验证 `GameManager.return_to_base()`；未验证发布构建导出包无测试掉落。Base 空背包由一次性探针确认，真实拖拽回调、摆放失败回滚与 Entry 失败注入未纳入持久回归；`merge_loot()` 的重量乘法溢出分支仅静态核对，底层溢出保护另由仓库回归覆盖。正式掉落来源、权重、平衡与后续设施不在本批。
 
-| 文件 | 实施要点 |
-| --- | --- |
-| 新增 `ExpeditionSystem/Scripts/ExpeditionLootContracts.gd` | 集中定义 `ExpeditionLootView`、拾取预览与摆放请求。传递完整 ID、名称、可选图标、件数、单件克重、全部单件材料产出、当前承重及所需位置或实例身份。为 World、远征和 UI 共用独立数据，避免各自重算收益或借出库存 |
-| `ExpeditionSystem/Scripts/expedition_system.gd`、`Scripts/RefCounted/ExpeditionPlayerData.gd` | Entry 的 `initialize_player_data(request)` 校验目录就绪并注入只读定义。Manager 经 `initialize_from_weapon()` 创建武器副本、空容器和两项独立上限，依赖无效则返回失败，不发布半初始化状态 |
-| `Scripts/RefCounted/ExpeditionLootCargo.gd` | `initialize()` 接收正式定义。`try_add_loot()`、`try_deposit()` 按完整 ID 和数量校验，`try_deposit_instance()`、`try_deposit_all()` 经 `_deposit_instances()` 先验承重再整批移动，保留整数实例 ID。`_make_snapshot()` 返回独立的实例映射、按完整 ID 汇总的件数、重量和容量 |
-| `ExpeditionSystem/ExpeditionSystem.tscn`、`ExpeditionSystem/Scripts/ExpeditionManager.gd` | 移除旧目录绑定、`enable_test_goblets`、专用资源、坐标与生成逻辑，新增开发摆放开关。调整 `initialize_player_data()`、`_on_initial_room_assembled()`、`clear_player_data()`，兼容入树前注入及直接运行，每张新地图只摆一次。`_on_loot_pickup_requested()` 复核目标、范围和请求，入包成功才移除物品。`_cargo_display()` 为背包按种类汇总，为储物箱保留逐件身份。`build_extraction_settlement(operation_id)` 只从箱内快照生成候选结果 |
-| `ExpeditionSystem/WorldSystem/Scripts/WorldManager.gd` | `place_loot_pickup()`、`place_initial_room_loot()` 接收正式摆放数据，校验房间和位置，失败撤下本批已摆节点。沿用最近有效目标与 F 键请求，随房间清理 |
-| `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/LootPickup.gd`、`ExpeditionSystem/WorldSystem/RoomSystem/Prefab/LootPickup.tscn` | 更新 item_id 类型、`is_player_in_range()`、`configure_interaction()`、`show_status()`、Prompt 与 Visual。拾取前即展示名称、单重、全部材料名称及单件产量、随身承重和 F 提示。图标缺失用占位。拒绝时显示原因并保留物品，成功沿用 `mark_claimed()` 防重复 |
-| `BaseSystem/UI/Scripts/PlayerMenu.gd`、`ExpeditionSystem/UISystem/Scripts/ConversionStoragePanel.gd` | `_build_inventory()`、`_show_item()` 改读动态材料列表，兼容基地空背包。`_rebuild_rows()` 显示正式物品，保留单件拖动、全部存放和转存后刷新 |
-| `ExpeditionSystem/Scripts/ExpeditionExtractionSettlement.gd` | `_init()` 保留 operation_id、succeeded、failure_reason，用 `loot_quantities` 独立副本替换 wood、iron、steel、gold。空箱可成功，失败结果不携带收益 |
-| `Scripts/GameManager.gd`、`PlayerLoadoutSystem/player_loadout_manager.gd`、`PlayerLoadoutSystem/warehouse_calculator.gd` | `_on_extraction_requested()` 核对当前场景与操作 ID、准备基地、更新失败提示。沿用 PlayerLoadoutSystem 的公开 `commit_extraction(result) -> bool`，内部 Manager 检查活动标记并复制玩家档。新增 `merge_loot()` 只在候选库存合并箱内数量，校验完整引用、正整数、累加及重量溢出，返回成败。允许合法超重，清除活动标记并一次 `_commit()` |
-| 新增 `Tests/Expedition/ExpeditionLootTest.gd`，修改 `Tests/PlayerLoadout/PlayerLoadoutTest.gd` | 独立验证跨场景拾取、转存和撤离链路。替换旧四材料结算构造与断言，覆盖重载、失败重试及重复请求。新增脚本 UID 由 Godot 生成 |
-| `Docs/README.md`、`Docs/CODEMAP.md`、`Docs/SYSTEM_REGISTRY.md`、`Docs/DESIGN_EXPEDITION.md` | 验证后按职责更新交接、导航、实际契约和批准的开发摆放边界。原位替换本折叠区，不追加执行历史 |
-
-**提交与恢复**　成功撤离丢弃随身物品。死亡、主动放弃及调试 L 返回均不得带回本次战利品。保存前任一步失败走 `reject_extraction()`，保留随身、箱内、原档及活动标记，允许重试。保存成功走 `confirm_extraction_committed()`，之后切场失败只重试返回基地，禁止再次结算。仓库超重照常入库，整理至不高于上限后才允许新出征。
-
-**验收**　按本页工具说明隔离用户数据，复跑三组回归和新增 `Tests/Expedition/ExpeditionLootTest.gd`。实际检查初始房无高脚杯、20 种各一件且不重复生成、拾取前预览与分解台一致、F 拾取、Tab 背包、单件及全部转存、两个容器满载与超重拒绝。核对空箱、死亡、保存失败、重复撤离、切场重试、仓库超重、重启及分解后再出征。检查快速改数量不误扣、v1 混入仓库字段被拒绝且原档不变。报告实际验证与未验范围，清理测试产物。
-
-**核对算例**　分次搬运镶铁木盾 2 件和废弃铁锤 1 件入箱，另留木碗 3 件在身上。撤离后只增加箱内 3 件、3150 g，材料与黄金不变。回基地手动分解这 3 件后应释放 3150 g，木材 +14、铁 +12。
+**核对算例**　2 镶铁木盾 + 1 废弃铁锤入箱、3 木碗随身：撤离后仓库仅增 3 件 3150 g，材料与黄金不变；Base 分解后释放 3150 g，木材 +14、铁 +12。
 
 </details>
 
 ## 当前实现与目标的差距
 
-以下为代码定位与原型基线，未代表本轮实机验收。
+以下为代码定位与实现边界；隔离验证见上，玩家体验仍未代表实机验收。
 
 | 领域 | 现有路径与边界 |
 | --- | --- |
 | 基地 | [Base.gd](../BaseSystem/Scripts/Base.gd) 处理四设施最近目标与 E 交互：远征入口确认、双牌组编辑、仓库只读窗口、分解台面板，以及 Tab 玩家菜单。各模态互斥并恢复控制与鼠标；视觉手感待实机验收 |
-| 远征 | World 与 Battle 交替运行，已有发现地图、工作台、魂钱包、牌组副本与战斗生命写回。远征工作台与基地卡牌工作台分开核对 |
-| 物品 | 基地仓库按完整内容 ID 在 `warehouse_loot` 堆叠战利品并计算克重；远征随身与存放仍由 [ExpeditionLootCargo.gd](../Scripts/RefCounted/ExpeditionLootCargo.gd) 管理，撤离入库尚未接入 |
-| 结算 | [GameManager.gd](../Scripts/GameManager.gd) 协调 E 撤离，提交前失败可拒绝，保存成功后切场失败只重试返回。开发环境 L 返回不结算收益，死亡确认另走返回流程；`commit_extraction()` 保留原型材料结算逻辑 |
-| 长期数据 | [PlayerLoadoutSystem](../PlayerLoadoutSystem/player_loadout_system.gd) 统一处理档案、仓库快照、分解预览/提交、牌组和出征交接。分解成功才保存并递增运行期 revision；仓库超重时拒绝新出征与 prepare，已有中断活动标记的恢复路径不拦截 |
-| 本地保存 | `user://saves/player_profile.json` 全局 format_version 仍为 1，`player_profile` 模块升级为 schema v2，新增 `warehouse_loot` 与 `warehouse_limit_grams`。合法 v1 读档时在内存补空库存和 `NewGame.tres` 的 10,000 g 测试上限，下次正常保存才写回 v2，不删档、不读旧 `player_cards.json`。材料与魂不计仓库承重，原型高脚杯收益独立计数 |
-| 架构 | 玩家系统 Entry 已接通。BaseSystem 仍缺正式 Entry，现有 Base 场景协调器已接入仓库与分解台，商店和终局成长未接入 |
+| 远征 | World 与 Battle 交替运行，已有发现地图、工作台、魂钱包、牌组副本与战斗生命写回。正式战利品经 Entry 注入定义、开发验证布局、F 预览/拾取、E 储物箱转存和箱内撤离结算接通；远征工作台与基地卡牌工作台分开核对 |
+| 物品 | 基地仓库按完整内容 ID 在 `warehouse_loot` 堆叠战利品并计算克重；远征随身与储物箱由 [ExpeditionLootCargo.gd](../Scripts/RefCounted/ExpeditionLootCargo.gd) 管理完整 ID、整数实例 ID 与独立承重；成功撤离只并入箱内物品，随身物品丢弃 |
+| 结算 | [GameManager.gd](../Scripts/GameManager.gd) 协调 E 撤离，提交前失败可拒绝，保存成功后切场失败只重试返回。开发环境 L 返回不结算收益，死亡确认另走返回流程；`commit_extraction()` 经 `merge_loot()` 只并入箱内战利品，材料与 `prototype_gold` 不变，允许合法超重并清除活动标记 |
+| 长期数据 | [PlayerLoadoutSystem](../PlayerLoadoutSystem/player_loadout_system.gd) 统一处理档案、仓库快照、分解预览/提交、箱内战利品入库、牌组和出征交接。入库/分解成功才保存并递增运行期 revision；仓库超重时拒绝新出征与 prepare，已有中断活动标记的恢复路径不拦截 |
+| 本地保存 | `user://saves/player_profile.json` 全局 format_version 仍为 1，`player_profile` 模块为 schema v2，含 `warehouse_loot` 与 `warehouse_limit_grams`。合法 v1 读档时在内存补空库存和 `NewGame.tres` 的 10,000 g 测试上限，下次正常保存才写回 v2，不删档、不读旧 `player_cards.json`。材料与魂不计仓库承重；`prototype_gold` 与旧测试资源保留兼容，不再新增黄金 |
+| 架构 | 玩家系统与远征 Entry 已接通；`ExpeditionLootContracts` 为 World、远征和 UI 提供独立展示/预览/摆放数据。BaseSystem 仍缺正式 Entry，现有 Base 场景协调器已接入仓库与分解台，商店和终局成长未接入 |
 
-牌组提示、确认窗、双牌组布局、拖放与滚动手感仍需负责人实机验收。攻击与受击表现为占位。蓄力、崩势步、致命斩击已有下一次攻击增伤，其他 CardBuff 持续时间、次数消耗与共享状态规则仍待设计。
+正式拾取提示布局、背包/储物箱拖放与滚动、牌组提示、确认窗和双牌组布局仍需负责人实机验收。攻击与受击表现为占位。蓄力、崩势步、致命斩击已有下一次攻击增伤，其他 CardBuff 持续时间、次数消耗与共享状态规则仍待设计。
 
 ## 试玩版前的开发版本 · 个人测试目标
 
@@ -126,7 +108,7 @@
 
 ## 验证边界
 
-Windows 调试 PCK 已验证 CSV 可读取。旧卡牌及武器在导出包中加载数量为零，另有旧场景 `DebugFreeCamera.tscn` 脚本路径失效。源工程远征启动仍报告 `CombatHUD` 血量控件引用缺失与战斗激活状态错误。这些问题在加入内容目录前的对照工程也能复现，完整试玩包仍待验收。
+Windows 调试 PCK 已验证 CSV 可读取。旧卡牌及武器在导出包中加载数量为零，另有旧场景 `DebugFreeCamera.tscn` 脚本路径失效。源工程远征启动仍报告 `CombatHUD` 血量控件引用缺失与战斗激活状态错误。这些问题在加入内容目录前的对照工程也能复现，完整试玩包仍待验收。第 04 批四组隔离 CLI 回归均为源码运行态证据，不代表 Windows 导出包、真实鼠标拖拽或视觉验收。
 
 ## 工具与验证
 
@@ -145,4 +127,5 @@ git diff --cached --check
 - 内容回归命令为 `.\tools\godot_cli.ps1 --headless --path . --script res://Tests/Content/ContentCatalogTest.gd`，确认退出码为 0 且 `CONTENT_TEST_RESULT` 显示 `failures=0`。
 - 玩家档回归命令为 `.\tools\godot_cli.ps1 --headless --path . --script res://Tests/PlayerLoadout/PlayerLoadoutTest.gd`。使用独立测试槽，故障用例会主动触发错误。确认无脚本异常、退出码为 0 且 `PLAYER_LOADOUT_RESULT` 显示 `failures=0`。
 - 仓库与分解回归命令为 `.\tools\godot_cli.ps1 --headless --path . --script res://Tests/PlayerLoadout/WarehouseTest.gd`。覆盖计算溢出、批量分解、写入回滚、v1/v2 迁移保护及注入独立存档 Manager 的真实 `Base.tscn` 交互；确认无脚本异常、退出码为 0 且 `WAREHOUSE_RESULT` 显示 `failures=0`。
+- 远征正式战利品端到端回归命令为 `.\tools\godot_cli.ps1 --headless --path . --script res://Tests/Expedition/ExpeditionLootTest.gd`。使用真实 `Base.tscn`/`ExpeditionSystem.tscn` 与独立存档 Manager，覆盖初始房正式布局、拾取预览与 F/Tab/E 路由、容量拒绝、单件/全部转存、成功撤离入库、写盘失败重试、保存后切场重试与重复事件、超重入库/分解解除、重载、Base 手动分解及调试/死亡返回；确认无脚本异常、退出码为 0 且 `EXPEDITION_LOOT_RESULT` 显示 `failures=0`。直接运行，不要把 stderr 用 `2>&1`/`*>` 并入 PowerShell 管道；既有启动错误与故意写盘失败会被包装脚本当作终止错误。
 - 验证结果写在回复里。持续有效的约束才写回对应文档。不要追加运行记录、日志路径或截图清单。

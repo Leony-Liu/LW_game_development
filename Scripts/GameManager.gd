@@ -99,7 +99,7 @@ func return_to_base() -> bool:
 	return _return_to_base()
 
 
-# 校验、准备基地、提交材料；保存成功后仅剩切场。
+# 校验、准备基地、提交箱内战利品；保存成功后仅剩切场。
 func _on_extraction_requested(event: ExpeditionExtractionRequestedEvent, expedition: ExpeditionSystem) -> void:
 	if event == null or not _can_process_extraction_event(expedition) or not expedition.is_extraction_pending(event.operation_id):
 		return
@@ -114,10 +114,10 @@ func _on_extraction_requested(event: ExpeditionExtractionRequestedEvent, expedit
 		return
 	if not PlayerLoadoutSystem.commit_extraction(settlement):
 		base.free()
-		_reject_extraction_before_save(expedition, event.operation_id, "撤离未完成：材料结算保存失败，请重试。")
+		_reject_extraction_before_save(expedition, event.operation_id, "撤离未完成：战利品入库保存失败，请重试。")
 		return
 	if not expedition.confirm_extraction_committed(event.operation_id):
-		push_error("[GameManager] 材料已保存，但远征终局确认失败。")
+		push_error("[GameManager] 战利品已保存，但远征终局确认失败。")
 	_return_after_extraction(expedition, event.operation_id, base)
 
 

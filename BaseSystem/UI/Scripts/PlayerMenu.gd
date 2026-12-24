@@ -4,6 +4,8 @@ extends Control
 
 signal close_requested
 
+const Contracts = preload("res://ExpeditionSystem/Scripts/ExpeditionLootContracts.gd")
+
 @onready var _backpack_page: HBoxContainer = %BackpackPage
 @onready var _weapon_view: Control = %WeaponView
 @onready var _loot_grid: GridContainer = %LootGrid
@@ -28,8 +30,8 @@ func _ready() -> void:
 	_items_scroll.resized.connect(_update_columns)
 
 
-# 每次打开均从背包页开始，基地传入空快照。
-func open_menu(combat_cards: Array[CardInstance], backpack: Dictionary) -> void:
+# 每次打开均从背包页开始，基地传入空字典以保持无承重信息的空背包。
+func open_menu(combat_cards: Array[CardInstance], backpack: Variant = {}) -> void:
 	_combat_cards.assign(combat_cards)
 	_build_inventory(backpack)
 	show()
@@ -61,26 +63,31 @@ func _show_weapon() -> void:
 	_weapon_view.open_combat_view(_combat_cards, true)
 
 
-# 构建当前随身物品卡片，克数只在显示时转成千克。
-func _build_inventory(backpack: Dictionary) -> void:
+# 构建当前随身物品卡片；正式快照只在显示时把整数克转成千克。
+func _build_inventory(backpack: Variant) -> void:
 	_clear_items()
-	var items: Array = backpack.get("items", [])
+	var container: Contracts.ExpeditionLootContainerView = null
+	if backpack is Contracts.ExpeditionLootContainerView:
+		container = backpack as Contracts.ExpeditionLootContainerView
+	var items: Array[Contracts.ExpeditionLootView] = []
+	if container != null:
+		items.assign(container.items)
 	%EmptyState.visible = items.is_empty()
 	_items_scroll.visible = not items.is_empty()
-	%Capacity.visible = not backpack.is_empty()
-	if not backpack.is_empty():
+	%Capacity.visible = container != null
+	if container != null:
 		%Weight.text = "%s / %s kg" % [
-			_kg(backpack["weight_grams"]), _kg(backpack["limit_grams"])
+			_kg(container.weight_grams), _kg(container.limit_grams)
 		]
-		%WeightBar.max_value = backpack["limit_grams"]
-		%WeightBar.value = backpack["weight_grams"]
+		%WeightBar.max_value = maxf(float(container.limit_grams), 1.0)
+		%WeightBar.value = float(container.weight_grams)
 	%DetailPrompt.text = "选择物品查看详情"
 	%ItemDetails.hide()
 	for item in items:
 		var card := Button.new()
 		card.custom_minimum_size = Vector2(140, 112)
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		card.text = "%s\n×%d" % [item["name"], item["quantity"]]
+		card.text = "%s\n×%d" % [item.display_name, item.quantity]
 		card.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		card.icon = _item_icon(item)
 		card.expand_icon = true
@@ -94,22 +101,20 @@ func _build_inventory(backpack: Dictionary) -> void:
 	_update_columns()
 
 
-# 选中卡片后展示单件重量与单件材料产出。
-func _show_item(item: Dictionary) -> void:
+# 选中卡片后展示单件重量与全部动态材料产出。
+func _show_item(item: Contracts.ExpeditionLootView) -> void:
 	%DetailPrompt.hide()
 	%ItemDetails.show()
-	%ItemName.text = item["name"]
-	%ItemFacts.text = "数量  %d\n单件重量  %s kg" % [item["quantity"], _kg(item["weight_grams"])]
+	%ItemName.text = item.display_name
+	%ItemFacts.text = "数量  %d\n单件重量  %s kg" % [item.quantity, _kg(item.weight_grams)]
 	%ItemIcon.texture = _item_icon(item)
-	%ItemYield.text = "单件转化\n木材 %d   铁 %d   精钢 %d\n黄金 %d" % [
-		item["wood_yield"], item["iron_yield"], item["steel_yield"], item["gold_yield"]
-	]
+	var summary := item.get_yield_summary()
+	%ItemYield.text = "单件分解产出\n%s" % (summary if not summary.is_empty() else "无")
 
 
 # 供图标卡片与详情共用素材，缺图时使用原占位图。
-func _item_icon(item: Dictionary) -> Texture2D:
-	var icon := item.get("icon") as Texture2D
-	return icon if icon != null else %Placeholder.texture
+func _item_icon(item: Contracts.ExpeditionLootView) -> Texture2D:
+	return item.icon if item.icon != null else %Placeholder.texture
 
 
 # 清除旧列表及其绑定的快照，新的打开操作从空选择开始。

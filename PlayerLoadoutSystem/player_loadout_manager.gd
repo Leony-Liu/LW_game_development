@@ -236,29 +236,21 @@ func save_with_expedition_marker(active: bool) -> bool:
 	candidate.expedition_was_active = active
 	return _commit(candidate)
 
-# 过渡期只接受当前活动远征的成功结果，余额和清除标记一次提交。
+# 只接受当前活动远征的成功结果，箱内战利品入库与清除标记一次提交。
 func commit_extraction(result: Settlement) -> bool:
-	if not was_expedition_active() or result == null or not result.succeeded or result.operation_id <= 0:
+	if (
+		not was_expedition_active() or result == null or not result.succeeded
+		or result.operation_id <= 0 or _module.staged != null
+	):
 		return false
 	var candidate := _module.current.clone()
 	if candidate == null:
 		return false
-	var gains := {
-		&"core:material/wood": result.wood,
-		&"core:material/iron": result.iron,
-		&"core:material/steel": result.steel,
-	}
-	for id in gains:
-		var balance: int = candidate.materials.get(id, 0)
-		var amount: int = gains[id]
-		if amount < 0 or amount > Profile.MAX_COUNT - balance:
-			return false
-		if amount > 0:
-			candidate.materials[id] = balance + amount
-	if result.gold < 0 or result.gold > Profile.MAX_COUNT - candidate.prototype_gold:
+	if not _calculator.merge_loot(candidate, result.loot_quantities):
 		return false
-	candidate.prototype_gold += result.gold
 	candidate.expedition_was_active = false
+	if not candidate.validate():
+		return false
 	return _commit(candidate)
 
 # 构造携带最新快照的失败结果，供界面恢复同步版本。

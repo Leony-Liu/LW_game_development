@@ -19,7 +19,7 @@ var _current_hp: float = 0.0
 # 创建武器副本与空战利品容器，全部成功后才发布本次数据。
 func initialize_from_weapon(
 	source: WeaponInstance, initial_soul: int, pool_source: Callable,
-	initial_max_hp: float, initial_current_hp: float, loot_catalog: ExpeditionItemCatalog,
+	initial_max_hp: float, initial_current_hp: float, loot_definitions: Dictionary,
 	carried_limit_grams: int, storage_limit_grams: int
 ) -> bool:
 	clear()
@@ -39,7 +39,7 @@ func initialize_from_weapon(
 	if weapon == null:
 		return false
 	var cargo := LootCargo.new()
-	var cargo_result := cargo.initialize(loot_catalog, carried_limit_grams, storage_limit_grams)
+	var cargo_result := cargo.initialize(loot_definitions, carried_limit_grams, storage_limit_grams)
 	if cargo_result != LootCargo.Result.OK:
 		push_error("[ExpeditionPlayerData] 初始化战利品容器失败：%s。" % LootCargo.Result.keys()[cargo_result])
 		return false

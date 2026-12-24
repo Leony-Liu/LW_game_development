@@ -1,4 +1,4 @@
-## 展示远征战斗结果和已结算后的返回重试，并上报按钮意图。
+## 展示远征战斗结果和战利品入库后的返回重试，并上报按钮意图。
 ## 不修改世界、战斗或场景状态。
 class_name ExpeditionResultUI
 extends CanvasLayer
@@ -46,7 +46,7 @@ func hide_result() -> void:
 	extraction_retry_panel.hide()
 
 
-# 材料已入账，只提供返回基地的重试按钮。
+# 战利品已入账，只提供返回基地的重试按钮。
 func show_extraction_return_retry() -> void:
 	hide_result()
 	extraction_retry_panel.show()
