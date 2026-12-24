@@ -20,11 +20,30 @@ radius = 2.0
 [sub_resource type="SphereShape3D" id="EditorRange"]
 radius = 2.0
 
-[node name="Base" type="Node3D" unique_id=1222264343 node_paths=PackedStringArray("player_visual", "entrance_area", "editor_area", "base_ui")]
+[sub_resource type="StandardMaterial3D" id="WarehouseMaterial"]
+albedo_color = Color(0.25, 0.58, 0.95, 1)
+
+[sub_resource type="BoxMesh" id="WarehouseBox"]
+material = SubResource("WarehouseMaterial")
+size = Vector3(1.8, 2, 1)
+
+[sub_resource type="StandardMaterial3D" id="DismantleMaterial"]
+albedo_color = Color(0.95, 0.58, 0.2, 1)
+
+[sub_resource type="BoxMesh" id="DismantleBox"]
+material = SubResource("DismantleMaterial")
+size = Vector3(1.8, 1.2, 1)
+
+[sub_resource type="SphereShape3D" id="WarehouseRange"]
+radius = 2.5
+
+[node name="Base" type="Node3D" unique_id=1222264343 node_paths=PackedStringArray("player_visual", "entrance_area", "editor_area", "warehouse_area", "dismantle_area", "base_ui")]
 script = ExtResource("3_base")
 player_visual = NodePath("PlayerVisual")
 entrance_area = NodePath("Facility/testentrance/InteractionArea")
 editor_area = NodePath("Facility/testcardeditor/InteractionArea")
+warehouse_area = NodePath("Facility/Warehouse/InteractionArea")
+dismantle_area = NodePath("Facility/DismantleStation/InteractionArea")
 base_ui = NodePath("BaseUI")
 
 [node name="PlayerVisual" parent="." unique_id=1841750863 instance=ExtResource("4_player")]
@@ -89,6 +108,50 @@ collision_layer = 0
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="Facility/testcardeditor/InteractionArea" unique_id=1913852635]
 shape = SubResource("EditorRange")
+
+[node name="Warehouse" type="Node3D" parent="Facility"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 6.5, 0, -5.5)
+
+[node name="Visual" type="MeshInstance3D" parent="Facility/Warehouse"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0)
+mesh = SubResource("WarehouseBox")
+
+[node name="Label3D" type="Label3D" parent="Facility/Warehouse"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.4, 0)
+pixel_size = 0.01
+billboard = 1
+outline_size = 12
+font_size = 64
+text = "仓库"
+
+[node name="InteractionArea" type="Area3D" parent="Facility/Warehouse"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0)
+collision_layer = 0
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Facility/Warehouse/InteractionArea"]
+shape = SubResource("WarehouseRange")
+
+[node name="DismantleStation" type="Node3D" parent="Facility"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 6.5, 0, 3.5)
+
+[node name="Visual" type="MeshInstance3D" parent="Facility/DismantleStation"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.6, 0)
+mesh = SubResource("DismantleBox")
+
+[node name="Label3D" type="Label3D" parent="Facility/DismantleStation"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.2, 0)
+pixel_size = 0.01
+billboard = 1
+outline_size = 12
+font_size = 64
+text = "分解台"
+
+[node name="InteractionArea" type="Area3D" parent="Facility/DismantleStation"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0)
+collision_layer = 0
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Facility/DismantleStation/InteractionArea"]
+shape = SubResource("WarehouseRange")
 
 [node name="BaseUI" parent="." unique_id=1995217083 instance=ExtResource("5_ui")]
 

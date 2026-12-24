@@ -1,21 +1,36 @@
-## 将玩家长期模型映射为 PROFILE v1 数据，文件读写由 SaveManager 负责。
-## 恢复在临时模型中完成，缺少内容或身份冲突时不覆盖现有数据。
+## 将玩家长期模型映射为 PROFILE v2 数据，文件读写由 SaveManager 负责。
+## 支持合法 v1 副本补空库存与初始承重迁移；恢复在临时模型完成，失败不覆盖现有数据。
 class_name PlayerProfileSaveModule
 extends SaveModule
 
 const Profile = preload("res://PlayerLoadoutSystem/player_profile.gd")
+const Calculator = preload("res://PlayerLoadoutSystem/warehouse_calculator.gd")
 const Weapon = preload("res://Scripts/RefCounted/WeaponInstance.gd")
+
 var current: Profile
 var staged: Profile
 var _cards: Dictionary
 var _weapons: Dictionary
-var _material_ids: Array[StringName]
+var _loot_definitions: Dictionary
+var _material_ids: Array[StringName] = []
+var _initial_warehouse_limit_grams: int
+var _calculator: Calculator
 
-# 注入只读模板索引，不依赖全局加载顺序。
-func _init(cards: Dictionary, weapons: Dictionary, material_ids: Array[StringName]) -> void:
+# 注入只读模板、仓库定义与迁移补值依赖，不依赖全局加载顺序。
+func _init(
+	cards: Dictionary,
+	weapons: Dictionary,
+	loot_definitions: Dictionary,
+	material_definitions: Dictionary,
+	initial_warehouse_limit_grams: int
+) -> void:
 	_cards = cards
 	_weapons = weapons
-	_material_ids = material_ids.duplicate()
+	_loot_definitions = loot_definitions.duplicate()
+	for key in material_definitions:
+		_material_ids.append(StringName(key))
+	_initial_warehouse_limit_grams = initial_warehouse_limit_grams
+	_calculator = Calculator.new(loot_definitions, material_definitions)
 
 # 新档使用独立且稳定的模块键。
 func get_module_key() -> String:
@@ -25,16 +40,33 @@ func get_module_key() -> String:
 func supports_scope(scope: StringName) -> bool:
 	return scope == &"PROFILE"
 
-# 不识别其他范围的版本。
+# PROFILE 当前为 v2，v1 通过 migrate_save_data 迁移。
 func get_schema_version(scope: StringName) -> int:
-	return 1 if supports_scope(scope) else 0
+	return 2 if supports_scope(scope) else 0
+
+# 仅将 v1 合法副本转换为 v2，不修改原字典，由下次正常保存写回。
+func migrate_save_data(scope: StringName, data: Variant) -> Dictionary:
+	if scope != &"PROFILE" or not data is Dictionary:
+		return {}
+	var version: Variant = data.get("schema_version")
+	if version == 2:
+		return data
+	if version != 1 or _decode_v1(data) == null:
+		return {}
+	if _initial_warehouse_limit_grams < 1 or _initial_warehouse_limit_grams > Profile.MAX_COUNT:
+		return {}
+	var migrated: Dictionary = data.duplicate(true)
+	migrated["schema_version"] = 2
+	migrated["warehouse_loot"] = {}
+	migrated["warehouse_limit_grams"] = _initial_warehouse_limit_grams
+	return migrated if validate_save_data(migrated) else {}
 
 # 仅读取即将提交的状态。
 func can_save() -> bool:
 	var data := staged if staged != null else current
-	return data != null and data.validate()
+	return data != null and data.validate() and _valid_warehouse(data.warehouse_loot)
 
-# 将实例转为有序字典，将材料标识显式转换为 JSON 字符串键。
+# 将实例转为有序字典，将仓库与材料标识显式转换为 JSON 字符串键。
 func get_save_data() -> Dictionary:
 	var data := staged if staged != null else current
 	if data == null:
@@ -45,6 +77,9 @@ func get_save_data() -> Dictionary:
 	var balances := {}
 	for id in data.materials:
 		balances[String(id)] = data.materials[id]
+	var warehouse := {}
+	for id in data.warehouse_loot:
+		warehouse[String(id)] = data.warehouse_loot[id]
 	return {
 		"schema_version": get_schema_version(&"PROFILE"),
 		"owned_weapons": weapons,
@@ -53,6 +88,8 @@ func get_save_data() -> Dictionary:
 		"carried_limit_grams": data.carried_limit_grams,
 		"storage_limit_grams": data.storage_limit_grams,
 		"materials": balances,
+		"warehouse_loot": warehouse,
+		"warehouse_limit_grams": data.warehouse_limit_grams,
 		"soul": data.soul,
 		"prototype_gold": data.prototype_gold,
 	}
@@ -60,6 +97,20 @@ func get_save_data() -> Dictionary:
 # JSON 数字只接受可以精确表示的非负整数。
 func _count(value: Variant) -> bool:
 	return (value is int or value is float) and value >= 0 and value <= Profile.MAX_COUNT and int(value) == value
+
+# 校验战利品引用、正整数件数与可表示的总重量。
+func _valid_warehouse(raw: Variant) -> bool:
+	if not raw is Dictionary:
+		return false
+	var typed: Dictionary[StringName, int] = {}
+	for key in raw:
+		if not (key is String or key is StringName):
+			return false
+		var id := StringName(key)
+		if typed.has(id) or not _count(raw[key]) or not _loot_definitions.has(id):
+			return false
+		typed[id] = int(raw[key])
+	return _calculator.validate_inventory(typed) and _calculator.calculate_weight(typed) >= 0
 
 # 新档必须保留原卡牌身份，不允许旧反序列化逻辑自动补 UID。
 func _valid_weapon(raw: Variant) -> bool:
@@ -76,9 +127,17 @@ func _valid_weapon(raw: Variant) -> bool:
 				return false
 	return true
 
-# 验证完整数据后再还原武器和卡牌容器。
+# 验证完整 v2 数据后再还原玩家模型。
 func _decode(raw: Variant) -> Profile:
-	if not raw is Dictionary or raw.get("schema_version") != 1:
+	return _decode_version(raw, 2)
+
+# 仅供迁移预检 v1 数据。
+func _decode_v1(raw: Variant) -> Profile:
+	return _decode_version(raw, 1)
+
+# 按指定 schema 版本还原到独立模型。
+func _decode_version(raw: Variant, version: int) -> Profile:
+	if not raw is Dictionary or raw.get("schema_version") != version:
 		return null
 	if not raw.get("owned_weapons") is Array or not raw.get("current_weapon_uid") is String:
 		return null
@@ -87,6 +146,11 @@ func _decode(raw: Variant) -> Profile:
 	for key in ["carried_limit_grams", "storage_limit_grams", "soul", "prototype_gold"]:
 		if not _count(raw.get(key)):
 			return null
+	if version == 2:
+		if not _count(raw.get("warehouse_limit_grams")) or int(raw.warehouse_limit_grams) < 1:
+			return null
+		if not _valid_warehouse(raw.get("warehouse_loot")):
+			return null
 	var profile := Profile.new()
 	profile.current_weapon_uid = raw.current_weapon_uid
 	profile.expedition_was_active = raw.expedition_was_active
@@ -94,6 +158,13 @@ func _decode(raw: Variant) -> Profile:
 	profile.storage_limit_grams = int(raw.storage_limit_grams)
 	profile.soul = int(raw.soul)
 	profile.prototype_gold = int(raw.prototype_gold)
+	if version == 2:
+		profile.warehouse_limit_grams = int(raw.warehouse_limit_grams)
+		for key in raw.warehouse_loot:
+			profile.warehouse_loot[StringName(key)] = int(raw.warehouse_loot[key])
+	elif _initial_warehouse_limit_grams >= 1:
+		# v1 尚无仓库字段，预检时借用注入的批准容量以满足模型正数约束。
+		profile.warehouse_limit_grams = _initial_warehouse_limit_grams
 	for key in raw.materials:
 		if not key is String or not _material_ids.has(StringName(key)) or not _count(raw.materials[key]):
 			return null

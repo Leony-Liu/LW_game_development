@@ -3,6 +3,7 @@
 [ext_resource type="Script" path="res://BaseSystem/UI/Scripts/BaseUI.gd" id="1"]
 [ext_resource type="PackedScene" path="res://BaseSystem/UI/WeaponDeckEditor.tscn" id="2"]
 [ext_resource type="PackedScene" path="res://BaseSystem/UI/PlayerMenu.tscn" id="3_menu"]
+[ext_resource type="PackedScene" path="res://BaseSystem/UI/WarehousePanel.tscn" id="4_warehouse"]
 
 [node name="BaseUI" type="CanvasLayer"]
 script = ExtResource("1")
@@ -47,6 +48,10 @@ visible = false
 
 [node name="PlayerMenu" parent="." instance=ExtResource("3_menu")]
 unique_name_in_owner = true
+
+[node name="WarehousePanel" parent="." instance=ExtResource("4_warehouse")]
+unique_name_in_owner = true
+visible = false
 
 [node name="ExpeditionConfirmation" type="ConfirmationDialog" parent="."]
 unique_name_in_owner = true

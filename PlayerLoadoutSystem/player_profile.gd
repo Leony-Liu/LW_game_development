@@ -12,6 +12,8 @@ var expedition_was_active := false
 var carried_limit_grams := 2000
 var storage_limit_grams := 5000
 var materials: Dictionary[StringName, int] = {}
+var warehouse_loot: Dictionary[StringName, int] = {}
+var warehouse_limit_grams := 0
 var soul := 0
 # 原型高脚杯独立计数，不属于正式材料。
 var prototype_gold := 0
@@ -31,6 +33,8 @@ func clone() -> PlayerProfile:
 	copy.carried_limit_grams = carried_limit_grams
 	copy.storage_limit_grams = storage_limit_grams
 	copy.materials = materials.duplicate()
+	copy.warehouse_loot = warehouse_loot.duplicate()
+	copy.warehouse_limit_grams = warehouse_limit_grams
 	copy.soul = soul
 	copy.prototype_gold = prototype_gold
 	for weapon in owned_weapons:
@@ -46,6 +50,11 @@ func validate() -> bool:
 		return false
 	if carried_limit_grams > MAX_COUNT or storage_limit_grams > MAX_COUNT:
 		return false
+	if warehouse_limit_grams < 1 or warehouse_limit_grams > MAX_COUNT:
+		return false
+	for id in warehouse_loot:
+		if id == &"" or warehouse_loot[id] < 1 or warehouse_loot[id] > MAX_COUNT:
+			return false
 	if soul < 0 or soul > MAX_COUNT or prototype_gold < 0 or prototype_gold > MAX_COUNT:
 		return false
 	for id in materials:

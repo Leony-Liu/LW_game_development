@@ -1,12 +1,17 @@
-## 协调基地设施的邻近交互、唯一模态窗口和武器牌组编辑意图。
-## 玩家控制归 PlayerVisual，持久数据归武器模型，保存切换归 GameManager。
+## 协调基地设施的邻近交互、唯一模态窗口和仓库分解/牌组编辑意图。
+## 玩家控制归 PlayerVisual，持久数据归 PlayerLoadoutSystem Entry，保存切换归 GameManager。
 extends Node3D
 
-enum Modal { NONE, EXPEDITION, DECK_EDITOR, PLAYER_MENU }
+const Contracts = preload("res://PlayerLoadoutSystem/warehouse_contracts.gd")
+const WarehousePanelScript = preload("res://BaseSystem/UI/Scripts/WarehousePanel.gd")
+
+enum Modal { NONE, EXPEDITION, DECK_EDITOR, PLAYER_MENU, WAREHOUSE, DISMANTLE }
 
 @export var player_visual: PlayerVisualManager
 @export var entrance_area: Area3D
 @export var editor_area: Area3D
+@export var warehouse_area: Area3D
+@export var dismantle_area: Area3D
 @export var base_ui: CanvasLayer
 
 var _modal: Modal = Modal.NONE
@@ -18,7 +23,11 @@ var _entry_requested: bool = false
 
 # 必需场景引用失败时停用本模块，不在损坏状态下接收交互。
 func _ready() -> void:
-	if player_visual == null or entrance_area == null or editor_area == null or base_ui == null or not base_ui.validate_configuration():
+	if (
+		player_visual == null or entrance_area == null or editor_area == null
+		or warehouse_area == null or dismantle_area == null
+		or base_ui == null or not base_ui.validate_configuration()
+	):
 		push_error("[Base] 初始化失败：缺少必需的玩家、设施检测区域或 UI 场景配置。")
 		set_process(false)
 		set_process_input(false)
@@ -27,16 +36,18 @@ func _ready() -> void:
 	base_ui.expedition_confirmed.connect(_on_expedition_confirmed)
 	base_ui.modal_close_requested.connect(_close_modal)
 	base_ui.card_transfer_requested.connect(_on_card_transfer_requested)
+	base_ui.dismantle_preview_requested.connect(_on_dismantle_preview_requested)
+	base_ui.dismantle_requested.connect(_on_dismantle_requested)
 	# 直接运行基地场景时也通过同一入口恢复档案。
 	if not PlayerLoadoutSystem.open_profile(GameManager.new_game_config as NewGameConfig):
 		push_error("[Base] 无法打开玩家档，已保留原数据。")
-	base_ui.show_material_balances(PlayerLoadoutSystem.get_material_balances())
+	base_ui.show_material_balances(PlayerLoadoutSystem.get_warehouse_snapshot())
 
 # 原生 Area3D 提供范围事实；只选择与真实玩家碰撞体重叠的最近设施。
 func _process(_delta: float) -> void:
 	_update_interaction_target()
 
-# 在 GUI 焦点遍历前消费 Tab；编辑或其他模态期间保持当前窗口。
+# 在 GUI 焦点遍历前消费 Tab 与仓库/菜单 Esc，保证放弃选择并恢复控制。
 func _input(event: InputEvent) -> void:
 	if get_tree().current_scene != self or (event is InputEventKey and event.echo):
 		return
@@ -46,7 +57,7 @@ func _input(event: InputEvent) -> void:
 			_close_modal()
 		elif _modal == Modal.NONE:
 			_open_player_menu()
-	elif _modal == Modal.PLAYER_MENU and event.is_action_pressed("ui_cancel"):
+	elif _modal in [Modal.PLAYER_MENU, Modal.WAREHOUSE, Modal.DISMANTLE] and event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
 		_close_modal()
 
@@ -90,8 +101,8 @@ func _update_interaction_target() -> void:
 		return
 	var nearest: Area3D = null
 	var best_distance: float = INF
-	for area in [entrance_area, editor_area]:
-		if not area.overlaps_body(player_visual.player):
+	for area in [entrance_area, editor_area, warehouse_area, dismantle_area]:
+		if area == null or not area.overlaps_body(player_visual.player):
 			continue
 		var distance: float = area.global_position.distance_squared_to(player_visual.player.global_position)
 		if distance < best_distance:
@@ -99,11 +110,22 @@ func _update_interaction_target() -> void:
 			nearest = area
 	if nearest != _selected_area:
 		_selected_area = nearest
-		base_ui.show_prompt("" if nearest == null else ("按 E 进入远征" if nearest == entrance_area else "按 E 编辑牌组"))
+		var text := ""
+		if nearest == entrance_area:
+			text = "按 E 进入远征"
+		elif nearest == editor_area:
+			text = "按 E 编辑牌组"
+		elif nearest == warehouse_area:
+			text = "按 E 查看仓库"
+		elif nearest == dismantle_area:
+			text = "按 E 使用分解台"
+		base_ui.show_prompt(text)
 
 # 复核范围后锁住共享玩家组件；打开窗口本身不创建武器或写存档。
 func _open_facility(area: Area3D) -> void:
-	if _modal != Modal.NONE or area not in [entrance_area, editor_area] or not area.overlaps_body(player_visual.player):
+	if _modal != Modal.NONE or area not in [entrance_area, editor_area, warehouse_area, dismantle_area]:
+		return
+	if not area.overlaps_body(player_visual.player):
 		return
 	_previous_mode = player_visual.current_mode
 	_previous_mouse_mode = Input.mouse_mode
@@ -115,14 +137,36 @@ func _open_facility(area: Area3D) -> void:
 	if area == entrance_area:
 		_modal = Modal.EXPEDITION
 		base_ui.show_confirmation()
-	else:
+	elif area == editor_area:
 		_modal = Modal.DECK_EDITOR
 		_editing_weapon = PlayerLoadoutSystem.get_weapon_snapshot()
 		base_ui.show_editor(_editing_weapon)
+	else:
+		var target_modal := Modal.WAREHOUSE if area == warehouse_area else Modal.DISMANTLE
+		if not _open_warehouse(target_modal):
+			_modal = Modal.NONE
+			player_visual.change_mode(_previous_mode)
+			Input.mouse_mode = _previous_mouse_mode
+			push_error("[Base] 仓库快照读取失败，已恢复玩家控制。")
 
-# 仅按钮确认后调用已有保存感知入口；失败保持弹窗和锁定状态供重试。
+# 取独立仓库快照并打开指定模式。
+func _open_warehouse(mode: Modal) -> bool:
+	var snapshot := PlayerLoadoutSystem.get_warehouse_snapshot()
+	if snapshot == null:
+		return false
+	_modal = mode
+	var panel_mode: int = WarehousePanelScript.Mode.VIEW if mode == Modal.WAREHOUSE else WarehousePanelScript.Mode.DISMANTLE
+	base_ui.show_warehouse(snapshot, panel_mode)
+	base_ui.show_material_balances(snapshot)
+	return true
+
+# 仅按钮确认后调用保存感知入口；超重时显示阻止原因并保留确认窗。
 func _on_expedition_confirmed() -> void:
 	if _modal != Modal.EXPEDITION or _entry_requested or get_tree().current_scene != self:
+		return
+	var block_reason := PlayerLoadoutSystem.get_expedition_block_reason()
+	if not block_reason.is_empty():
+		base_ui.show_entry_failure(block_reason)
 		return
 	_entry_requested = true
 	if not GameManager.start_expedition():
@@ -154,3 +198,15 @@ func _on_card_transfer_requested(source_id: String, uid: String) -> void:
 		return
 	_editing_weapon = result.weapon
 	base_ui.refresh_editor(_editing_weapon)
+
+# 分解预览只读复核并回传面板，不保存。
+func _on_dismantle_preview_requested(request: Contracts.DismantleRequest) -> void:
+	if _modal != Modal.DISMANTLE or request == null or get_tree().current_scene != self:
+		return
+	base_ui.show_dismantle_preview(PlayerLoadoutSystem.preview_dismantle(request))
+
+# 整批分解确认后由 Entry 重算并落盘，再刷新面板与材料显示。
+func _on_dismantle_requested(request: Contracts.DismantleRequest) -> void:
+	if _modal != Modal.DISMANTLE or request == null or get_tree().current_scene != self:
+		return
+	base_ui.show_dismantle_result(PlayerLoadoutSystem.dismantle_loot(request))

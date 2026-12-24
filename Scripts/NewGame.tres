@@ -5,3 +5,4 @@
 [resource]
 script = ExtResource("1")
 initial_weapon_id = 3001
+initial_warehouse_limit_grams = 10000

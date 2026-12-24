@@ -41,3 +41,9 @@ func get_schema_version(_scope: StringName) -> int:
 # 正式模块应在不改变当前状态的情况下验证完整快照。
 func validate_save_data(_data: Variant) -> bool:
 	return false
+
+# 默认只接受当前版本；支持迁移的模块返回转换后的完整模块字典或空字典表示失败。
+func migrate_save_data(scope: StringName, data: Variant) -> Dictionary:
+	if not supports_scope(scope) or not data is Dictionary:
+		return {}
+	return data if data.get("schema_version") == get_schema_version(scope) else {}

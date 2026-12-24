@@ -113,8 +113,9 @@ func load_slot(slot_id: String) -> bool:
 	_busy = false
 	return ok
 
-# 解析统一信封，在应用任何模块之前先验证所有注册模块。
-func _parse_envelope(text: String) -> Dictionary:
+# 解析统一信封，在应用任何模块之前先迁移并验证所有注册模块。
+# allow_migration 仅供读档开启，写后回读只接受当前 schema_version。
+func _parse_envelope(text: String, allow_migration: bool = false) -> Dictionary:
 	var json := JSON.new()
 	if json.parse(text) != OK or not json.data is Dictionary:
 		return {}
@@ -123,13 +124,25 @@ func _parse_envelope(text: String) -> Dictionary:
 		return {}
 	if not root.get("metadata") is Dictionary or not root.get("modules_data") is Dictionary:
 		return {}
+	var modules_data: Dictionary = root.modules_data.duplicate(true)
 	for key in _modules:
 		var module: SaveModule = _modules[key]
-		var data: Variant = root.modules_data.get(key)
-		if not data is Dictionary or data.get("schema_version") != module.get_schema_version(PROFILE):
+		var raw: Variant = modules_data.get(key)
+		if not raw is Dictionary:
 			return {}
-		if not module.validate_save_data(data):
+		var migrated: Dictionary
+		if allow_migration:
+			migrated = module.migrate_save_data(PROFILE, raw)
+		elif raw.get("schema_version") == module.get_schema_version(PROFILE):
+			migrated = raw
+		else:
 			return {}
+		if migrated.is_empty() or migrated.get("schema_version") != module.get_schema_version(PROFILE):
+			return {}
+		if not module.validate_save_data(migrated):
+			return {}
+		modules_data[key] = migrated
+	root["modules_data"] = modules_data
 	return root
 
 # 只有主文件缺失时才允许从固定副本恢复，坏档不自动回退。
@@ -139,7 +152,7 @@ func _load_slot(slot_id: String) -> bool:
 	var path := SAVE_DIR + slot_id + ".json"
 	var recovering := not FileAccess.file_exists(path)
 	var text := FileAccess.get_file_as_string(path + ".bak" if recovering else path)
-	var root := _parse_envelope(text)
+	var root := _parse_envelope(text, true)
 	if root.is_empty():
 		return _load_failed("存档格式、版本、内容引用或实例身份无效；保留原文件。")
 	var previous := {}

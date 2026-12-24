@@ -41,8 +41,16 @@ func _run() -> void:
 			return
 	_storage = Storage.new()
 	root.add_child(_storage)
+	var catalog = root.get_node("ContentCatalog")
+	var loot_defs := {}
+	for id in catalog.get_loot_ids():
+		loot_defs[id] = catalog.get_loot(id)
+	var material_defs := {}
+	for id in catalog.get_material_ids():
+		material_defs[id] = catalog.get_material(id)
 	_player = Manager.new(_storage, root.get_node("AllCardData").get_cards(),
-		root.get_node("AllWeaponData").get_weapons(), root.get_node("ContentCatalog").get_material_ids())
+		root.get_node("AllWeaponData").get_weapons(), loot_defs, material_defs,
+		CONFIG.initial_warehouse_limit_grams)
 	_player._slot_id = _slot
 	if _test_creation():
 		_test_transfer()
@@ -99,6 +107,9 @@ func _test_creation() -> bool:
 	_check(first.to_dictionary() == restored.to_dictionary(), "武器、卡牌身份和顺序")
 	var request := _player.prepare_expedition()
 	_check(request != null and request.carried_limit_grams == 2000 and request.storage_limit_grams == 5000, "双承重")
+	var warehouse := _player.get_warehouse_snapshot()
+	_check(warehouse != null and warehouse.items.is_empty() and warehouse.limit_grams == CONFIG.initial_warehouse_limit_grams, "新档空仓库与初始承重")
+	_check(_player._module.get_schema_version(&"PROFILE") == 2 and _player.get_expedition_block_reason().is_empty(), "PROFILE v2 与初始可出征")
 	if first.combat_deck.get_cards().size() < 3 or first.reserve_deck.get_cards().is_empty() or request == null:
 		_check(false, "当前原型测试需要至少三张战斗牌和一张备用牌")
 		return false
@@ -150,6 +161,7 @@ func _test_settlement() -> void:
 	_check(_reload() and not _player.was_expedition_active(), "结束标记重载")
 	_check(_player.get_material_balances() == {"wood": 2, "iron": 3, "steel": 4, "gold": 5}, "材料重载")
 	var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(_path)).modules_data.player_profile
+	_check(raw.schema_version == 2 and raw.has("warehouse_loot") and raw.warehouse_limit_grams == 10000, "v2 存档字段")
 	_check(raw.materials.has("core:material/iron") and raw.materials.size() == 3 and raw.prototype_gold == 5, "黄金独立")
 
 # 同时检查坏档原文保护、模板缺失和保留原内存。

@@ -1,0 +1,196 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://BaseSystem/UI/Scripts/WarehousePanel.gd" id="1"]
+[ext_resource type="Theme" path="res://Arts/Theme/GlobalTheme.tres" id="2_theme"]
+
+[node name="WarehousePanel" type="Control"]
+visible = false
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1")
+theme = ExtResource("2_theme")
+
+[node name="Dimmer" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0, 0, 0, 0.72)
+
+[node name="Window" type="PanelContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 36.0
+offset_top = 32.0
+offset_right = -36.0
+offset_bottom = -32.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Margin" type="MarginContainer" parent="Window"]
+layout_mode = 2
+theme_override_constants/margin_left = 22
+theme_override_constants/margin_top = 16
+theme_override_constants/margin_right = 22
+theme_override_constants/margin_bottom = 16
+
+[node name="Content" type="VBoxContainer" parent="Window/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Header" type="HBoxContainer" parent="Window/Margin/Content"]
+layout_mode = 2
+
+[node name="Title" type="Label" parent="Window/Margin/Content/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 28
+text = "仓库"
+
+[node name="CloseButton" type="Button" parent="Window/Margin/Content/Header"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(130, 44)
+layout_mode = 2
+text = "关闭 (Esc)"
+
+[node name="SummaryPanel" type="PanelContainer" parent="Window/Margin/Content"]
+layout_mode = 2
+
+[node name="SummaryBox" type="VBoxContainer" parent="Window/Margin/Content/SummaryPanel"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="WeightLabel" type="Label" parent="Window/Margin/Content/SummaryPanel/SummaryBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 19
+text = "仓库用量：0 / 0 g    超重值：0 g"
+
+[node name="SoulLabel" type="Label" parent="Window/Margin/Content/SummaryPanel/SummaryBox"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "魂：0（不占仓库承重）"
+
+[node name="MaterialsLabel" type="Label" parent="Window/Margin/Content/SummaryPanel/SummaryBox"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "木材 0   铁 0   精钢 0   皮革 0   布料 0"
+autowrap_mode = 3
+
+[node name="Body" type="HBoxContainer" parent="Window/Margin/Content"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 16
+
+[node name="ListPanel" type="PanelContainer" parent="Window/Margin/Content/Body"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_stretch_ratio = 1.6
+
+[node name="ListBox" type="VBoxContainer" parent="Window/Margin/Content/Body/ListPanel"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="ListHeader" type="Label" parent="Window/Margin/Content/Body/ListPanel/ListBox"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "完整战利品（只读）"
+
+[node name="ItemsScroll" type="ScrollContainer" parent="Window/Margin/Content/Body/ListPanel/ListBox"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="ItemsBox" type="VBoxContainer" parent="Window/Margin/Content/Body/ListPanel/ListBox/ItemsScroll"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 8
+
+[node name="EmptyLabel" type="Label" parent="Window/Margin/Content/Body/ListPanel/ListBox"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_alignment = 1
+vertical_alignment = 1
+text = "仓库暂无完整战利品"
+
+[node name="PreviewPanel" type="PanelContainer" parent="Window/Margin/Content/Body"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+custom_minimum_size = Vector2(350, 0)
+
+[node name="PreviewBox" type="VBoxContainer" parent="Window/Margin/Content/Body/PreviewPanel"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="PreviewTitle" type="Label" parent="Window/Margin/Content/Body/PreviewPanel/PreviewBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 22
+text = "分解预览"
+
+[node name="YieldLabel" type="Label" parent="Window/Margin/Content/Body/PreviewPanel/PreviewBox"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "材料总收益："
+autowrap_mode = 3
+
+[node name="ReleaseLabel" type="Label" parent="Window/Margin/Content/Body/PreviewPanel/PreviewBox"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "释放重量：0 g"
+
+[node name="RemainingLabel" type="Label" parent="Window/Margin/Content/Body/PreviewPanel/PreviewBox"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "分解后重量：0 g"
+
+[node name="HelpLabel" type="Label" parent="Window/Margin/Content/Body/PreviewPanel/PreviewBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = "可加减、直接输入数量、选全部或清空；预览与取消不会保存。"
+autowrap_mode = 3
+
+[node name="SelectRow" type="HBoxContainer" parent="Window/Margin/Content/Body/PreviewPanel/PreviewBox"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="SelectAllButton" type="Button" parent="Window/Margin/Content/Body/PreviewPanel/PreviewBox/SelectRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+size_flags_horizontal = 3
+text = "全选全部"
+
+[node name="ClearButton" type="Button" parent="Window/Margin/Content/Body/PreviewPanel/PreviewBox/SelectRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+size_flags_horizontal = 3
+text = "清空"
+
+[node name="SubmitButton" type="Button" parent="Window/Margin/Content/Body/PreviewPanel/PreviewBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 46)
+layout_mode = 2
+text = "确认分解"
+disabled = true
+
+[node name="FeedbackLabel" type="Label" parent="Window/Margin/Content/Body/PreviewPanel/PreviewBox"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+text = ""
+autowrap_mode = 3

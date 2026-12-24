@@ -20,10 +20,11 @@ task
 | --- | --- | --- | --- |
 | `project.godot` | Godot project configuration | Main scene, Autoloads, input map, plugins, project settings | Any entry-point, global-service, configuration, or input task |
 | `MainMenuSystem/MainMenu.tscn` | Root `MainMenu`; `MainMenu.gd`, `Control` | Configured main scene (`uid://cu8ebs30en5qs`); Start/Quit buttons | Start calls GameManager; Base normally, fresh Expedition on interrupted-session marker |
-| `BaseSystem/Base.tscn` | Root `Base`; `Node3D`, `BaseSystem/Scripts/Base.gd` | Existing Field, Facility/testentrance, Facility/testcardeditor, Lights, PlayerVisual and BaseUI | Nearest Area3D target + E opens confirmation/editor; confirmation calls save-aware GameManager.start_expedition() |
+| `BaseSystem/Base.tscn` | Root `Base`; `Node3D`, `BaseSystem/Scripts/Base.gd` | Field, 4 facilities (testentrance, testcardeditor, Warehouse, DismantleStation each with InteractionArea), PlayerVisual, BaseUI | Nearest Area3D target + E opens confirmation/editor/warehouse/dismantle; ESC restores control; only entrance confirm calls GameManager.start_expedition() |
 | `Scripts/GameManager.gd` | Autoload `GameManager`; `Node` | Application flow and save-before-transition coordination | `start_game()`, `start_expedition()`, `return_to_base()`, death return and recovery |
 | `Scripts/SaveManager.gd` | Autoload `SaveManager`; `Node` | Save slots, module registry, checked JSON I/O | Atomic file commit; bool operation results; legacy BattleSaveModule remains inactive |
-| `PlayerLoadoutSystem/player_loadout_system.gd` | Autoload `PlayerLoadoutSystem`; after static databases | Player persistence coordinator | save/load, current weapon access, combat deck handoff and marker; initial choice belongs to GameManager |
+| `PlayerLoadoutSystem/player_loadout_system.gd` | Autoload `PlayerLoadoutSystem`; after static databases | Player persistence and warehouse Entry | open_profile, weapon/warehouse snapshots, dismantle preview/commit, deck handoff and marker, expedition block reason |
+| `PlayerLoadoutSystem/warehouse_contracts.gd` / `warehouse_calculator.gd` | RefCounted contracts and Manager-owned calculator Component | WarehouseSnapshot / MaterialView / Dismantle Request-Preview-Result; checked math, weight, preview, apply |
 | `Scripts/Content/ContentCatalog.gd` | Autoload `ContentCatalog` | Official read-only CSV definitions | Material and loot queries, initialization state |
 | `Scripts/CardData/AllCardData.gd` | Autoload `AllCardData`; `Node` | Loads `CardData` resources by ID | Card lookup, card database, persistent card construction |
 | `Scripts/WeaponData/AllWeaponData.gd` | Autoload `AllWeaponData`; `Node`, after `AllCardData` | Validates and indexes static `WeaponData` | Two starting arrays; testweapon 3001; missing optional card references warn and skip during creation |
@@ -59,7 +60,7 @@ godot_mcp_runtime -> development infrastructure, not gameplay ownership
 
 | Input | Source and route |
 | --- | --- |
-| E / `interact` in Base | `project.godot` → `BaseSystem/Scripts/Base.gd`; proximity to entrance/editor required, nearest target only; entrance confirm calls GameManager.start_expedition() |
+| E / `interact` in Base | `project.godot` → `BaseSystem/Scripts/Base.gd`; proximity to one of 4 facilities, nearest target only; entrance confirm checks get_expedition_block_reason() before GameManager.start_expedition(); Esc closes warehouse/dismantle in _input |
 | Tab / `toggle_weapon_deck_viewer` | Physical Tab → active Base or ExpeditionManager `_input()` before GUI focus traversal; shared WeaponDeckEditor COMBAT_VIEW, Tab / ui_cancel / close button closes; EDIT remains open on Tab |
 | M / `toggle_expedition_map` | Physical M → ExpeditionManager `_input()`; toggles ExpeditionMap only in idle EXPLORE; no Esc shortcut; mutually exclusive with the deck viewer |
 | P / `start_expedition` | Legacy InputMap declaration remains, but no active gameplay input handler was found; it does not create a return/extraction bypass. Use the Base entrance facility |
@@ -91,12 +92,12 @@ Task 2 enemy Soul rewards: `Scripts/Resource/Enemy/R_EnemyData.gd` exports `soul
 | --- | --- | --- | --- |
 | Main scene / Autoloads / input map | `project.godot` | Referenced scene or Autoload script | Main scene is UID-backed; verify both config and scene |
 | Main menu / application or Base <-> Expedition flow | `Scripts/GameManager.gd` | `MainMenuSystem/MainMenu.gd`, `PlayerLoadoutSystem/player_loadout_system.gd`, `BaseSystem/Base.tscn`, `BaseSystem/Scripts/Base.gd` | Normal Start enters Base; interrupted Start directly creates Expedition; entrance E confirmation uses start_expedition(); direct Editor expedition receives same handoff |
-| Base facilities / weapon deck editor | `BaseSystem/Scripts/Base.gd`, `BaseSystem/UI/BaseUI.tscn` | `BaseSystem/UI/WeaponDeckEditor.tscn`, `BaseSystem/UI/Scripts/WeaponDeckEditor.gd`, `BaseSystem/UI/Scripts/WeaponDeckCard.gd`, `BaseSystem/UI/Scripts/WeaponDeckRegion.gd`, `ExpeditionSystem/BattleSystem/CardSystem/Card.tscn`, `Scripts/RefCounted/CardContainer.gd` | Base submits transfer requests; separated upper combat grid and lower horizontal reserve row; adapter reuses CardLogic.display_instance with presentation_only; UID preserved, successful transfers commit immediately |
+| Base facilities / warehouse / weapon deck editor | `BaseSystem/Scripts/Base.gd`, `BaseSystem/UI/BaseUI.tscn`, `BaseSystem/UI/WarehousePanel.tscn` | `BaseSystem/UI/WeaponDeckEditor.tscn`, `BaseSystem/UI/Scripts/WeaponDeckEditor.gd`, `BaseSystem/UI/Scripts/WeaponDeckCard.gd`, `BaseSystem/UI/Scripts/WeaponDeckRegion.gd`, `ExpeditionSystem/BattleSystem/CardSystem/Card.tscn`, `Scripts/RefCounted/CardContainer.gd` | Base submits transfer requests; separated upper combat grid and lower horizontal reserve row; adapter reuses CardLogic.display_instance with presentation_only; UID preserved, successful transfers commit immediately |
 | Read-only Combat Deck in Base / Expedition | `BaseSystem/UI/Scripts/WeaponDeckEditor.gd`, `BaseSystem/Scripts/Base.gd`, `ExpeditionSystem/Scripts/ExpeditionManager.gd` | `BaseSystem/UI/BaseUI.tscn`, `ExpeditionSystem/ExpeditionSystem.tscn/UISystem/DeckEditor`, `ExpeditionSystem/WorldSystem/Scripts/WorldManager.gd`, `Scripts/GameManager.gd` | One shared scene; open_for_edit / open_combat_view / close_editor; World begin/end_exploration_modal coordinates PlayerVisual; GameManager.is_scene_transition_pending reads the existing transition gate |
 | Expedition lifecycle / World <-> Battle coordination | `ExpeditionSystem/Scripts/ExpeditionManager.gd` | `Scripts/RefCounted/ExpeditionPlayerData.gd`, `ExpeditionSystem/ExpeditionSystem.tscn`, `ExpeditionSystem/WorldSystem/Scripts/WorldManager.gd`, `ExpeditionSystem/BattleSystem/Scripts/BattleManager.gd` | GameManager supplies persistent weapon source; ExpeditionPlayerData owns independent clone; each encounter uses latest expedition combat snapshot; victory continues exploration, death/return notify GameManager |
 | Independent expedition weapon / deep copy | `Scripts/RefCounted/ExpeditionPlayerData.gd` | `Scripts/RefCounted/WeaponInstance.gd`, `Scripts/RefCounted/CardContainer.gd`, `Scripts/RefCounted/CardInstance.gd`, `ExpeditionSystem/Scripts/ExpeditionManager.gd` | initialize_from_weapon / clone / clear; separate weapon, containers and cards; preserve UID/order/capacity/modifiers and static template references; no save or settlement |
 | Persistent player / battle input | `PlayerLoadoutSystem/player_loadout_system.gd` | `Scripts/RefCounted/WeaponInstance.gd`, `Scripts/RefCounted/CardContainer.gd`, `PlayerLoadoutSystem/player_profile_save_module.gd`, `ExpeditionSystem/Scripts/ExpeditionManager.gd` | WeaponInstance owns ordered combat/reserve containers; only combat goes to Battle; ExpeditionManager Inspector supplies current combat attributes |
-| Initial weapon / authored starting references | `Scripts/NewGame.tres`, `Scripts/Resource/NewGameConfig.gd` | `Scripts/GameManager.gd`, `Scripts/WeaponData/Weapons/testweapon.tres`, `Scripts/RefCounted/WeaponInstance.gd` | initial_weapon_id 3001; create only when no saved weapon exists, preserve existing deck identities and contents |
+| Initial weapon and warehouse limit / authored starting references | `Scripts/NewGame.tres`, `Scripts/Resource/NewGameConfig.gd` | `Scripts/GameManager.gd`, `PlayerLoadoutSystem/player_loadout_manager.gd`, `Scripts/WeaponData/Weapons/testweapon.tres` | initial_weapon_id 3001 and initial_warehouse_limit_grams 10000 (dev test); used for new profile and v1 fill, never reset v2 warehouse capacity |
 | Map generation | `ExpeditionSystem/WorldSystem/Scripts/WorldGenerator.gd` | `Scripts/MapBlueprint.gd`, `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/Resource/RoomData.gd`, `Scripts/EnemyData/AllEnemyData.gd` | `generate()` returns `rooms` and `doors` dictionaries |
 | Discovery map / physical room occupancy | `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/BattleRoom.gd`, `ExpeditionSystem/WorldSystem/Scripts/WorldManager.gd` | `BattleRoom.tscn/RoomEntryArea`, `RoomSet.gd`, `ExpeditionSystem/Scripts/ExpeditionManager.gd`, `ExpeditionSystem/UISystem/ExpeditionMap.tscn`, `ExpeditionSystem/UISystem/Scripts/ExpeditionMap.gd` | Actual player binding and origin-inside check → register_player_entered_room → discovered-only snapshot; player_room_coords is separate from the door/encounter target current_room_coords |
 | World state / current room / encounter pre-flow | `ExpeditionSystem/WorldSystem/Scripts/WorldManager.gd` | `ExpeditionSystem/ExpeditionSystem.tscn`, `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/Resource/RoomData.gd`, `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/DoorSet.gd` | `WorldManager.mapdata` is the current runtime map container |
@@ -123,8 +124,8 @@ Task 2 enemy Soul rewards: `Scripts/Resource/Enemy/R_EnemyData.gd` exports `soul
 | Enemy data | `Scripts/Resource/Enemy/R_EnemyData.gd` | `Scripts/Resource/Enemy/R_EnemyAction.gd`, `Scripts/EnemyData/AllEnemyData.gd`, `Scripts/EnemyData/EnemyDatas/` | Static enemy attributes and action pools |
 | Loot definitions and pickup | `Scripts/ExpeditionItemData/ExpeditionItemCatalog.gd`, `Scripts/Resource/ExpeditionItem/R_ExpeditionItemData.gd` | `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/LootPickup.gd`, `Scripts/RefCounted/ExpeditionLootCargo.gd` | build_index(), try_add_loot(), try_deposit_instance(), get_storage_snapshot() |
 | Extraction settlement and retry | `Scripts/GameManager.gd`, `ExpeditionSystem/Scripts/expedition_system.gd` | `ExpeditionSystem/Scripts/ExpeditionExtractionSettlement.gd`, `PlayerLoadoutSystem/player_loadout_system.gd`, `PlayerLoadoutSystem/player_profile_save_module.gd` | Trace operation_id, commit_extraction(), _commit(). Retry return without saving again |
-| Save infrastructure | `Scripts/SaveManager.gd` | `Scripts/RefCounted/SaveModule.gd`, `PlayerLoadoutSystem/player_profile_save_module.gd` | Weapon containers, expedition marker, cargo limits and material balances; no room/battle runtime checkpoint |
-| Persistent player data | `PlayerLoadoutSystem/player_loadout_system.gd` | `Scripts/RefCounted/WeaponInstance.gd`, `Scripts/RefCounted/CardContainer.gd`, `PlayerLoadoutSystem/player_profile_save_module.gd` | open_profile(), get_weapon_snapshot(), transfer_card(), prepare_expedition() |
+| Save infrastructure | `Scripts/SaveManager.gd` | `Scripts/RefCounted/SaveModule.gd`, `PlayerLoadoutSystem/player_profile_save_module.gd` | Global format_version 1; PROFILE module schema v2 adds warehouse_loot and warehouse_limit_grams; migrate_save_data on load only, write-back verifies current schema; no room/battle checkpoint |
+| Persistent player data | `PlayerLoadoutSystem/player_loadout_system.gd` | `PlayerLoadoutSystem/warehouse_contracts.gd`, `PlayerLoadoutSystem/warehouse_calculator.gd`, `PlayerLoadoutSystem/player_profile_save_module.gd` | open_profile(), get_warehouse_snapshot(), preview_dismantle(), dismantle_loot(), get_expedition_block_reason(), get_weapon_snapshot(), transfer_card(), prepare_expedition() |
 | Card UI visuals / interaction | `ExpeditionSystem/BattleSystem/CardSystem/Card.tscn` | `ExpeditionSystem/BattleSystem/CardSystem/Scripts/card/Card_Logic.gd`, `ExpeditionSystem/BattleSystem/CardSystem/Scripts/card/Card_Interaction.gd`, `ExpeditionSystem/BattleSystem/CardSystem/Scripts/card/Card_Animation.gd` | Scene owns UI composition; `RuntimeCard` owns battle card state |
 | Automated Godot validation | `tools/godot_cli.ps1` | Target `.gd` / `.tscn` plus `project.godot` | Use the smallest targeted CLI check that proves the task |
 
@@ -402,7 +403,7 @@ Task 1B currency route: `ExpeditionManager.get_soul_balance()` / `add_soul(amoun
 
 ### Save / Persistence
 
-`PlayerLoadoutSystem/player_loadout_manager.gd` is internal. It stages a `PlayerLoadoutSystem/player_profile.gd` candidate through `PlayerLoadoutSystem/player_profile_save_module.gd`. Only the Entry exposes business operations. `Tests/PlayerLoadout/PlayerLoadoutTest.gd` uses an isolated slot. See [README](README.md) for the CLI command.
+`PlayerLoadoutSystem/player_loadout_manager.gd` is internal and coordinates `warehouse_calculator.gd` plus staged `player_profile.gd` candidates through `player_profile_save_module.gd`. Only the Entry exposes business operations. `Tests/PlayerLoadout/PlayerLoadoutTest.gd` and `WarehouseTest.gd` use PID-unique slots on separate SaveManager instances; WarehouseTest also injects its Manager into the Entry while exercising real `Base.tscn` interactions. See [README](README.md) for CLI commands.
 
 Primary:
 - `Scripts/SaveManager.gd`
@@ -421,9 +422,10 @@ Key entry points / signals:
 - `SaveManager.load_slot()`
 - `SaveManager.save_game()`
 - `SaveManager.unload_current_save()`
-- `SaveModule.supports_scope()` / `get_schema_version()` / `validate_save_data()` / `try_load_save_data()` / `can_save()`
+- `SaveModule.supports_scope()` / `get_schema_version()` / `validate_save_data()` / `try_load_save_data()` / `can_save()` / `migrate_save_data()`
 - `CardContainer.get_cards()` / `add_card()` / `remove_card()` / `transfer_to()` / dictionary APIs
 - `PlayerLoadoutSystem.save_with_expedition_marker()` (default slot: user://saves/player_profile.json)
+- `PlayerLoadoutSystem.get_warehouse_snapshot()` / `preview_dismantle()` / `dismantle_loot()` / `get_expedition_block_reason()`
 - `save_started` / `save_finished`
 - `load_started` / `load_finished`
 
@@ -567,9 +569,10 @@ SaveManager
 | Scene | Root / attached script | Inspect for |
 | --- | --- | --- |
 | `MainMenuSystem/MainMenu.tscn` | `MainMenu` / `MainMenu.gd`; `Control` | Start calls GameManager.start_game(): Base normally, newly generated Expedition on active recovery marker; Quit exits |
-| `BaseSystem/Base.tscn` | `Base` / `BaseSystem/Scripts/Base.gd` | Existing facilities, Area3D proximity, PlayerVisual, BaseUI; E opens confirmation/editor; P no longer starts expedition |
-| `BaseSystem/UI/BaseUI.tscn` | `CanvasLayer` / `BaseUI.gd` | Unique prompt, ConfirmationDialog and DeckEditor; presentation only |
+| `BaseSystem/Base.tscn` | `Base` / `BaseSystem/Scripts/Base.gd` | 4 facility Area3Ds, PlayerVisual, BaseUI; E opens confirmation/editor/warehouse/dismantle modal; P does not start expedition |
+| `BaseSystem/UI/BaseUI.tscn` | `CanvasLayer` / `BaseUI.gd` | Prompt, MaterialBalances, ConfirmationDialog, DeckEditor, PlayerMenu and hidden WarehousePanel; forwards warehouse/dismantle intents only |
 | `BaseSystem/UI/WeaponDeckEditor.tscn` | `Control` / `WeaponDeckEditor.gd` | DeckLayers: vertical four-column CombatGrid, opaque foreground ReservePanel with horizontal ReserveRow; counts, close and status |
+| `BaseSystem/UI/WarehousePanel.tscn` | `Control` / `BaseSystem/UI/Scripts/WarehousePanel.gd` | Shared VIEW / DISMANTLE panel: summary weights and five materials + soul, ItemsScroll list, quantity SpinBox +/- / all / clear controls, preview and result feedback |
 | `BaseSystem/UI/WeaponDeckCard.tscn` | `Control` / `WeaponDeckCard.gd` | Instanced Card.tscn with presentation_only and display_instance(CardInstance); adapter owns only scaling and deck input |
 | `ExpeditionSystem/ExpeditionSystem.tscn` | Top-level root; no root script | ExpeditionManager with combat attributes and injected deck, WorldSystem, resident BattleSystem, UISystem assembly |
 | `ExpeditionSystem/BattleSystem/BattleSystem.tscn` | `BattleSystem` / `BattleManager.gd` | Battle composition and exported references; `Timeline`, `EnemyAI`, and `EntityManager` remain inline |

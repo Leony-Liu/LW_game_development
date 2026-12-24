@@ -15,59 +15,13 @@
 | 项目 | 当前值 |
 | --- | --- |
 | 目标 | 阶段 1 · 开发版八处设施与数据方案 |
-| 状态及授权 | 第 01 批 CSV 目录和第 02 批 PlayerLoadoutSystem 及本地新档已接入。第 03 批方案已记录，待负责人批准，尚未实施 |
-| 已知差距 | 新目录已独立加载。现有远征仍使用旧整数 ID、高脚杯测试物品与四材料结算，尚未切换到完整战利品入库 |
-| 待验证 | 首轮重量、分解产量与制作需求的匹配度，具体掉落来源与权重待定 |
-| 下一步 | 接手 Agent 先核对下方第 03 批方案与实际工作区。若负责人已在新会话明确批准且范围一致，直接实施，否则先确认待批事项 |
+| 状态及授权 | 第 01 批 CSV 目录、第 02 批 PlayerLoadoutSystem 及第 03 批基地仓库与手动分解均已批准并实施。第 03 批五项提议（10,000 g 开发测试承重、完整 ID 堆叠、多选实时预览整批提交、v1→v2 迁移、两个独立设施共用面板与隔离测试档）已通过自动化验证；第 03 批改动基于外部提交 `8e7d6d8` 保留在工作区、尚未提交 |
+| 已知差距 | 新目录已独立加载，但现有远征仍使用旧整数 ID、高脚杯测试物品与原型材料结算，尚未把完整战利品撤离入仓库；普通游玩中仓库库存仍主要需测试准备。仓库扩容消耗、武器分解与生产设施未实现 |
+| 待验证 | 负责人有界面实机验收两个新设施 E 入口、ESC、滚轮与滚动条手感、面板视觉布局、完整出征场景切换与中断恢复；首轮重量、分解产量与制作需求匹配度及掉落来源权重待定 |
+| 下一步 | 负责人在开发测试环境实机验收仓库与分解台（可用测试档准备 20 种物品或超重样本），验收后按当前阶段推进顺序规划真实战利品入库或下一批设施方案 |
 | 完成条件 | 负责人能按批次审批设施和数据方案，明确每批的改动范围、风险、可复跑检查与人工验收项 |
 
 本表只保留当前工作。移交时原位替换受影响的行，进行中的任务写清已批准范围、涉及路径、已有证据及未验证项。仅在状态发生变化时更新，不累积任务历史。表格本身不能授予实施权限。
-
-<details>
-<summary><strong>第 03 批 · 基地库存与手动分解｜待审批实施方案</strong></summary>
-
-**接手基线**　分支 `upgrade/godot-4.7-test`，记录时 HEAD 为 `034b3dd`。第 01、02 批包含未提交和未跟踪文件，接手时应使用同一工作区，或先核实已有完整改动。只检出该提交会缺少依赖。检查 `Content/Core/`、`Scripts/Content/`、`PlayerLoadoutSystem/`、`Tests/Content/` 和 `Tests/PlayerLoadout/`。第二批曾通过内容 63 项、玩家档 66 项检查，第三批需重新验证。
-
-**已确定的规则**　见 [主设计](GAME_DESIGN.md) 第 4.3、12.1 节和 [内容配置](DESIGN_EXPEDITION.md)。完整战利品占基地承重。材料、魂不占重，武器使用独立槽位。超重保留物品，允许整理，禁止开始下一次远征，恰好满载可出征。分解台开局可用，只处理战利品，武器分解归武器架。
-
-**一次审批的五项提议**
-
-1. 基地初始承重暂用 **10,000 g** 测试约两次满载撤离。正式数值待设计。与远征随身 2,000 g、转化储物箱 5,000 g 独立。
-2. 基地按完整内容 ID 堆叠数量，保留命名空间，局内物品实例和武器、卡牌 UID 不变。
-3. 支持多种战利品各选部分数量，实时预览，一次确认整批提交。
-4. 保留第二批本地档，玩家模块 v1 迁移到 v2。没有宣布阶段切换，不清档。
-5. 基地新增两个独立设施，共用双模式窗口，用隔离测试档验收。普通新档库存为空。
-
-**玩家操作**　沿用最近设施检测和 E 交互。仓库只读，显示物品名称、数量、单重、总重、单件产出、仓库用量与上限、超重值、五种正式材料和魂。分解台可加减、输入数量、选全部、清空，显示各项材料总收益、释放重量和分解后重量。ESC 放弃选择并恢复控制与鼠标。预览、取消、关闭均不保存。超重时出征提示需减轻的重量和分解台位置。
-
-**拟改动的文件与接口**　以下均为提议。沿用 PlayerLoadoutSystem 唯一入口与内部 Manager，不增加 System、Autoload 或全局事件总线。
-
-| 路径 | 实施内容 |
-| --- | --- |
-| 新增 `PlayerLoadoutSystem/warehouse_contracts.gd` | 集中定义 `WarehouseSnapshot`（列表、余额、魂、重量、上限、超重值、revision）、`WarehouseItemView`（完整 ID、名称、图标、数量、单重、总重、单件产出）、`MaterialView`（ID、名称、余额）、`DismantleRequest`（各 ID 件数、revision）、`DismantlePreview`（有效性、消耗、产出、释放及剩余重量、错误）、`DismantleResult`（成功、错误、最新快照）。UI 只持有副本 |
-| 新增 `PlayerLoadoutSystem/warehouse_calculator.gd` | Manager 持有的 RefCounted 计算组件，避免协调器承担全部计算。`_init()` 接收只读定义，`validate_inventory()` 校验 ID 和件数，`calculate_weight()` 汇总克重，`build_snapshot()` 从档案和版本生成快照，`preview_dismantle()` 从档案及请求计算预览，`apply_dismantle()` 仅将复核结果应用到候选档并返回成败。`_checked_add()`、`_checked_multiply()` 在运算前检查数值范围 |
-| `PlayerLoadoutSystem/player_profile.gd` | 增加 `warehouse_loot: Dictionary[StringName, int]`、`warehouse_limit_grams: int`。`clone()` 独立复制，`validate()` 要求正整数数量和上限，遵守 MAX_COUNT，允许超重。数量归零删键。名称、产量、重量、预览、超重状态不落盘 |
-| `Scripts/Resource/NewGameConfig.gd`、`Scripts/NewGame.tres` | 增加导出字段 `initial_warehouse_limit_grams`，按批准值配置，仅新建与 v1 补值时使用，不重置已有 v2 容量 |
-| `PlayerLoadoutSystem/player_loadout_system.gd`、`PlayerLoadoutSystem/player_loadout_manager.gd` | Entry 的 `_ready()` 从 ContentCatalog 注入定义，Manager 的 `_init()` 组装计算及存档依赖。Base 经 Entry 调用 `get_warehouse_snapshot() -> WarehouseSnapshot`、`preview_dismantle(request) -> DismantlePreview`、`dismantle_loot(request) -> DismantleResult`、`get_expedition_block_reason() -> String`（允许时为空）。`open_profile()` 建立运行期 revision，`_create_new()` 初始化空库存与容量，`_commit()` 成功后递增版本。`prepare_expedition()` 复核新出征限制，核对 GameManager 共用的中断恢复路径，避免卡档。保留 `get_material_balances()` 原型兼容接口及 `commit_extraction()` 原逻辑 |
-| `Scripts/RefCounted/SaveModule.gd`、`Scripts/SaveManager.gd` | 增加 `migrate_save_data(scope, data)`，返回转换后模块数据或明确失败，默认只接受当前版本。`_parse_envelope()` 读档时委托模块迁移再校验，写后回读只接受当前版本。保持全局 format_version 1 与固定备份机制 |
-| `PlayerLoadoutSystem/player_profile_save_module.gd` | `_init()` 接收定义及初始容量依赖，`get_schema_version()` 返回 PROFILE 模块 v2。`migrate_save_data()` 仅对合法 v1 副本补空库存和批准容量，保留原字段，下次正常保存才写回。`get_save_data()` 写库存与上限，`_decode()`、`validate_save_data()`、`try_load_save_data()` 校验还原。损坏、缺失引用、未知版本拒绝覆盖。沿用 `user://saves/player_profile.json`，不读旧 player_cards.json |
-| `BaseSystem/Base.tscn`、`BaseSystem/Scripts/Base.gd` | 加 `Facility/Warehouse/InteractionArea`、`Facility/DismantleStation/InteractionArea`，各带 CollisionShape3D、可辨识占位外观及标识。绑定 `warehouse_area`、`dismantle_area`，Modal 增 WAREHOUSE、DISMANTLE。`_ready()` 校验并连信号，`_update_interaction_target()` 四选一，`_open_facility(area)` 分流，`_open_warehouse(mode)` 取快照，`_on_dismantle_preview_requested(request)`、`_on_dismantle_requested(request)` 转交意图并刷新，`_on_expedition_confirmed()` 提示阻止原因，`_close_modal()` 恢复控制 |
-| `BaseSystem/UI/BaseUI.tscn`、`BaseSystem/UI/Scripts/BaseUI.gd` | 实例化隐藏的 `%WarehousePanel`。`validate_configuration()`、`_ready()` 校验并转发信号，`show_warehouse(snapshot, mode)`、`show_dismantle_preview(preview)`、`show_dismantle_result(result)` 展示结果，`show_material_balances()` 按正式快照显示木材、铁、精钢、皮革、布料，原型黄金隔离。`show_entry_failure()` 展示具体原因，`hide_modals()` 关闭面板 |
-| 新增 `BaseSystem/UI/WarehousePanel.tscn`、`BaseSystem/UI/Scripts/WarehousePanel.gd` | 共用编辑器可维护的 VIEW、DISMANTLE 两模式布局。`_ready()` 连控件，`open_panel(snapshot, mode)`、`refresh(snapshot)` 初始化及刷新，`_select_item(id)`、`_set_quantity(id, quantity)`、`_clear_selection()` 管临时选择，`_request_dismantle()` 提交，`display_preview(preview)`、`display_result(result)` 显示反馈，`close_panel()` 清理引用。发出 `preview_requested(request)`、`dismantle_requested(request)`、`close_requested`，BaseUI 转交 Base，不直接查询业务系统 |
-| 新增 `Tests/PlayerLoadout/WarehouseTest.gd`，修改 `Tests/PlayerLoadout/PlayerLoadoutTest.gd` | 独立库存回归与隔离基地实机入口，同步旧测试的构造依赖和版本断言。新增脚本 UID 由 Godot 生成 |
-| `Docs/README.md`、`Docs/CODEMAP.md`、`Docs/SYSTEM_REGISTRY.md` | 验证后原位更新当前交接、导航及实际契约，替换本折叠区，勿追加批次历史。若批准测试容量，同步 `Docs/DESIGN_EXPEDITION.md` 并注明开发测试值 |
-
-**提交与失败处理**　Base 向 Entry 传选择和 revision。Manager 拒绝远征中、重入、过期版本、空选择、未知引用、非法或超库存件数及溢出。预览与确认共用 CSV 定义，确认时重新计算，不信任 UI 提交的收益。复制玩家档，候选档扣物品、加材料，校验后仅调用一次 `_commit()`。保存成功才替换状态并刷新，失败整批保留原值、解除提交锁并允许重试。旧请求刷新后重新确认。
-
-**验收**　按下方工具说明运行内容、玩家档回归及新增 `res://Tests/PlayerLoadout/WarehouseTest.gd`。用隔离测试环境准备空档、20 种物品混合档、超重档，禁止写真实玩家档。实测两个 E 入口、ESC、滚动、切换与控制恢复，回归牌组编辑和出征。检查下列结果。
-
-- 按现有 CSV 分解镶铁木盾 2 件与废弃铁锤 1 件，木材 +14、铁 +12、释放 3150 g。部分保留、清空删键、取消不变、重载与预览一致。
-- 超重可整理但无法新出征，降至等于或低于上限后可出征。材料与魂不计重。验证中断恢复不被误拦截。
-- 覆盖重复提交、过期请求、非法数量、溢出、写入失败回滚、v1 迁移及失败、v2 往返、未知版本与缺失内容保护。报告实际命令、结果、未验项，清理本次测试产物。
-
-**范围外**　不改 project.godot、现有 CSV、远征拾取与撤离、战斗系统及冻结架构文档。不实现扩容消耗、武器分解、生产设施、地图干预、正式版鉴定或工坊加载。若需扩大文件或机制范围，按 AGENTS.md 重新确认。
-
-</details>
 
 ## 当前实现与目标的差距
 
@@ -75,13 +29,13 @@
 
 | 领域 | 现有路径与边界 |
 | --- | --- |
-| 基地 | [Base.gd](../BaseSystem/Scripts/Base.gd) 处理出征确认和当前武器双牌组编辑。支持拖放、右键转移及 Tab 查看。设施场景与可用的完整操作需分别验收 |
+| 基地 | [Base.gd](../BaseSystem/Scripts/Base.gd) 处理四设施最近目标与 E 交互：远征入口确认、双牌组编辑、仓库只读窗口、分解台面板，以及 Tab 玩家菜单。各模态互斥并恢复控制与鼠标；视觉手感待实机验收 |
 | 远征 | World 与 Battle 交替运行，已有发现地图、工作台、魂钱包、牌组副本与战斗生命写回。远征工作台与基地卡牌工作台分开核对 |
-| 物品 | [ExpeditionLootCargo.gd](../Scripts/RefCounted/ExpeditionLootCargo.gd) 管随身与远征存放、按实例转存及承重。长期基地仓库仍待接入 |
-| 结算 | [GameManager.gd](../Scripts/GameManager.gd) 协调 E 撤离，提交前失败可拒绝，保存成功后切场失败只重试返回。开发环境 L 返回不结算收益，死亡确认另走返回流程 |
-| 长期数据 | [PlayerLoadoutSystem](../PlayerLoadoutSystem/player_loadout_system.gd) 统一处理档案、牌组和出征交接。基地每次成功转移卡牌即保存。新档按 NewGame.tres 创建初始武器，已存空装备可进入基地，不补发、不可出征 |
-| 本地保存 | `user://saves/player_profile.json` 使用 PROFILE v1，保存武器与双牌组、当前 UID、远征标记、两项承重、材料及魂。原型高脚杯收益独立计数。魂尚未与局内钱包结算。活动标记只用于重新生成远征，不恢复房间或战斗 |
-| 架构 | 玩家系统 Entry 已接通。BaseSystem 仍缺正式 Entry，仓库、商店和终局成长未接入 |
+| 物品 | 基地仓库按完整内容 ID 在 `warehouse_loot` 堆叠战利品并计算克重；远征随身与存放仍由 [ExpeditionLootCargo.gd](../Scripts/RefCounted/ExpeditionLootCargo.gd) 管理，撤离入库尚未接入 |
+| 结算 | [GameManager.gd](../Scripts/GameManager.gd) 协调 E 撤离，提交前失败可拒绝，保存成功后切场失败只重试返回。开发环境 L 返回不结算收益，死亡确认另走返回流程；`commit_extraction()` 保留原型材料结算逻辑 |
+| 长期数据 | [PlayerLoadoutSystem](../PlayerLoadoutSystem/player_loadout_system.gd) 统一处理档案、仓库快照、分解预览/提交、牌组和出征交接。分解成功才保存并递增运行期 revision；仓库超重时拒绝新出征与 prepare，已有中断活动标记的恢复路径不拦截 |
+| 本地保存 | `user://saves/player_profile.json` 全局 format_version 仍为 1，`player_profile` 模块升级为 schema v2，新增 `warehouse_loot` 与 `warehouse_limit_grams`。合法 v1 读档时在内存补空库存和 `NewGame.tres` 的 10,000 g 测试上限，下次正常保存才写回 v2，不删档、不读旧 `player_cards.json`。材料与魂不计仓库承重，原型高脚杯收益独立计数 |
+| 架构 | 玩家系统 Entry 已接通。BaseSystem 仍缺正式 Entry，现有 Base 场景协调器已接入仓库与分解台，商店和终局成长未接入 |
 
 牌组提示、确认窗、双牌组布局、拖放与滚动手感仍需负责人实机验收。攻击与受击表现为占位。蓄力、崩势步、致命斩击已有下一次攻击增伤，其他 CardBuff 持续时间、次数消耗与共享状态规则仍待设计。
 
@@ -153,4 +107,5 @@ git diff --cached --check
 - [工具及探针入口](CODEMAP.md) 与 [临时文件规则](../.ai/README.md)。CLI 共用自动化环境，不能据此推断每次都有空白存档。存档检查必须先确认独立测试位置，禁止写入玩家存档。
 - 内容回归命令为 `.\tools\godot_cli.ps1 --headless --path . --script res://Tests/Content/ContentCatalogTest.gd`，确认退出码为 0 且 `CONTENT_TEST_RESULT` 显示 `failures=0`。
 - 玩家档回归命令为 `.\tools\godot_cli.ps1 --headless --path . --script res://Tests/PlayerLoadout/PlayerLoadoutTest.gd`。使用独立测试槽，故障用例会主动触发错误。确认无脚本异常、退出码为 0 且 `PLAYER_LOADOUT_RESULT` 显示 `failures=0`。
+- 仓库与分解回归命令为 `.\tools\godot_cli.ps1 --headless --path . --script res://Tests/PlayerLoadout/WarehouseTest.gd`。覆盖计算溢出、批量分解、写入回滚、v1/v2 迁移保护及注入独立存档 Manager 的真实 `Base.tscn` 交互；确认无脚本异常、退出码为 0 且 `WAREHOUSE_RESULT` 显示 `failures=0`。
 - 验证结果写在回复里。持续有效的约束才写回对应文档。不要追加运行记录、日志路径或截图清单。
