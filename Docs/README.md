@@ -15,13 +15,50 @@
 | 项目 | 当前值 |
 | --- | --- |
 | 目标 | 阶段 1 · 开发版八处设施与数据方案 |
-| 状态及授权 | 第 01 批 CSV 目录、第 02 批 PlayerLoadoutSystem 及第 03 批基地仓库与手动分解均已批准并实施。第 03 批五项提议（10,000 g 开发测试承重、完整 ID 堆叠、多选实时预览整批提交、v1→v2 迁移、两个独立设施共用面板与隔离测试档）已通过自动化验证；第 03 批改动基于外部提交 `8e7d6d8` 保留在工作区、尚未提交 |
+| 状态及授权 | 第 01–03 批已实施，第三批主体已提交至 `2473c1f`，两项后续修复及回归测试尚未提交。第 04 批方案已记录，待负责人批准，尚未实施 |
 | 已知差距 | 新目录已独立加载，但现有远征仍使用旧整数 ID、高脚杯测试物品与原型材料结算，尚未把完整战利品撤离入仓库；普通游玩中仓库库存仍主要需测试准备。仓库扩容消耗、武器分解与生产设施未实现 |
-| 待验证 | 负责人有界面实机验收两个新设施 E 入口、ESC、滚轮与滚动条手感、面板视觉布局、完整出征场景切换与中断恢复；首轮重量、分解产量与制作需求匹配度及掉落来源权重待定 |
-| 下一步 | 负责人在开发测试环境实机验收仓库与分解台（可用测试档准备 20 种物品或超重样本），验收后按当前阶段推进顺序规划真实战利品入库或下一批设施方案 |
-| 完成条件 | 负责人能按批次审批设施和数据方案，明确每批的改动范围、风险、可复跑检查与人工验收项 |
+| 待验证 | 仓库与分解台有界面操作、滚动手感和布局仍待人工验收。正式掉落来源、权重与平衡数值待定 |
+| 下一步 | 接手 Agent 核对下方第 04 批方案、工作区和负责人授权。范围一致且已明确批准时执行，否则先确认待批事项 |
+| 完成条件 | 正式战利品可预览、拾取、存放、成功撤离入库，手动分解后可再次出征。验证失败恢复、重载和防重复入账 |
 
 本表只保留当前工作。移交时原位替换受影响的行，进行中的任务写清已批准范围、涉及路径、已有证据及未验证项。仅在状态发生变化时更新，不累积任务历史。表格本身不能授予实施权限。
+
+<details>
+<summary><strong>第 04 批 · 正式战利品接入远征｜待审批实施方案</strong></summary>
+
+**接手基线**　记录时分支为 `upgrade/godot-4.7-test`。请使用同一工作区，核对并保留第三批修复涉及的 `BaseSystem/UI/Scripts/WarehousePanel.gd`、`PlayerLoadoutSystem/player_profile_save_module.gd` 和 `Tests/PlayerLoadout/WarehouseTest.gd`。只检出上述提交会缺少快速确认误分解和混合版本存档误迁移的修复。修复后隔离环境曾通过内容 63、玩家档 69、仓库 150 项，第四批完成后需复跑。
+
+**待负责人批准的三项**
+
+1. 取消六个黄金高脚杯的运行时生成。只在调试构建且测试开关启用时，在初始房按木材、铁、精钢、皮革、布料、混合产出分组摆放现有 20 种正式战利品，每种一件。沿用 CSV 的真实重量与产量。此布局只供开发验证，发布构建不生成测试物品。
+2. 停止撤离自动兑换材料和黄金。成功撤离只将转化储物箱内的完整物品按种类、件数并入基地仓库，材料在基地手动分解后才增加。
+3. 保持本地 PROFILE 的 player_profile 模块 v2，保留既有库存、材料和 prototype_gold 兼容字段，停止新增黄金。不清档、不升级格式、不删除旧测试资源。
+
+**玩法与边界**　依据 [主设计](GAME_DESIGN.md) 第 4.3、10.1、11、12.1、14–16 节及 [远征与基地](DESIGN_EXPEDITION.md)。复用 ContentCatalog 与 `Content/Core/` 三张 CSV。物品种类用完整 `StringName`，如 `core:loot/iron_bound_shield`，不硬编码命名空间限制。单件 `instance_id: int` 只在当次远征内有效。随身、储物箱、基地仓库分别读取玩家档上限，开发初值为 2、5、10 kg。重量按整数克计算。普通掉落来源与随机权重、破箱、任务奖励、死亡武器损失、魂结算、正式鉴定和工坊加载均不在本批。正式来源未定前，发布构建仍缺实际掉落来源。
+
+**拟改动文件与职责**　复用现有 Entry、Manager、场景与信号，不增加系统或 Autoload。以下为拟实施边界，先核对现有调用方，需扩围时按 AGENTS.md 确认。
+
+| 文件 | 实施要点 |
+| --- | --- |
+| 新增 `ExpeditionSystem/Scripts/ExpeditionLootContracts.gd` | 集中定义 `ExpeditionLootView`、拾取预览与摆放请求。传递完整 ID、名称、可选图标、件数、单件克重、全部单件材料产出、当前承重及所需位置或实例身份。为 World、远征和 UI 共用独立数据，避免各自重算收益或借出库存 |
+| `ExpeditionSystem/Scripts/expedition_system.gd`、`Scripts/RefCounted/ExpeditionPlayerData.gd` | Entry 的 `initialize_player_data(request)` 校验目录就绪并注入只读定义。Manager 经 `initialize_from_weapon()` 创建武器副本、空容器和两项独立上限，依赖无效则返回失败，不发布半初始化状态 |
+| `Scripts/RefCounted/ExpeditionLootCargo.gd` | `initialize()` 接收正式定义。`try_add_loot()`、`try_deposit()` 按完整 ID 和数量校验，`try_deposit_instance()`、`try_deposit_all()` 经 `_deposit_instances()` 先验承重再整批移动，保留整数实例 ID。`_make_snapshot()` 返回独立的实例映射、按完整 ID 汇总的件数、重量和容量 |
+| `ExpeditionSystem/ExpeditionSystem.tscn`、`ExpeditionSystem/Scripts/ExpeditionManager.gd` | 移除旧目录绑定、`enable_test_goblets`、专用资源、坐标与生成逻辑，新增开发摆放开关。调整 `initialize_player_data()`、`_on_initial_room_assembled()`、`clear_player_data()`，兼容入树前注入及直接运行，每张新地图只摆一次。`_on_loot_pickup_requested()` 复核目标、范围和请求，入包成功才移除物品。`_cargo_display()` 为背包按种类汇总，为储物箱保留逐件身份。`build_extraction_settlement(operation_id)` 只从箱内快照生成候选结果 |
+| `ExpeditionSystem/WorldSystem/Scripts/WorldManager.gd` | `place_loot_pickup()`、`place_initial_room_loot()` 接收正式摆放数据，校验房间和位置，失败撤下本批已摆节点。沿用最近有效目标与 F 键请求，随房间清理 |
+| `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/LootPickup.gd`、`ExpeditionSystem/WorldSystem/RoomSystem/Prefab/LootPickup.tscn` | 更新 item_id 类型、`is_player_in_range()`、`configure_interaction()`、`show_status()`、Prompt 与 Visual。拾取前即展示名称、单重、全部材料名称及单件产量、随身承重和 F 提示。图标缺失用占位。拒绝时显示原因并保留物品，成功沿用 `mark_claimed()` 防重复 |
+| `BaseSystem/UI/Scripts/PlayerMenu.gd`、`ExpeditionSystem/UISystem/Scripts/ConversionStoragePanel.gd` | `_build_inventory()`、`_show_item()` 改读动态材料列表，兼容基地空背包。`_rebuild_rows()` 显示正式物品，保留单件拖动、全部存放和转存后刷新 |
+| `ExpeditionSystem/Scripts/ExpeditionExtractionSettlement.gd` | `_init()` 保留 operation_id、succeeded、failure_reason，用 `loot_quantities` 独立副本替换 wood、iron、steel、gold。空箱可成功，失败结果不携带收益 |
+| `Scripts/GameManager.gd`、`PlayerLoadoutSystem/player_loadout_manager.gd`、`PlayerLoadoutSystem/warehouse_calculator.gd` | `_on_extraction_requested()` 核对当前场景与操作 ID、准备基地、更新失败提示。沿用 PlayerLoadoutSystem 的公开 `commit_extraction(result) -> bool`，内部 Manager 检查活动标记并复制玩家档。新增 `merge_loot()` 只在候选库存合并箱内数量，校验完整引用、正整数、累加及重量溢出，返回成败。允许合法超重，清除活动标记并一次 `_commit()` |
+| 新增 `Tests/Expedition/ExpeditionLootTest.gd`，修改 `Tests/PlayerLoadout/PlayerLoadoutTest.gd` | 独立验证跨场景拾取、转存和撤离链路。替换旧四材料结算构造与断言，覆盖重载、失败重试及重复请求。新增脚本 UID 由 Godot 生成 |
+| `Docs/README.md`、`Docs/CODEMAP.md`、`Docs/SYSTEM_REGISTRY.md`、`Docs/DESIGN_EXPEDITION.md` | 验证后按职责更新交接、导航、实际契约和批准的开发摆放边界。原位替换本折叠区，不追加执行历史 |
+
+**提交与恢复**　成功撤离丢弃随身物品。死亡、主动放弃及调试 L 返回均不得带回本次战利品。保存前任一步失败走 `reject_extraction()`，保留随身、箱内、原档及活动标记，允许重试。保存成功走 `confirm_extraction_committed()`，之后切场失败只重试返回基地，禁止再次结算。仓库超重照常入库，整理至不高于上限后才允许新出征。
+
+**验收**　按本页工具说明隔离用户数据，复跑三组回归和新增 `Tests/Expedition/ExpeditionLootTest.gd`。实际检查初始房无高脚杯、20 种各一件且不重复生成、拾取前预览与分解台一致、F 拾取、Tab 背包、单件及全部转存、两个容器满载与超重拒绝。核对空箱、死亡、保存失败、重复撤离、切场重试、仓库超重、重启及分解后再出征。检查快速改数量不误扣、v1 混入仓库字段被拒绝且原档不变。报告实际验证与未验范围，清理测试产物。
+
+**核对算例**　分次搬运镶铁木盾 2 件和废弃铁锤 1 件入箱，另留木碗 3 件在身上。撤离后只增加箱内 3 件、3150 g，材料与黄金不变。回基地手动分解这 3 件后应释放 3150 g，木材 +14、铁 +12。
+
+</details>
 
 ## 当前实现与目标的差距
 

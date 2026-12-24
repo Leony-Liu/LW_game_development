@@ -150,6 +150,15 @@ func _select_all() -> void:
 func _request_dismantle() -> void:
 	if _mode != Mode.DISMANTLE or _snapshot == null or _selection.is_empty():
 		return
+	# 未完成或越界的编辑不能沿用旧预览提交。
+	for id in _spinboxes:
+		var edit := _spinboxes[id].get_line_edit()
+		if not edit.is_editing():
+			continue
+		var text := edit.text.strip_edges()
+		if not text.is_valid_int() or text.to_int() != _get_quantity(id):
+			%FeedbackLabel.text = "请核对分解件数与预览后重新确认。"
+			return
 	%SubmitButton.disabled = true
 	dismantle_requested.emit(Contracts.DismantleRequest.new(_selection, _snapshot.revision))
 
@@ -202,6 +211,7 @@ func _build_item_row(item: Contracts.WarehouseItemView) -> void:
 		spin.min_value = 0
 		spin.max_value = item.quantity
 		spin.step = 1
+		spin.update_on_text_changed = true
 		spin.value = 0
 		spin.value_changed.connect(_on_spinbox_value_changed.bind(item.content_id))
 		controls.add_child(spin)

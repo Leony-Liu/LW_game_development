@@ -51,7 +51,10 @@ func migrate_save_data(scope: StringName, data: Variant) -> Dictionary:
 	var version: Variant = data.get("schema_version")
 	if version == 2:
 		return data
-	if version != 1 or _decode_v1(data) == null:
+	# v1 不含仓库字段，拒绝混合版本，避免补默认值时覆盖已有库存。
+	if version != 1 or data.has("warehouse_loot") or data.has("warehouse_limit_grams"):
+		return {}
+	if _decode_v1(data) == null:
 		return {}
 	if _initial_warehouse_limit_grams < 1 or _initial_warehouse_limit_grams > Profile.MAX_COUNT:
 		return {}

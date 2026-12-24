@@ -200,7 +200,8 @@ func _test_persistence_and_migration() -> void:
 	_storage.unload_current_save()
 	_check(_player.open_profile(CONFIG) and _player.save_with_expedition_marker(false), "生成有效 v2 基准文件")
 	var valid_text := FileAccess.get_file_as_string(_path)
-	for kind in ["future", "unknown_loot", "zero_qty", "float_qty", "zero_limit", "bad_v1"]:
+	for kind in ["future", "unknown_loot", "zero_qty", "float_qty", "zero_limit", "bad_v1",
+			"v1_with_loot", "v1_with_limit", "v1_with_both"]:
 		var env: Dictionary = JSON.parse_string(valid_text)
 		var p: Dictionary = env.modules_data.player_profile
 		match kind:
@@ -209,6 +210,13 @@ func _test_persistence_and_migration() -> void:
 			"zero_qty": p.warehouse_loot[String(SHIELD)] = 0
 			"float_qty": p.warehouse_loot[String(SHIELD)] = 1.5
 			"zero_limit": p.warehouse_limit_grams = 0
+			"v1_with_loot", "v1_with_limit", "v1_with_both":
+				p.schema_version = 1
+				p.warehouse_loot[String(SHIELD)] = 3
+				if kind == "v1_with_loot":
+					p.erase("warehouse_limit_grams")
+				elif kind == "v1_with_limit":
+					p.erase("warehouse_loot")
 			"bad_v1":
 				p.schema_version = 1
 				p.erase("warehouse_loot")
@@ -279,7 +287,7 @@ func _test_base_scene() -> void:
 	_check(_base.get("_modal") == _base_script.Modal.NONE and _controls_restored(), "关闭按钮恢复控制")
 
 	# 从仓库切到分解台，控件选择、实时预览、全选/清空与 ESC 放弃选择。
-	_seed_warehouse({SHIELD: 4, HAMMER: 3, BOWL: 2}, 10000)
+	_seed_warehouse({SHIELD: 6, HAMMER: 3, BOWL: 2}, 10000)
 	await _move_player_to(warehouse_area)
 	_press(_base,"interact")
 	_press(_base,"ui_cancel")
@@ -312,9 +320,12 @@ func _test_base_scene() -> void:
 	panel._set_quantity(SHIELD, 2)
 	panel._set_quantity(HAMMER, 1)
 	panel.get_node("%SubmitButton").pressed.emit()
-	_check(_find_item_quantity(_player.get_warehouse_snapshot(), SHIELD) == 2, "面板确认分解扣减库存")
+	_check(_find_item_quantity(_player.get_warehouse_snapshot(), SHIELD) == 4, "面板确认分解扣减库存")
 	_check(_balance(_player.get_warehouse_snapshot(), WOOD) == 14 and _balance(_player.get_warehouse_snapshot(), IRON) == 12, "面板确认后材料入账")
 	_check(panel.get_node("%FeedbackLabel").text.contains("分解成功") and ui.get_node("%MaterialBalances").text.contains("木材 14"), "提交反馈与材料栏刷新")
+	await _test_typed_quantity(panel, 4, 1)
+	await _test_typed_quantity(panel, 1, 2)
+	await _test_typed_quantity(panel, 0, 1)
 	_press(_base,"ui_cancel")
 
 	# 超重：仓库可整理，出征确认提示超重克数与分解台位置，中断恢复不误拦。
@@ -366,6 +377,46 @@ func _test_base_scene() -> void:
 	_base = null
 	await process_frame
 	entry._manager = original_manager
+
+# 通过视口同帧投递按下和松开，覆盖快速点击时焦点尚未完成转移的情况。
+func _click(control: Control) -> void:
+	for down in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.position = control.get_global_rect().get_center()
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.pressed = down
+		root.push_input(event, true)
+
+# 直接键入数量后不按回车，检查预览、实际扣除和入账均按新值执行。
+func _test_typed_quantity(panel: Control, previous: int, quantity: int) -> void:
+	for frame in 5:
+		await process_frame
+	var before := _player.get_warehouse_snapshot()
+	if not panel._spinboxes.has(SHIELD):
+		_check(false, "手动输入前应仍有木盾")
+		return
+	panel._set_quantity(SHIELD, previous)
+	var spin: SpinBox = panel._spinboxes[SHIELD]
+	var edit := spin.get_line_edit()
+	_click(edit)
+	await process_frame
+	edit.grab_focus()
+	edit.edit()
+	edit.select_all()
+	for down in [true, false]:
+		var key := InputEventKey.new()
+		key.keycode = KEY_0 + quantity
+		key.unicode = 48 + quantity
+		key.pressed = down
+		root.push_input(key, true)
+	await process_frame
+	_check(edit.text == str(quantity) and panel._selection.get(SHIELD) == quantity, "键入同步分解件数")
+	_check(panel.get_node("%ReleaseLabel").text.contains(str(1200 * quantity)), "未失焦时预览按新件数计算")
+	_click(panel.get_node("%SubmitButton"))
+	await process_frame
+	var after := _player.get_warehouse_snapshot()
+	_check(_find_item_quantity(after, SHIELD) == _find_item_quantity(before, SHIELD) - quantity, "快速确认按键入数量扣除")
+	_check(_balance(after, WOOD) == _balance(before, WOOD) + 6 * quantity, "快速确认按键入数量入账")
 
 # 将玩家碰撞体移动到指定 Area3D 附近并等待物理重叠同步。
 func _move_player_to(area: Area3D) -> void:
