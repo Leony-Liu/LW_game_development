@@ -442,6 +442,8 @@ Key entry points / signals:
 
 ### UI
 
+World lighting belongs to the scene root. `BaseSystem/Base.tscn` → `WorldEnvironment` → `Arts/Theme/BaseEnvironment.tres`. `ExpeditionSystem/ExpeditionSystem.tscn` → `WorldEnvironment` → `Arts/Theme/ExpeditionEnvironment.tres`. Shared `Card.tscn` instances do not provide a world environment. See [visual design](VISUAL_DESIGN.md).
+
 UI visual direction, motion studies and acceptance criteria: [UI_DESIGN.md](UI_DESIGN.md). Implementation rules: [CODE_STANDARDS.md](CODE_STANDARDS.md).
 
 Combat HUD:
@@ -466,7 +468,8 @@ Discovery map UI:
 
 Expedition loot UI:
 - `ExpeditionSystem/WorldSystem/RoomSystem/Prefab/LootPickup.tscn` / `RoomSystem/Scripts/LootPickup.gd`: billboard placeholder/icon, `Prompt` Label3D with name, unit weight, all single-item material yields, current carried weight and F; selected only through `WorldManager.get_active_loot_pickup()`
-- `BaseSystem/UI/PlayerMenu.tscn` / `BaseSystem/UI/Scripts/PlayerMenu.gd`: shared backpack/weapon menu; `_build_inventory()` consumes `ExpeditionLootContainerView` (grouped items) and still accepts Base's empty `{}`; `_show_item()` lists dynamic `ExpeditionLootYieldView` entries
+- `BaseSystem/UI/PlayerMenu.tscn` / `BaseSystem/UI/Scripts/PlayerMenu.gd`: shared backpack/weapon menu. `_build_inventory()` consumes grouped `ExpeditionLootContainerView` or Base's empty `{}`; `%LootList` selects the first row, `_show_item()` displays optional icon, unit/total weight and one row per yield. WeaponView stays read-only.
+- `BaseSystem/UI/BackpackItemRow.tscn` / `BaseSystem/UI/Scripts/BackpackItemRow.gd`: ButtonGroup selection, hover/focus underline and ink reversal. Shared textures at `Arts/UI/Ink/InkLine.svg` and `Arts/UI/Ink/InkStroke.svg`.
 - `ExpeditionSystem/UISystem/ConversionStoragePanel.tscn` / `UISystem/Scripts/ConversionStoragePanel.gd`: per-instance carried/storage rows; drag payload and deposit-all submit intents; refresh rebuilds both lists from `ExpeditionLootContainerView`
 
 Primary card UI area:

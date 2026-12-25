@@ -1,0 +1,24 @@
+[gd_resource type="Environment" format=3]
+
+[resource]
+background_mode = 1
+background_color = Color(0, 0, 0, 1)
+background_energy_multiplier = 1.0
+ambient_light_source = 2
+ambient_light_color = Color(0.59607846, 0.6313726, 0.6901961, 1)
+ambient_light_sky_contribution = 0.0
+ambient_light_energy = 0.45
+tonemap_mode = 0
+tonemap_exposure = 1.0
+tonemap_white = 1.0
+glow_enabled = false
+fog_enabled = true
+fog_mode = 0
+fog_light_color = Color(0.38039216, 0.44705883, 0.5411765, 1)
+fog_light_energy = 0.6
+fog_density = 0.015
+volumetric_fog_enabled = false
+ssao_enabled = false
+ssil_enabled = false
+sdfgi_enabled = false
+adjustment_enabled = false

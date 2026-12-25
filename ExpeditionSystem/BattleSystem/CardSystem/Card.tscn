@@ -1,19 +1,11 @@
 [gd_scene format=3 uid="uid://b5bqwwplbqjgj"]
 
 [ext_resource type="Script" uid="uid://bs05jrql004kf" path="res://ExpeditionSystem/BattleSystem/CardSystem/Scripts/card/Card_Logic.gd" id="1_avhnj"]
-[ext_resource type="Texture2D" uid="uid://cbecv7dd756l8" path="res://ExpeditionSystem/BattleSystem/CardSystem/Arts/卡牌底板.png" id="2_g70b8"]
+[ext_resource type="Texture2D" path="res://ExpeditionSystem/BattleSystem/CardSystem/Arts/CardInk.png" id="2_g70b8"]
 [ext_resource type="FontFile" uid="uid://dd5wvuws1n7tu" path="res://Arts/Fort/SourceHanSansSC-Medium.otf" id="3_3iwyx"]
-[ext_resource type="Texture2D" uid="uid://c5o6r8boncjml" path="res://ExpeditionSystem/BattleSystem/CardSystem/Arts/CardIllustration/插图样本.png" id="3_67klg"]
 [ext_resource type="Script" uid="uid://cyjo1bc5py8rc" path="res://ExpeditionSystem/BattleSystem/CardSystem/Scripts/card/Card_Interaction.gd" id="4_to4ic"]
-[ext_resource type="Texture2D" uid="uid://blb4gjtxuuobn" path="res://ExpeditionSystem/BattleSystem/CardSystem/Arts/卡牌划分.png" id="4_u3416"]
 [ext_resource type="Script" uid="uid://dwwcgqwfwfb4u" path="res://ExpeditionSystem/BattleSystem/CardSystem/Scripts/card/Card_Animation.gd" id="5_elktq"]
 [ext_resource type="FontFile" uid="uid://btuw52dtdvegp" path="res://Arts/Fort/SourceHanSansSC-Bold.otf" id="6_g70b8"]
-[ext_resource type="Texture2D" uid="uid://bd3n4beh57ytw" path="res://ExpeditionSystem/BattleSystem/CardSystem/Arts/CostDigits/green/0.png" id="9_cost_preview"]
-
-[sub_resource type="Environment" id="Environment_i0dxh"]
-background_mode = 3
-glow_enabled = true
-glow_strength = 0.5
 
 [node name="Card" type="Control" unique_id=1187461178 node_paths=PackedStringArray("cost_digits", "name_label", "description", "type_label", "interaction", "animation")]
 custom_minimum_size = Vector2(240, 360)
@@ -53,97 +45,75 @@ mouse_filter = 2
 texture = ExtResource("2_g70b8")
 expand_mode = 1
 
-[node name="Illustration" type="TextureRect" parent="Visuals" unique_id=728708759]
-layout_mode = 1
-anchors_preset = 5
-anchor_left = 0.5
-anchor_right = 0.5
-offset_left = -105.0
-offset_top = 32.0
-offset_right = 105.66669
-offset_bottom = 190.0
-grow_horizontal = 2
-texture = ExtResource("3_67klg")
-expand_mode = 1
-
-[node name="TextureRect" type="TextureRect" parent="Visuals" unique_id=625523230]
-custom_minimum_size = Vector2(200, 280)
+[node name="VBoxContainer" type="VBoxContainer" parent="Visuals" unique_id=273705348]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
-grow_horizontal = 2
-grow_vertical = 2
-texture = ExtResource("4_u3416")
-expand_mode = 1
-
-[node name="VBoxContainer" type="VBoxContainer" parent="Visuals" unique_id=273705348]
-custom_minimum_size = Vector2(240, 360)
-layout_mode = 1
-anchors_preset = 5
-anchor_left = 0.5
-anchor_right = 0.5
-offset_left = -100.0
-offset_right = 100.0
-offset_bottom = 338.0
-grow_horizontal = 2
+mouse_filter = 2
+theme_override_constants/separation = 0
 
 [node name="MarginContainer" type="MarginContainer" parent="Visuals/VBoxContainer" unique_id=723703719]
+custom_minimum_size = Vector2(0, 52)
 layout_mode = 2
-theme_override_constants/margin_left = 8
-theme_override_constants/margin_top = 2
-theme_override_constants/margin_bottom = -10
+mouse_filter = 2
+theme_override_constants/margin_left = 16
+theme_override_constants/margin_top = 6
 
 [node name="CostDigits" type="Control" parent="Visuals/VBoxContainer/MarginContainer" unique_id=714577971]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(44, 53)
 layout_mode = 2
-size_flags_horizontal = 0
 mouse_filter = 2
 
-[node name="Digit" type="TextureRect" parent="Visuals/VBoxContainer/MarginContainer/CostDigits" unique_id=74112957]
-layout_mode = 0
-offset_left = 11.0
-offset_right = 48.647675
-offset_bottom = 57.919502
-rotation = 0.08606255
+[node name="Digit" type="Label" parent="Visuals/VBoxContainer/MarginContainer/CostDigits" unique_id=74112957]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
 mouse_filter = 2
-texture = ExtResource("9_cost_preview")
-expand_mode = 1
-stretch_mode = 5
-
-[node name="MarginContainer2" type="MarginContainer" parent="Visuals/VBoxContainer" unique_id=354246115]
-layout_mode = 2
-theme_override_constants/margin_top = 121
-
-[node name="NameLable" type="Label" parent="Visuals/VBoxContainer/MarginContainer2" unique_id=1383310763]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(150, 48)
-layout_mode = 2
 theme_override_colors/font_color = Color(1, 1, 1, 1)
 theme_override_fonts/font = ExtResource("6_g70b8")
 theme_override_font_sizes/font_size = 28
-text = "THIS IS A BUG"
+text = "1"
+vertical_alignment = 1
+
+[node name="MarginContainer2" type="MarginContainer" parent="Visuals/VBoxContainer" unique_id=354246115]
+custom_minimum_size = Vector2(0, 110)
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 12
+theme_override_constants/margin_right = 12
+
+[node name="NameLable" type="Label" parent="Visuals/VBoxContainer/MarginContainer2" unique_id=1383310763]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+theme_override_fonts/font = ExtResource("6_g70b8")
+theme_override_font_sizes/font_size = 38
+text = "卡牌名称"
 horizontal_alignment = 1
+vertical_alignment = 1
 autowrap_mode = 3
 max_lines_visible = 2
 
 [node name="MarginContainer3" type="MarginContainer" parent="Visuals/VBoxContainer" unique_id=1150125215]
 layout_mode = 2
-theme_override_constants/margin_left = 22
-theme_override_constants/margin_right = 22
+mouse_filter = 2
+theme_override_constants/margin_left = 26
+theme_override_constants/margin_top = 24
+theme_override_constants/margin_right = 26
 
 [node name="Description" type="Label" parent="Visuals/VBoxContainer/MarginContainer3" unique_id=1411763969]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(200, 180)
 layout_mode = 2
+mouse_filter = 2
 theme_override_colors/font_color = Color(1, 1, 1, 1)
+theme_override_constants/line_spacing = 4
 theme_override_fonts/font = ExtResource("3_3iwyx")
 theme_override_font_sizes/font_size = 20
-text = "THIS IS DESCRIPTION"
-horizontal_alignment = 1
+text = "卡牌效果"
 autowrap_mode = 3
-clip_text = true
 
 [node name="MarginContainer4" type="MarginContainer" parent="Visuals/VBoxContainer" unique_id=1608297331]
 visible = false
@@ -157,9 +127,6 @@ theme_override_fonts/font = ExtResource("3_3iwyx")
 theme_override_font_sizes/font_size = 20
 horizontal_alignment = 1
 vertical_alignment = 1
-
-[node name="2D_Glow" type="WorldEnvironment" parent="Visuals" unique_id=562823282]
-environment = SubResource("Environment_i0dxh")
 
 [node name="InteractionComponent" type="Node" parent="." unique_id=1735609198]
 script = ExtResource("4_to4ic")

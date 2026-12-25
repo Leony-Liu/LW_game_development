@@ -25,6 +25,15 @@ conversion_storage = NodePath("ConversionStorageFacility")
 
 [node name="Lift" parent="Visuals" instance=ExtResource("Model")]
 
+[node name="ShaftLight" type="SpotLight3D" parent="Visuals"]
+position = Vector3(2.2, 6.8, 2.8)
+rotation = Vector3(-1.0518326, 0.7419473, 0)
+light_color = Color(0.69019608, 0.8509804, 1, 1)
+light_energy = 10.0
+spot_range = 11.0
+spot_angle = 42.0
+shadow_enabled = true
+
 [node name="PlatformBody" type="StaticBody3D" parent="."]
 
 [node name="Deck" type="CollisionShape3D" parent="PlatformBody"]

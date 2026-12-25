@@ -3,33 +3,6 @@
 extends Control
 class_name CardLogic
 
-const GREEN_COST_DIGITS: Array[Texture2D] = [
-	preload("res://ExpeditionSystem/BattleSystem/CardSystem/Arts/CostDigits/green/0.png"),
-	preload("res://ExpeditionSystem/BattleSystem/CardSystem/Arts/CostDigits/green/1.png"),
-	preload("res://ExpeditionSystem/BattleSystem/CardSystem/Arts/CostDigits/green/2.png"),
-	preload("res://ExpeditionSystem/BattleSystem/CardSystem/Arts/CostDigits/green/3.png"),
-	preload("res://ExpeditionSystem/BattleSystem/CardSystem/Arts/CostDigits/green/4.png"),
-	preload("res://ExpeditionSystem/BattleSystem/CardSystem/Arts/CostDigits/green/5.png"),
-	preload("res://ExpeditionSystem/BattleSystem/CardSystem/Arts/CostDigits/green/6.png"),
-	preload("res://ExpeditionSystem/BattleSystem/CardSystem/Arts/CostDigits/green/7.png"),
-	preload("res://ExpeditionSystem/BattleSystem/CardSystem/Arts/CostDigits/green/8.png"),
-	preload("res://ExpeditionSystem/BattleSystem/CardSystem/Arts/CostDigits/green/9.png"),
-]
-const BLUE_COST_DIGITS: Array[Texture2D] = [
-	preload("res://ExpeditionSystem/BattleSystem/CardSystem/Arts/CostDigits/blue/0.png"),
-	preload("res://ExpeditionSystem/BattleSystem/CardSystem/Arts/CostDigits/blue/1.png"),
-	preload("res://ExpeditionSystem/BattleSystem/CardSystem/Arts/CostDigits/blue/2.png"),
-	preload("res://ExpeditionSystem/BattleSystem/CardSystem/Arts/CostDigits/blue/3.png"),
-	preload("res://ExpeditionSystem/BattleSystem/CardSystem/Arts/CostDigits/blue/4.png"),
-	preload("res://ExpeditionSystem/BattleSystem/CardSystem/Arts/CostDigits/blue/5.png"),
-	preload("res://ExpeditionSystem/BattleSystem/CardSystem/Arts/CostDigits/blue/6.png"),
-	preload("res://ExpeditionSystem/BattleSystem/CardSystem/Arts/CostDigits/blue/7.png"),
-	preload("res://ExpeditionSystem/BattleSystem/CardSystem/Arts/CostDigits/blue/8.png"),
-	preload("res://ExpeditionSystem/BattleSystem/CardSystem/Arts/CostDigits/blue/9.png"),
-]
-
-const COST_DIGIT_GAP := 1.5
-
 # 定义卡牌 UI 当前所处的交互状态。
 enum CardState {
 	DRAWING,
@@ -40,13 +13,13 @@ enum CardState {
 }
 
 #region 节点引用
-# 保存左上角的数字图片容器。
+# 左上角费用容器，所有牌共用白色数字。
 @export var cost_digits: Control
 # 保存名称文本节点。
 @export var name_label: Label
 # 保存描述文本节点。
 @export var description: Label
-# 可选类型文本；旧场景未绑定时仍保留费用颜色提示。
+# 可选类型文本，精简卡面默认隐藏。
 @export var type_label: Label
 # 静态展示复用卡面，不启用战斗输入或抽牌动画。
 @export var presentation_only: bool = false
@@ -73,15 +46,14 @@ var state: CardState = CardState.DRAWING
 var is_hovered: bool = false
 var _is_system_locked: bool = false
 var _discard_mode_active: bool = false
-var _cost_digit_reference: Rect2
+@onready var _cost_label: Label = cost_digits.get_node("Digit")
 # 保留兼容属性并通过状态判断是否锁定。
 var is_locked: bool:
 	get:
 		return state != CardState.IDLE
 
-# 记录场景中的费用布局，初始化组件并准备抽牌动画。
+# 初始化组件并准备抽牌动画。
 func _ready() -> void:
-	_cost_digit_reference = (cost_digits.get_node("Digit") as TextureRect).get_rect()
 	animation.setup(self, %Visuals)
 	if presentation_only:
 		return
@@ -135,51 +107,18 @@ func display_card_data(data: CardData) -> void:
 		return
 	var resource_type := CardData.resource_for_card_type(data.card_type)
 	var cost := data.stamina_cost if resource_type == "stamina" else data.mana_cost
-	_display_data(data.name, data.description, maxi(cost, 0), data.card_type, resource_type)
+	_display_data(data.name, data.description, maxi(cost, 0), data.card_type)
 
-# 共用名称、描述和费用图片的展示入口。
-func _display_data(card_name: String, card_description: String, cost: int, card_type: int, resource_type: String) -> void:
+# 静态和战斗卡面共用名称、效果和白色费用。
+func _display_data(card_name: String, card_description: String, cost: int, card_type: int) -> void:
 	name_label.text = tr(card_name)
-	description.text = tr(card_description)
+	description.text = tr(card_description).replace("，", "，\n").replace("并使", "并使\n")
 	if type_label != null:
 		type_label.text = CardData.CardType.find_key(card_type)
-	_show_cost_digits(cost, resource_type)
-
-# 按场景里的 Digit 矩形定位整组费用，多位数按可用宽度等比缩小。
-func _show_cost_digits(cost: int, resource_type: String) -> void:
-	var digit_set := GREEN_COST_DIGITS if resource_type == "stamina" else BLUE_COST_DIGITS
-	var digits := str(cost)
-	var preview_texture := GREEN_COST_DIGITS[0]
-	var digit_width_scale := _cost_digit_reference.size.x * preview_texture.get_height() / preview_texture.get_width()
-	var width := COST_DIGIT_GAP * (digits.length() - 1)
-	for digit in digits:
-		var texture := digit_set[digit.to_int()]
-		width += digit_width_scale * float(texture.get_width()) / texture.get_height()
-
-	var max_width := maxf(cost_digits.custom_minimum_size.x, _cost_digit_reference.size.x)
-	var fit := max_width / width if width > max_width else 1.0
-	var height := _cost_digit_reference.size.y * fit
-	var center := _cost_digit_reference.get_center()
-	var x := center.x - width * fit * 0.5
-	for index in range(digits.length()):
-		if index >= cost_digits.get_child_count():
-			var new_digit := TextureRect.new()
-			new_digit.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			new_digit.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-			new_digit.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-			cost_digits.add_child(new_digit)
-		var digit_rect := cost_digits.get_child(index) as TextureRect
-		digit_rect.texture = digit_set[digits[index].to_int()]
-		digit_rect.position = Vector2(x, center.y - height * 0.5)
-		var texture := digit_rect.texture
-		digit_rect.size = Vector2(digit_width_scale * fit * float(texture.get_width()) / texture.get_height(), height)
-		digit_rect.show()
-		x += digit_rect.size.x + COST_DIGIT_GAP * fit
-	for index in range(digits.length(), cost_digits.get_child_count()):
-		(cost_digits.get_child(index) as TextureRect).hide()
+	_cost_label.text = str(cost)
 	cost_digits.show()
 
-# 根据 RuntimeCard 数据刷新文本和费用图片。
+# 按战斗实例刷新当前费用，保留悬停预告通知。
 func _update_visuals() -> void:
 	if not runtime_card:
 		return
@@ -188,8 +127,7 @@ func _update_visuals() -> void:
 		str(runtime_card.card_data.get("name", "未命名")),
 		str(runtime_card.card_data.get("description", "")),
 		runtime_card.get_resource_cost(),
-		int(runtime_card.card_data.get("card_type", 0)),
-		runtime_card.get_resource_type()
+		int(runtime_card.card_data.get("card_type", 0))
 	)
 	if is_hovered and state == CardState.IDLE:
 		hovered_stats_updated.emit(runtime_card)

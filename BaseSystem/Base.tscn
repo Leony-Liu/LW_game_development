@@ -5,6 +5,7 @@
 [ext_resource type="Script" uid="uid://cf6ysi5ylhn34" path="res://BaseSystem/Scripts/Base.gd" id="3_base"]
 [ext_resource type="PackedScene" uid="uid://diasj0i1yv8ea" path="res://ExpeditionSystem/WorldSystem/PlayerVisual/PlayerVisual.tscn" id="4_player"]
 [ext_resource type="PackedScene" path="res://BaseSystem/UI/BaseUI.tscn" id="5_ui"]
+[ext_resource type="Environment" path="res://Arts/Theme/BaseEnvironment.tres" id="6_base_env"]
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_xvh6t"]
 albedo_color = Color(0.15686275, 1, 0.24705882, 1)
@@ -163,3 +164,6 @@ light_energy = 8.662
 light_indirect_energy = 3.254
 light_volumetric_fog_energy = 3.028
 area_range = 18.14
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = ExtResource("6_base_env")

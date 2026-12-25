@@ -16,6 +16,7 @@
 [ext_resource type="PackedScene" path="res://ExpeditionSystem/UISystem/ExpeditionMap.tscn" id="7_map"]
 [ext_resource type="PackedScene" path="res://ExpeditionSystem/UISystem/CardWorkbench.tscn" id="8_workbench"]
 [ext_resource type="PackedScene" path="res://ExpeditionSystem/UISystem/ConversionStoragePanel.tscn" id="10_storage_panel"]
+[ext_resource type="Environment" path="res://Arts/Theme/ExpeditionEnvironment.tres" id="11_exp_env"]
 
 [node name="Expedition‌System" type="Node" unique_id=692706964]
 script = ExtResource("1_entry")
@@ -203,6 +204,9 @@ horizontal_alignment = 1
 custom_minimum_size = Vector2(0, 40)
 layout_mode = 2
 text = "重试返回基地"
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = ExtResource("11_exp_env")
 
 [editable path="WorldSystem/PlayerVisualRoot/PlayerVisual"]
 [editable path="BattleSystem"]

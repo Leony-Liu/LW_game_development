@@ -899,28 +899,37 @@ func _scenario_core_loot_cycle() -> bool:
 
 	# Tab 共享玩家菜单：真实 Tab 键打开，随身按种类汇总并展示正式详情；再按 Tab 关闭。
 	var menu = _exp_manager.player_menu
-	var grid: GridContainer = menu.get_node("%LootGrid") if menu != null else null
+	var rows: VBoxContainer = menu.get_node("%LootList") if menu != null else null
 	_press_key(KEY_TAB)
 	await process_frame
 	await process_frame
-	_check(_exp_manager._player_menu_open and menu != null and menu.visible and grid != null, "真实 Tab 打开远征玩家菜单")
+	_check(_exp_manager._player_menu_open and menu != null and menu.visible and rows != null, "真实 Tab 打开远征玩家菜单")
 	_check(world.player_visual.current_mode == "modal" and not world.can_interact_in_exploration(), "玩家菜单打开时锁定探索输入")
-	var grid_texts: Array[String] = []
-	var shield_button: Button = null
-	if grid != null:
-		for child in grid.get_children():
-			grid_texts.append(String(child.text))
-			if String(child.text).begins_with("镶铁木盾"):
-				shield_button = child as Button
-	_check(grid_texts.size() == 2 and grid_texts.has("镶铁木盾\n×1") and grid_texts.has("废弃铁锤\n×1"), "Tab 背包按种类汇总显示正式名称与件数")
 	_check(String(menu.get_node("%Weight").text) == "1.95 / 2 kg" and menu.get_node("%Capacity").visible, "Tab 背包显示随身承重 1.95 / 2 kg")
-	_check(menu.get_node("%Placeholder").texture != null and shield_button != null and shield_button.icon != null, "背包图标缺失使用占位贴图")
-	if shield_button != null:
-		shield_button.pressed.emit()
-		await process_frame
-		_check(String(menu.get_node("%ItemName").text) == "镶铁木盾" and String(menu.get_node("%ItemFacts").text).contains("数量  1") and String(menu.get_node("%ItemFacts").text).contains("单件重量  1.2 kg"), "背包详情显示正式名称、数量与单重")
-		var detail_yield := String(menu.get_node("%ItemYield").text)
-		_check(detail_yield.contains("木材 ×6") and detail_yield.contains("铁 ×4"), "背包详情展示全部单件产出")
+	_check(rows != null and rows.get_child_count() == 2, "背包按种类生成两行")
+	if rows != null and rows.get_child_count() == 2:
+		var first := rows.get_child(0) as Button
+		var second := rows.get_child(1) as Button
+		_check(first.button_pressed and menu.get_node("%ItemName").text == first.get_node("%ItemName").text, "首行默认选中且详情同步")
+		_check(not menu.get_node("%ItemIcon").visible, "无图标时收起图标区域")
+		var weights := {"镶铁木盾": "1.2 kg", "废弃铁锤": "0.75 kg"}
+		for row: Button in [second, first]:
+			var title: String = row.get_node("%ItemName").text
+			_check(weights.has(title) and row.get_node("%Quantity").text == "×1" and row.get_node("%TotalWeight").text == weights.get(title), "物品行名称、件数与总重")
+			row.grab_focus()
+			_press_key(KEY_ENTER)
+			await process_frame
+			_check(row.button_pressed and row.get_node("%SelectionInk").visible and menu.get_node("%ItemName").text == title, "键盘选择与白墨反显同步")
+			_check(menu.get_node("%FactValues").text == "1\n%s\n%s" % [weights.get(title), weights.get(title)], "数量、单重与总重")
+			var gains := {}
+			for line in menu.get_node("%ItemYield").get_children():
+				gains[line.get_child(0).text] = line.get_child(1).text
+			_check(gains == {"木材": "×6" if title == "镶铁木盾" else "×2", "铁": "×4"}, "全部单件产出按材料分行")
+			weights.erase(title)
+		menu.get_node("%WeaponTab").pressed.emit()
+		_check(menu.get_node("%WeaponView").visible and not menu.get_node("%BackpackPage").visible, "切换到只读武器页")
+		menu.get_node("%BackpackTab").pressed.emit()
+		_check(first.button_pressed and menu.get_node("%BackpackPage").visible, "快速切页保留背包选择")
 	_press_key(KEY_TAB)
 	await process_frame
 	await process_frame
