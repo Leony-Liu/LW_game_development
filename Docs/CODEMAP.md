@@ -442,7 +442,7 @@ Key entry points / signals:
 
 ### UI
 
-UI production / Figma handoff: `Docs/UI_WORKFLOW.md` (native layout adjustments, empty artwork slots, asset naming recommendations and logic-only validation boundaries).
+UI visual direction, motion studies and acceptance criteria: [UI_DESIGN.md](UI_DESIGN.md). Implementation rules: [CODE_STANDARDS.md](CODE_STANDARDS.md).
 
 Combat HUD:
 - `ExpeditionSystem/BattleSystem/UI/CombatHUD.tscn` (editable enemy/player health groups, bottom resource pips and right-side action VBox; 14 exported control references, including both health bars, intent template and tooltip; empty artwork slots)
