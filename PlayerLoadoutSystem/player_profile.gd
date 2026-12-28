@@ -5,6 +5,8 @@ extends RefCounted
 
 const Weapon = preload("res://Scripts/RefCounted/WeaponInstance.gd")
 const MAX_COUNT := 9007199254740991
+const CONSUMABLE_CAPACITY := 8
+const QUICK_SLOT_COUNT := 4
 
 var owned_weapons: Array[Weapon] = []
 var current_weapon_uid := ""
@@ -13,6 +15,10 @@ var carried_limit_grams := 2000
 var storage_limit_grams := 5000
 var materials: Dictionary[StringName, int] = {}
 var warehouse_loot: Dictionary[StringName, int] = {}
+# 三个互斥消耗品容器：仓库、背包未装备池、四槽各自持有的物品。
+var warehouse_consumables: Dictionary[StringName, int] = {}
+var backpack_consumables: Dictionary[StringName, int] = {}
+var quick_slots: Array[StringName] = [&"", &"", &"", &""]
 var warehouse_limit_grams := 0
 var soul := 0
 # 原型高脚杯独立计数，不属于正式材料。
@@ -25,6 +31,33 @@ func get_current_weapon() -> Weapon:
 			return weapon
 	return null
 
+# 统计快捷槽中指定消耗品件数，空槽不计。
+func get_equipped_count(id: StringName) -> int:
+	if id == &"":
+		return 0
+	var count := 0
+	for slot_id in quick_slots:
+		if slot_id == id:
+			count += 1
+	return count
+
+# 返回背包内指定消耗品总持有量（未装备加槽内）。
+func get_backpack_total(id: StringName) -> int:
+	return int(backpack_consumables.get(id, 0)) + get_equipped_count(id)
+
+# 返回背包总携带件数；超过容量即短路返回上限加一，避免累加溢出。
+func get_backpack_total_count() -> int:
+	var total := 0
+	for id in backpack_consumables:
+		var value: Variant = backpack_consumables[id]
+		if not (value is int) or value < 0 or value > CONSUMABLE_CAPACITY - total:
+			return CONSUMABLE_CAPACITY + 1
+		total += value
+	for slot_id in quick_slots:
+		if slot_id != &"":
+			total += 1
+	return total
+
 # 完整复制可变实例和余额，只共享静态模板。
 func clone() -> PlayerProfile:
 	var copy: PlayerProfile = load("res://PlayerLoadoutSystem/player_profile.gd").new()
@@ -34,6 +67,9 @@ func clone() -> PlayerProfile:
 	copy.storage_limit_grams = storage_limit_grams
 	copy.materials = materials.duplicate()
 	copy.warehouse_loot = warehouse_loot.duplicate()
+	copy.warehouse_consumables = warehouse_consumables.duplicate()
+	copy.backpack_consumables = backpack_consumables.duplicate()
+	copy.quick_slots = quick_slots.duplicate()
 	copy.warehouse_limit_grams = warehouse_limit_grams
 	copy.soul = soul
 	copy.prototype_gold = prototype_gold
@@ -59,6 +95,17 @@ func validate() -> bool:
 		return false
 	for id in materials:
 		if materials[id] < 0 or materials[id] > MAX_COUNT:
+			return false
+	if quick_slots.size() != QUICK_SLOT_COUNT or get_backpack_total_count() > CONSUMABLE_CAPACITY:
+		return false
+	for id in warehouse_consumables:
+		if not (id is StringName) or id == &"" or warehouse_consumables[id] < 1 or warehouse_consumables[id] > MAX_COUNT:
+			return false
+	for id in backpack_consumables:
+		if not (id is StringName) or id == &"" or backpack_consumables[id] < 1 or backpack_consumables[id] > MAX_COUNT:
+			return false
+	for slot_id in quick_slots:
+		if not (slot_id is StringName):
 			return false
 	if owned_weapons.is_empty():
 		return current_weapon_uid.is_empty() and not expedition_was_active

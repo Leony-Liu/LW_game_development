@@ -1,0 +1,57 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://UI/InteractionPrompt.gd" id="1_prompt"]
+[ext_resource type="Texture2D" path="res://Arts/UI/Ink/InkLine.svg" id="2_line"]
+
+[node name="InteractionPrompt" type="VBoxContainer"]
+visible = false
+anchors_preset = -1
+anchor_left = 0.5
+anchor_top = 0.72
+anchor_right = 0.5
+anchor_bottom = 0.72
+offset_left = -360.0
+offset_right = 360.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_constants/separation = 3
+script = ExtResource("1_prompt")
+
+[node name="ItemName" type="Label" parent="."]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.949, 0.941, 0.91, 1)
+theme_override_colors/font_outline_color = Color(0.045, 0.035, 0.04, 0.95)
+theme_override_constants/outline_size = 3
+theme_override_colors/font_shadow_color = Color(0.025, 0.018, 0.018, 0.83)
+theme_override_constants/shadow_outline_size = 5
+theme_override_constants/shadow_offset_x = 0
+theme_override_constants/shadow_offset_y = 1
+theme_override_font_sizes/font_size = 32
+horizontal_alignment = 1
+autowrap_mode = 2
+
+[node name="Action" type="Label" parent="."]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.949, 0.941, 0.91, 1)
+theme_override_colors/font_outline_color = Color(0.045, 0.035, 0.04, 0.95)
+theme_override_constants/outline_size = 3
+theme_override_colors/font_shadow_color = Color(0.025, 0.018, 0.018, 0.83)
+theme_override_constants/shadow_outline_size = 5
+theme_override_constants/shadow_offset_x = 0
+theme_override_constants/shadow_offset_y = 1
+theme_override_font_sizes/font_size = 30
+horizontal_alignment = 1
+autowrap_mode = 2
+
+[node name="InkLine" type="TextureRect" parent="."]
+custom_minimum_size = Vector2(190, 6)
+layout_mode = 2
+size_flags_horizontal = 4
+mouse_filter = 2
+texture = ExtResource("2_line")
+expand_mode = 1

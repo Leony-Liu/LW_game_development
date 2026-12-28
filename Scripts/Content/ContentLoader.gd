@@ -1,4 +1,4 @@
-## 按包读取材料、战利品和分解关系，先验证再构建定义。
+## 按包读取材料、战利品、消耗品和配方，先验证再构建定义。
 ## 每次加载使用独立候选数据，失败时不发布部分结果。
 class_name ContentLoader
 extends RefCounted
@@ -6,12 +6,16 @@ extends RefCounted
 const ID = preload("res://Scripts/Content/ContentID.gd")
 const MaterialDef = preload("res://Scripts/Content/MaterialDefinition.gd")
 const LootDef = preload("res://Scripts/Content/LootDefinition.gd")
+const ConsumableDef = preload("res://Scripts/Content/ConsumableDefinition.gd")
 
 class LoadResult:
 	extends RefCounted
 	var succeeded: bool = false
 	var materials: Dictionary[StringName, MaterialDef] = {}
 	var loot: Dictionary[StringName, LootDef] = {}
+	var consumables: Dictionary[StringName, ConsumableDef] = {}
+	var base_recipes: Dictionary = {}
+	var expedition_recipes: Dictionary[StringName, int] = {}
 	var errors: PackedStringArray = []
 	var warnings: PackedStringArray = []
 
@@ -30,16 +34,33 @@ func load_pack(root: String, pack: String) -> LoadResult:
 	var materials := _read_csv(root, "materials.csv", ["id", "name_zh", "icon", "sort_order"], result)
 	var loot := _read_csv(root, "loot.csv", ["id", "name_zh", "weight_grams", "icon"], result)
 	var yields := _read_csv(root, "loot_yields.csv", ["loot_id", "material_id", "quantity"], result)
+	var consumables := _read_csv(root, "consumables.csv", ["id", "name_zh", "icon", "heal_amount", "cooldown_group", "cooldown_duration"], result)
+	var base_recipes := _read_csv(root, "base_recipes.csv", ["consumable_id", "material_id", "quantity"], result)
+	var expedition_recipes := _read_csv(root, "expedition_recipes.csv", ["consumable_id", "soul_cost"], result)
 	var material_rows := _parse_materials(materials, pack, root, result)
 	var loot_rows := _parse_loot(loot, pack, root, result)
 	_parse_yields(yields, pack, loot_rows, material_rows, result)
+	var consumable_rows := _parse_consumables(consumables, pack, root, result)
+	var base_recipe_rows := {}
+	_parse_base_recipes(base_recipes, pack, consumable_rows, material_rows, base_recipe_rows, result)
+	var expedition_recipe_rows := _parse_expedition_recipes(expedition_recipes, pack, consumable_rows, result)
 	_validate_references(loot_rows, result)
+	_validate_consumable_references(consumable_rows, base_recipe_rows, result)
 	if result.errors.is_empty():
-		_build_definitions(material_rows, loot_rows, result)
-		result.succeeded = result.materials.size() == material_rows.size() and result.loot.size() == loot_rows.size()
+		_build_definitions(material_rows, loot_rows, consumable_rows, base_recipe_rows, expedition_recipe_rows, result)
+		result.succeeded = (
+			result.materials.size() == material_rows.size()
+			and result.loot.size() == loot_rows.size()
+			and result.consumables.size() == consumable_rows.size()
+			and result.base_recipes.size() == base_recipe_rows.size()
+			and result.expedition_recipes.size() == expedition_recipe_rows.size()
+		)
 		if not result.succeeded:
 			result.materials.clear()
 			result.loot.clear()
+			result.consumables.clear()
+			result.base_recipes.clear()
+			result.expedition_recipes.clear()
 			result.errors.append("Incomplete content definitions")
 	return result
 
@@ -120,6 +141,57 @@ func _parse_loot(rows: Array[Row], pack: String, root: String, result: LoadResul
 			}
 	return index
 
+# 建立消耗品候选索引，冷却组必须是合法小写标识段。
+func _parse_consumables(rows: Array[Row], pack: String, root: String, result: LoadResult) -> Dictionary:
+	var index := {}
+	for row in rows:
+		var id := _definition_id(row, pack, "consumable", index, result)
+		if id != &"":
+			var group := row.fields["cooldown_group"]
+			if not ID.is_valid_segment(group):
+				_add_error(result, row, "cooldown_group", "invalid cooldown group")
+			index[id] = {
+				"row": row, "name": row.fields["name_zh"], "icon": _resolve_icon(root, row, result),
+				"heal": _parse_integer(row, "heal_amount", 1, result),
+				"cooldown_group": StringName(group),
+				"cooldown_duration": _parse_integer(row, "cooldown_duration", 1, result),
+			}
+	return index
+
+# 按制作 1 件收集基地材料配方，材料引用解析后去重并校验存在性。
+func _parse_base_recipes(rows: Array[Row], pack: String, consumables: Dictionary, materials: Dictionary, staged: Dictionary, result: LoadResult) -> void:
+	for row in rows:
+		var item := ID.resolve_reference(row.fields["consumable_id"], pack, "consumable")
+		var material := ID.resolve_reference(row.fields["material_id"], pack, "material")
+		var quantity := _parse_integer(row, "quantity", 1, result)
+		if not consumables.has(item):
+			_add_error(result, row, "consumable_id", "unknown consumable")
+		if not materials.has(material):
+			_add_error(result, row, "material_id", "unknown material")
+		if not consumables.has(item) or not materials.has(material):
+			continue
+		var recipe: Dictionary = staged.get(item, {})
+		if recipe.has(material):
+			_add_error(result, row, "material_id", "duplicate base recipe material for " + String(item))
+			continue
+		recipe[material] = quantity
+		staged[item] = recipe
+
+# 收集远征魂制作配置；没有记录的消耗品不可在远征制作。
+func _parse_expedition_recipes(rows: Array[Row], pack: String, consumables: Dictionary, result: LoadResult) -> Dictionary[StringName, int]:
+	var index: Dictionary[StringName, int] = {}
+	for row in rows:
+		var item := ID.resolve_reference(row.fields["consumable_id"], pack, "consumable")
+		var cost := _parse_integer(row, "soul_cost", 1, result)
+		if not consumables.has(item):
+			_add_error(result, row, "consumable_id", "unknown consumable")
+			continue
+		if index.has(item):
+			_add_error(result, row, "consumable_id", "duplicate expedition recipe for " + String(item))
+			continue
+		index[item] = cost
+	return index
+
 # 使用解析后的完整 ID 去重，短引用和完整引用不能重复计入。
 func _parse_yields(rows: Array[Row], pack: String, loot: Dictionary, materials: Dictionary, result: LoadResult) -> void:
 	for row in rows:
@@ -143,6 +215,12 @@ func _validate_references(loot: Dictionary, result: LoadResult) -> void:
 	for id in loot:
 		if loot[id]["yields"].is_empty():
 			_add_error(result, loot[id]["row"], "id", "missing yield")
+
+# 当前消耗品都必须能在基地制作，远征制作则允许按行省略。
+func _validate_consumable_references(consumables: Dictionary, base_recipes: Dictionary, result: LoadResult) -> void:
+	for id in consumables:
+		if not base_recipes.has(id) or (base_recipes[id] as Dictionary).is_empty():
+			_add_error(result, consumables[id]["row"], "id", "missing base recipe")
 
 # 仅接受非负十进制整数，转换前检查溢出。
 func _parse_integer(row: Row, field: String, minimum: int, result: LoadResult) -> int:
@@ -176,14 +254,30 @@ func _resolve_icon(root: String, row: Row, result: LoadResult) -> Texture2D:
 	result.warnings.append("%s:%d | icon | unavailable: %s" % [row.file, row.line, path])
 	return null
 
-# 校验完成后再生成共享的内存资源。
-func _build_definitions(materials: Dictionary, loot: Dictionary, result: LoadResult) -> void:
+# 校验完成后再生成共享的内存资源和独立配方副本。
+func _build_definitions(
+	materials: Dictionary,
+	loot: Dictionary,
+	consumables: Dictionary,
+	base_recipes: Dictionary,
+	expedition_recipes: Dictionary,
+	result: LoadResult
+) -> void:
 	for id in materials:
 		var entry: Dictionary = materials[id]
 		result.materials[id] = MaterialDef.create(id, entry.name, entry.icon, entry.order)
 	for id in loot:
 		var entry: Dictionary = loot[id]
 		result.loot[id] = LootDef.create(id, entry.name, entry.icon, entry.weight, entry.yields)
+	for id in consumables:
+		var entry: Dictionary = consumables[id]
+		result.consumables[id] = ConsumableDef.create(
+			id, entry.name, entry.icon, entry.heal, entry.cooldown_group, entry.cooldown_duration
+		)
+	for id in base_recipes:
+		var recipe: Dictionary = (base_recipes[id] as Dictionary).duplicate()
+		result.base_recipes[id] = recipe
+	result.expedition_recipes.assign(expedition_recipes)
 
 # 记录源文件、行、字段、原因和原值，不写额外日志文件。
 func _add_error(result: LoadResult, row: Row, field: String, reason: String) -> void:

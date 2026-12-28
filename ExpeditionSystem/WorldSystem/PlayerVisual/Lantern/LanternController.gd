@@ -1,4 +1,4 @@
-## 控制第一人称提灯的俯仰惯性、次级晃动与灯光闪烁。
+## 控制第一人称提灯的俯仰惯性、次级晃动、灯光闪烁与同步发光表现。
 ## 只持有表现状态，模型和燃料状态由其他模块负责。
 class_name LanternController
 extends Node3D
@@ -57,9 +57,18 @@ var _target_range: float = 0.0
 var _flicker_timer: float = 0.0
 var _baseline_captured: bool = false
 var _lit: bool = false
+var _flame_root: Node3D
+var _body_fill_light: OmniLight3D
+var _core_material: StandardMaterial3D
+var _halo_material: StandardMaterial3D
+var _glass_material: StandardMaterial3D
+var _body_fill_base_energy: float = 0.0
+var _core_base_emission: float = 0.0
+var _halo_base_emission: float = 0.0
+var _glass_base_emission: float = 0.0
 
 
-# 入树时保存 Inspector 基准值，并检查必需节点。
+# 初始化运动与灯光，保留入树前切换时已记录的基准。
 func _ready() -> void:
 	_rng.randomize()
 	if not is_instance_valid(gravity_pivot):
@@ -76,17 +85,21 @@ func _ready() -> void:
 	if not is_instance_valid(lantern_light):
 		push_error("LanternController ： 初始化失败：缺少必需的 LanternLight 引用")
 		return
-	_capture_light_baseline()
+	if not _baseline_captured:
+		_resolve_visual_parts()
+		_capture_light_baseline()
 	_lit = lantern_light.visible
 	_flicker_timer = _next_flicker_interval()
+	_apply_lit_visuals(_lit)
 
 
-# 切换必需灯光节点，熄灭时恢复场景配置的亮度和范围。
+# 切换必需灯光节点，并同步火焰与自发光；熄灭时恢复场景配置的亮度和范围。
 func set_lit(enabled: bool) -> bool:
 	if not is_instance_valid(lantern_light):
 		push_error("LanternController ： 无法切换提灯灯光：缺少必需的 LanternLight 引用")
 		return false
 	if not _baseline_captured:
+		_resolve_visual_parts()
 		_capture_light_baseline()
 	_lit = enabled
 	lantern_light.visible = enabled
@@ -95,6 +108,7 @@ func set_lit(enabled: bool) -> bool:
 	_target_energy = _base_energy
 	_target_range = _base_range
 	_flicker_timer = _next_flicker_interval()
+	_apply_lit_visuals(enabled)
 	return true
 
 
@@ -151,6 +165,7 @@ func _process(delta: float) -> void:
 	var weight := 1.0 - exp(-flicker_smoothing * delta)
 	lantern_light.light_energy = lerpf(lantern_light.light_energy, _target_energy, weight)
 	lantern_light.omni_range = lerpf(lantern_light.omni_range, _target_range, weight)
+	_update_emission_flicker()
 
 
 # 用带阻尼的弹簧追随俯仰目标，并限制实际补偿角度。
@@ -188,13 +203,76 @@ func _update_motion(delta: float) -> void:
 	motion_pivot.rotation = motion_pivot.rotation.lerp(_target_rotation, weight)
 
 
-# 从场景灯光读取可调基准值。
+# 每个实例只读取一次基准，避免把熄灭或闪烁后的亮度当作原值。
 func _capture_light_baseline() -> void:
+	if _baseline_captured:
+		return
 	_base_energy = lantern_light.light_energy
 	_base_range = lantern_light.omni_range
 	_target_energy = _base_energy
 	_target_range = _base_range
+	if is_instance_valid(_body_fill_light):
+		_body_fill_base_energy = _body_fill_light.light_energy
+	if is_instance_valid(_core_material):
+		_core_base_emission = _core_material.emission_energy_multiplier
+	if is_instance_valid(_halo_material):
+		_halo_base_emission = _halo_material.emission_energy_multiplier
+	if is_instance_valid(_glass_material):
+		_glass_base_emission = _glass_material.emission_energy_multiplier
 	_baseline_captured = true
+
+
+# 绑定局部自发光节点与内嵌材质；缺失时警告并保留灯光功能。
+func _resolve_visual_parts() -> void:
+	if not is_instance_valid(motion_pivot):
+		push_warning("[LanternController] 缺少 motion_pivot，跳过局部自发光绑定。")
+		return
+	var model_root := motion_pivot.get_node_or_null("ModelRoot")
+	if model_root == null:
+		push_warning("[LanternController] 缺少 ModelRoot，跳过局部自发光绑定。")
+		return
+	_flame_root = model_root.get_node_or_null("FlameRoot") as Node3D
+	_body_fill_light = model_root.get_node_or_null("BodyFillLight") as OmniLight3D
+	var core_node := model_root.get_node_or_null("FlameRoot/FlameCore") as MeshInstance3D
+	var halo_node := model_root.get_node_or_null("FlameRoot/FlameHalo") as MeshInstance3D
+	var glass_node := model_root.get_node_or_null("Oil_Lantern_001_Production/Lantern_Globe") as MeshInstance3D
+	if is_instance_valid(core_node):
+		_core_material = core_node.material_override as StandardMaterial3D
+	if is_instance_valid(halo_node):
+		_halo_material = halo_node.material_override as StandardMaterial3D
+	if is_instance_valid(glass_node):
+		_glass_material = glass_node.get_surface_override_material(0) as StandardMaterial3D
+	if not is_instance_valid(_flame_root) or not is_instance_valid(_glass_material):
+		push_warning("[LanternController] 未找到完整的局部自发光节点，仅同步可用部分。")
+
+
+# 开关切换时立即同步火焰显隐、局部补光与自发光倍率，不重建 shader 变体。
+func _apply_lit_visuals(lit: bool) -> void:
+	if is_instance_valid(_flame_root):
+		_flame_root.visible = lit
+	if is_instance_valid(_body_fill_light):
+		_body_fill_light.visible = lit
+		_body_fill_light.light_energy = _body_fill_base_energy
+	var ratio := 1.0 if lit else 0.0
+	if is_instance_valid(_core_material):
+		_core_material.emission_energy_multiplier = _core_base_emission * ratio
+	if is_instance_valid(_halo_material):
+		_halo_material.emission_energy_multiplier = _halo_base_emission * ratio
+	if is_instance_valid(_glass_material):
+		_glass_material.emission_energy_multiplier = _glass_base_emission * ratio
+
+
+# 用实际灯光能量相对基准的比值驱动自发光与补光，复用同一份灯光闪烁结果。
+func _update_emission_flicker() -> void:
+	var ratio := lantern_light.light_energy / maxf(_base_energy, 0.0001)
+	if is_instance_valid(_core_material):
+		_core_material.emission_energy_multiplier = _core_base_emission * ratio
+	if is_instance_valid(_halo_material):
+		_halo_material.emission_energy_multiplier = _halo_base_emission * ratio
+	if is_instance_valid(_glass_material):
+		_glass_material.emission_energy_multiplier = _glass_base_emission * ratio
+	if is_instance_valid(_body_fill_light):
+		_body_fill_light.light_energy = _body_fill_base_energy * ratio
 
 
 # 限制随机目标的最短与最长持续时间。

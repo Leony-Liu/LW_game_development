@@ -1,0 +1,387 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://BaseSystem/UI/Scripts/MedicalStationPanel.gd" id="1_script"]
+[ext_resource type="Theme" path="res://Arts/Theme/GlobalTheme.tres" id="2_theme"]
+[ext_resource type="FontFile" path="res://Arts/Fort/SourceHanSansSC-Medium.otf" id="font_medium"]
+[ext_resource type="FontFile" path="res://Arts/Fort/SourceHanSansSC-Regular.otf" id="font_regular"]
+
+[sub_resource type="StyleBoxFlat" id="panel_style"]
+content_margin_left = 16.0
+content_margin_top = 14.0
+content_margin_right = 16.0
+content_margin_bottom = 14.0
+bg_color = Color(0.055, 0.055, 0.05, 0.96)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.6, 0.58, 0.52, 0.28)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="detail_panel_style"]
+content_margin_left = 18.0
+content_margin_top = 14.0
+content_margin_right = 18.0
+content_margin_bottom = 14.0
+bg_color = Color(0.065, 0.065, 0.06, 0.97)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.62, 0.6, 0.54, 0.34)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[node name="MedicalStationPanel" type="Control"]
+visible = false
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 0
+theme = ExtResource("2_theme")
+script = ExtResource("1_script")
+
+[node name="Dimmer" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0, 0, 0, 0.52)
+
+[node name="Window" type="PanelContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 36.0
+offset_top = 28.0
+offset_right = -36.0
+offset_bottom = -28.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_styles/panel = SubResource("panel_style")
+
+[node name="Margin" type="MarginContainer" parent="Window"]
+layout_mode = 2
+theme_override_constants/margin_left = 6
+theme_override_constants/margin_top = 0
+theme_override_constants/margin_right = 6
+theme_override_constants/margin_bottom = 0
+
+[node name="Content" type="VBoxContainer" parent="Window/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Header" type="HBoxContainer" parent="Window/Margin/Content"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="Title" type="Label" parent="Window/Margin/Content/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_fonts/font = ExtResource("font_medium")
+theme_override_font_sizes/font_size = 30
+text = "基地医疗台"
+
+[node name="StationTag" type="Label" parent="Window/Margin/Content/Header"]
+layout_mode = 2
+size_flags_vertical = 4
+theme_override_colors/font_color = Color(0.85, 0.84, 0.8, 1)
+theme_override_font_sizes/font_size = 19
+text = "开发版开放 · 即时完成 · 不占仓库承重"
+
+[node name="CloseButton" type="Button" parent="Window/Margin/Content/Header"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(136, 44)
+layout_mode = 2
+text = "关闭 (Esc)"
+
+[node name="MaterialsSummaryLabel" type="Label" parent="Window/Margin/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_outline_color = Color(0.04, 0.035, 0.03, 0.74)
+theme_override_constants/outline_size = 4
+theme_override_font_sizes/font_size = 20
+text = "材料读取中..."
+autowrap_mode = 3
+
+[node name="Body" type="HBoxContainer" parent="Window/Margin/Content"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 22
+
+[node name="LeftPanel" type="PanelContainer" parent="Window/Margin/Content/Body"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_stretch_ratio = 1.08
+theme_override_styles/panel = SubResource("panel_style")
+
+[node name="LeftBox" type="VBoxContainer" parent="Window/Margin/Content/Body/LeftPanel"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="ListHeader" type="Label" parent="Window/Margin/Content/Body/LeftPanel/LeftBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_fonts/font = ExtResource("font_medium")
+theme_override_font_sizes/font_size = 22
+text = "血针制作列表"
+
+[node name="RecipeScroll" type="ScrollContainer" parent="Window/Margin/Content/Body/LeftPanel/LeftBox"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="RecipeList" type="VBoxContainer" parent="Window/Margin/Content/Body/LeftPanel/LeftBox/RecipeScroll"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 8
+
+[node name="EmptyListLabel" type="Label" parent="Window/Margin/Content/Body/LeftPanel/LeftBox"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_colors/font_color = Color(0.95, 0.72, 0.62, 1)
+theme_override_font_sizes/font_size = 20
+text = "医疗制作数据不可用"
+autowrap_mode = 3
+
+[node name="ListHintLabel" type="Label" parent="Window/Margin/Content/Body/LeftPanel/LeftBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.8, 0.79, 0.75, 1)
+theme_override_font_sizes/font_size = 18
+text = "鼠标点击，或方向键聚焦后按 Enter 选择；材料不足也可查看详情。"
+autowrap_mode = 3
+
+[node name="RightPanel" type="PanelContainer" parent="Window/Margin/Content/Body"]
+custom_minimum_size = Vector2(560, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_styles/panel = SubResource("detail_panel_style")
+
+[node name="DetailScroll" type="ScrollContainer" parent="Window/Margin/Content/Body/RightPanel"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="DetailBox" type="VBoxContainer" parent="Window/Margin/Content/Body/RightPanel/DetailScroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 8
+
+[node name="DetailTopBar" type="HBoxContainer" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="DetailIcon" type="TextureRect" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox/DetailTopBar"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(56, 56)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+expand_mode = 1
+stretch_mode = 5
+
+[node name="DetailIconPlaceholder" type="Label" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox/DetailTopBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(92, 0)
+layout_mode = 2
+size_flags_vertical = 4
+theme_override_colors/font_color = Color(0.88, 0.87, 0.83, 1)
+theme_override_font_sizes/font_size = 18
+text = "[消耗品]"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="DetailTitleBox" type="VBoxContainer" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox/DetailTopBar"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 2
+
+[node name="DetailNameLabel" type="Label" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox/DetailTopBar/DetailTitleBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_fonts/font = ExtResource("font_medium")
+theme_override_font_sizes/font_size = 26
+text = "小型血针"
+autowrap_mode = 3
+
+[node name="WarehouseStockLabel" type="Label" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox/DetailTopBar/DetailTitleBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 19
+text = "当前仓库库存：0 支（不计入仓库承重）"
+
+[node name="UsageLabel" type="Label" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.92, 0.91, 0.88, 1)
+theme_override_font_sizes/font_size = 19
+autowrap_mode = 3
+
+[node name="EffectLabel" type="Label" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_fonts/font = ExtResource("font_medium")
+theme_override_font_sizes/font_size = 21
+text = "恢复 HP：0    冷却：0 逻辑时间"
+
+[node name="CooldownNoteLabel" type="Label" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.85, 0.84, 0.8, 1)
+theme_override_font_sizes/font_size = 18
+autowrap_mode = 3
+
+[node name="MaterialsTitle" type="Label" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox"]
+layout_mode = 2
+theme_override_fonts/font = ExtResource("font_medium")
+theme_override_font_sizes/font_size = 20
+text = "制作所需材料"
+
+[node name="MaterialColumns" type="HBoxContainer" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="HName" type="Label" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox/MaterialColumns"]
+custom_minimum_size = Vector2(110, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_stretch_ratio = 1.4
+theme_override_colors/font_color = Color(0.82, 0.81, 0.77, 1)
+theme_override_font_sizes/font_size = 17
+text = "材料"
+
+[node name="HUnit" type="Label" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox/MaterialColumns"]
+custom_minimum_size = Vector2(72, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.82, 0.81, 0.77, 1)
+theme_override_font_sizes/font_size = 17
+text = "单份"
+horizontal_alignment = 2
+
+[node name="HOwned" type="Label" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox/MaterialColumns"]
+custom_minimum_size = Vector2(104, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_stretch_ratio = 1.2
+theme_override_colors/font_color = Color(0.82, 0.81, 0.77, 1)
+theme_override_font_sizes/font_size = 17
+text = "拥有"
+horizontal_alignment = 2
+
+[node name="HTotal" type="Label" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox/MaterialColumns"]
+custom_minimum_size = Vector2(120, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_stretch_ratio = 1.4
+theme_override_colors/font_color = Color(0.82, 0.81, 0.77, 1)
+theme_override_font_sizes/font_size = 17
+text = "本次需求"
+horizontal_alignment = 2
+
+[node name="HMissing" type="Label" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox/MaterialColumns"]
+custom_minimum_size = Vector2(96, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_stretch_ratio = 1.2
+theme_override_colors/font_color = Color(0.82, 0.81, 0.77, 1)
+theme_override_font_sizes/font_size = 17
+text = "缺少"
+horizontal_alignment = 2
+
+[node name="MaterialsBox" type="VBoxContainer" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="MaxAndStockBar" type="HBoxContainer" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="MaxLabel" type="Label" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox/MaxAndStockBar"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_fonts/font = ExtResource("font_medium")
+theme_override_font_sizes/font_size = 20
+text = "最多可制作：0 支"
+
+[node name="ProduceLabel" type="Label" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox/MaxAndStockBar"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 19
+text = "本次计划产出：1 支"
+horizontal_alignment = 2
+
+[node name="QuantityBar" type="HBoxContainer" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="MinusButton" type="Button" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox/QuantityBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(48, 46)
+layout_mode = 2
+text = "-"
+
+[node name="QuantitySpin" type="SpinBox" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox/QuantityBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(136, 46)
+layout_mode = 2
+min_value = 0.0
+max_value = 9007199254740991.0
+step = 1.0
+value = 1.0
+update_on_text_changed = true
+
+[node name="PlusButton" type="Button" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox/QuantityBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(48, 46)
+layout_mode = 2
+text = "+"
+
+[node name="MaxButton" type="Button" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox/QuantityBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(88, 46)
+layout_mode = 2
+text = "最大"
+
+[node name="CraftButton" type="Button" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 52)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 22
+text = "制作"
+disabled = true
+
+[node name="WarehouseHintLabel" type="Label" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.86, 0.85, 0.81, 1)
+theme_override_font_sizes/font_size = 18
+text = "制作完成后成品直接存入基地仓库，不进入背包、不自动装备到快捷槽；不消耗魂。"
+autowrap_mode = 3
+
+[node name="FeedbackLabel" type="Label" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 58)
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+autowrap_mode = 3

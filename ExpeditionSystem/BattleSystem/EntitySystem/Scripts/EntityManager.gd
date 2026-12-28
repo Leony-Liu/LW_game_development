@@ -170,6 +170,36 @@ func _advance_resource_regeneration(
 	if restored_amount > 0.0:
 		attributes.get_attribute(resource_name).add_base(restored_amount)
 
+
+# 只读预计算玩家实际可恢复 HP：满血、死亡或非有限输入返回 0，不修改属性。
+func preview_player_heal(heal_amount: float) -> float:
+	if not is_instance_valid(player_entity) or player_entity.attribute_set == null:
+		return 0.0
+	var attributes := player_entity.attribute_set
+	var hp_attr := attributes.get_attribute("hp")
+	if hp_attr == null or attributes.get_attribute("max_hp") == null:
+		return 0.0
+	var current_hp := hp_attr.get_value()
+	var max_hp := attributes.get_value("max_hp")
+	if not is_finite(heal_amount) or not is_finite(current_hp) or not is_finite(max_hp):
+		return 0.0
+	if heal_amount <= 0.0 or current_hp <= 0.0 or max_hp <= 0.0 or current_hp >= max_hp:
+		return 0.0
+	var actual := minf(max_hp, current_hp + heal_amount) - current_hp
+	if not is_finite(actual) or actual <= 0.0:
+		return 0.0
+	return actual
+
+
+# 按上限截断对玩家 hp 属性执行 add_base 治疗并返回真实恢复量；不发伤害或死亡信号。
+func apply_player_heal(heal_amount: float) -> float:
+	var actual := preview_player_heal(heal_amount)
+	if actual <= 0.0:
+		return 0.0
+	var hp_attr := player_entity.attribute_set.get_attribute("hp")
+	hp_attr.add_base(actual)
+	return actual
+
 #endregion
 
 

@@ -6,7 +6,9 @@ const Manager = preload("res://PlayerLoadoutSystem/player_loadout_manager.gd")
 const Storage = preload("res://Scripts/SaveManager.gd")
 const Profile = preload("res://PlayerLoadoutSystem/player_profile.gd")
 const Contracts = preload("res://PlayerLoadoutSystem/warehouse_contracts.gd")
+const ConsumableContracts = preload("res://PlayerLoadoutSystem/consumable_contracts.gd")
 const Calculator = preload("res://PlayerLoadoutSystem/warehouse_calculator.gd")
+const ConsumableCalc = preload("res://PlayerLoadoutSystem/consumable_calculator.gd")
 const CONFIG = preload("res://Scripts/NewGame.tres")
 
 const SHIELD := &"core:loot/iron_bound_shield"
@@ -15,6 +17,11 @@ const GOBLET := &"core:loot/wooden_goblet"
 const BOWL := &"core:loot/wooden_bowl"
 const WOOD := &"core:material/wood"
 const IRON := &"core:material/iron"
+const SMALL := &"core:consumable/small_syringe"
+const MEDIUM := &"core:consumable/medium_syringe"
+const STEEL := &"core:material/steel"
+const LEATHER := &"core:material/leather"
+const CLOTH := &"core:material/cloth"
 
 var _checks := 0
 var _failures := 0
@@ -24,6 +31,7 @@ var _slot := ""
 var _path := ""
 var _loot_defs := {}
 var _material_defs := {}
+var _consumable_defs := {}
 var _base: Node3D
 var _base_script: GDScript
 
@@ -55,17 +63,23 @@ func _run() -> void:
 		_loot_defs[id] = catalog.get_loot(id)
 	for id in catalog.get_material_ids():
 		_material_defs[id] = catalog.get_material(id)
+	for id in catalog.get_consumable_ids():
+		_consumable_defs[id] = catalog.get_consumable(id)
 	_test_calculator()
+	_test_consumable_calculator()
 	_storage = Storage.new()
 	root.add_child(_storage)
 	_player = Manager.new(_storage, root.get_node("AllCardData").get_cards(),
 		root.get_node("AllWeaponData").get_weapons(), _loot_defs, _material_defs,
-		CONFIG.initial_warehouse_limit_grams)
+		CONFIG.initial_warehouse_limit_grams, _consumable_defs, _mc_base_recipes())
 	_player._slot_id = _slot
 	if _player.open_profile(CONFIG):
 		_test_dismantle_lifecycle()
 		_test_persistence_and_migration()
+		_test_consumable_migration_and_bad_saves()
 		await _test_base_scene()
+		await _test_base_consumable_ui()
+		await _test_medical_station_ui()
 	else:
 		_check(false, "初始化隔离玩家档")
 	_cleanup()
@@ -101,7 +115,7 @@ func _test_calculator() -> void:
 func _test_dismantle_lifecycle() -> void:
 	var first := _player.get_warehouse_snapshot()
 	_check(first != null and first.items.is_empty() and first.limit_grams == 10000 and first.revision > 0, "新档空仓库与初始承重")
-	_check(_player._module.get_schema_version(&"PROFILE") == 2, "模块 schema 为 v2")
+	_check(_player._module.get_schema_version(&"PROFILE") == 3, "模块 schema 为 v3")
 	_seed_warehouse({SHIELD: 4, HAMMER: 3, BOWL: 1}, 10000)
 	var before_text := FileAccess.get_file_as_string(_path)
 	var snap := _player.get_warehouse_snapshot()
@@ -135,7 +149,7 @@ func _test_dismantle_lifecycle() -> void:
 	custom_cfg.initial_weapon_id = CONFIG.initial_weapon_id
 	custom_cfg.initial_warehouse_limit_grams = 7777
 	_storage.unload_current_save()
-	_check(_player.open_profile(custom_cfg) and _player.get_warehouse_snapshot().limit_grams == 10000, "v2 容量不被 NewGameConfig 重置")
+	_check(_player.open_profile(custom_cfg) and _player.get_warehouse_snapshot().limit_grams == 10000, "已保存容量不被 NewGameConfig 重置")
 
 	# 溢出拒绝：材料余额上限与库存重量上限。
 	_check(_seed_warehouse({SHIELD: 1}, 10000, {WOOD: Profile.MAX_COUNT - 1}), "准备材料溢出样本")
@@ -183,6 +197,9 @@ func _test_persistence_and_migration() -> void:
 	legacy_module["schema_version"] = 1
 	legacy_module.erase("warehouse_loot")
 	legacy_module.erase("warehouse_limit_grams")
+	legacy_module.erase("warehouse_consumables")
+	legacy_module.erase("backpack_consumables")
+	legacy_module.erase("quick_slots")
 	envelope.modules_data["player_profile"] = legacy_module
 	_storage.unload_current_save()
 	var legacy_text := JSON.stringify(envelope)
@@ -190,11 +207,16 @@ func _test_persistence_and_migration() -> void:
 	_check(_player.open_profile(CONFIG), "v1 档案可加载迁移")
 	var migrated := _player.get_warehouse_snapshot()
 	_check(migrated.items.is_empty() and migrated.limit_grams == CONFIG.initial_warehouse_limit_grams, "v1 补空库存与批准容量")
+	_check(_consumables_empty(_player.get_consumable_snapshot()), "v1 迁移不补发赠品且消耗品为空")
 	_check(_balance(migrated, IRON) == 7 and migrated.revision > 0, "v1 保留原武器材料字段")
 	_check(FileAccess.get_file_as_string(_path) == legacy_text, "v1 迁移后不立即写盘")
 	_check(_storage.save_game(), "迁移后正常保存")
 	var upgraded: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(_path)).modules_data.player_profile
-	_check(upgraded.schema_version == 2 and upgraded.has("warehouse_loot") and upgraded.warehouse_limit_grams == 10000, "正常保存写入 v2")
+	_check(
+		upgraded.schema_version == 3 and upgraded.has("warehouse_loot") and upgraded.warehouse_limit_grams == 10000
+		and upgraded.has("warehouse_consumables") and upgraded.has("backpack_consumables") and upgraded.has("quick_slots"),
+		"正常保存写入 v3"
+	)
 
 	# 构造坏样本并确认原文件字节与内存均不被覆盖。
 	_storage.unload_current_save()
@@ -511,3 +533,1390 @@ func _cleanup() -> void:
 			DirAccess.remove_absolute(_path + suffix)
 		elif DirAccess.dir_exists_absolute(_path + suffix):
 			DirAccess.remove_absolute(_path + suffix)
+
+func _consumables_empty(snapshot) -> bool:
+	if snapshot == null or snapshot.warehouse_items.size() != 0 or snapshot.backpack_unequipped_items.size() != 0:
+		return false
+	return snapshot.slots.size() == 4 and snapshot.total_carried_count == 0 and _slots_all_empty(snapshot.slots)
+
+func _slots_all_empty(slots: Array) -> bool:
+	for slot_id in slots:
+		if String(slot_id) != "":
+			return false
+	return true
+
+# 纯消耗品计算组件：原始校验、快照隔离、赠品与 MAX_COUNT 堆叠溢出。
+func _test_consumable_calculator() -> void:
+	var calc := ConsumableCalc.new(_consumable_defs)
+	_check(calc.validate_raw_map({String(SMALL): 2}) and calc.validate_raw_map({String(SMALL): 2.0}), "原始数量接受 int 与整数值 JSON 数")
+	_check(not calc.validate_raw_map({SMALL: 1, MEDIUM: 0}), "原始字典含零件数项整体拒绝")
+	_check(not calc.validate_raw_map({String(SMALL): 2.5}) and not calc.validate_raw_map({String(SMALL): 0}), "原始字典拒绝小数与零件数")
+	_check(calc.validate_raw_slots([String(SMALL), "", "", ""]) and calc.validate_raw_slots(["", "", "", ""]), "原始槽位合法通过")
+	_check(not calc.validate_raw_slots(["", ""]) and not calc.validate_raw_slots(["", "", "", "", ""]), "原始槽位拒绝非四长度")
+	_check(calc.validate_gift({}) and calc.validate_gift({String(SMALL): 2}) and not calc.validate_gift({String(SMALL): 0}), "赠品配置校验规则正确")
+
+	var profile := Profile.new()
+	profile.warehouse_limit_grams = 10000
+	profile.warehouse_consumables[SMALL] = 3
+	profile.backpack_consumables[SMALL] = 1
+	profile.quick_slots[0] = SMALL
+	_check(profile.validate() and calc.validate_profile(profile), "纯模型与引用双层校验均通过")
+	profile.warehouse_consumables[&"core:consumable/nope"] = 1
+	_check(profile.validate() and not calc.validate_profile(profile), "未知 ID 由定义引用层拦截")
+	profile.warehouse_consumables.erase(&"core:consumable/nope")
+	var snap = calc.build_snapshot(profile, 7)
+	snap.warehouse_items[0].quantity = 99
+	snap.slots[0] = &""
+	var snap_again = calc.build_snapshot(profile, 7)
+	_check(snap_again.warehouse_items[0].quantity == 3 and snap_again.slots[0] == SMALL and profile.quick_slots[0] == SMALL, "快照深拷贝不影响模型与后续快照")
+	_check(snap_again.slot_views.size() == 4 and snap_again.slot_views[1] == null and snap_again.get_slot_view(3) == null and snap_again.get_slot_view(9) == null, "slot_views 固定四槽且空槽越界安全返回 null")
+	_check(snap_again.get_slot_view(0) != null and snap_again.get_slot_view(0).heal_amount == 15 and snap_again.get_slot_view(0).cooldown_duration == 20 and snap_again.warehouse_items[0].heal_amount == 15 and snap_again.warehouse_items[0].cooldown_duration == 20, "槽视图与列表视图携带治疗量与冷却时长")
+
+	profile.backpack_consumables[SMALL] = 1
+	profile.warehouse_consumables[SMALL] = Profile.MAX_COUNT
+	_check(calc.apply_deposit(profile, {SMALL: 1}) != "" and profile.warehouse_consumables[SMALL] == Profile.MAX_COUNT and profile.backpack_consumables[SMALL] == 1, "仓库堆叠满 MAX_COUNT 时存回拒绝且不部分写入")
+	profile.warehouse_consumables[SMALL] = Profile.MAX_COUNT - 1
+	profile.backpack_consumables[SMALL] = 2
+	_check(calc.apply_deposit(profile, {SMALL: 2}) != "" and profile.warehouse_consumables[SMALL] == Profile.MAX_COUNT - 1 and profile.backpack_consumables[SMALL] == 2, "存回跨 MAX_COUNT 溢出拒绝且候选不变")
+
+# 验收 3、12：v1/v2 迁移到 v3 不补赠品、资产完整；.bak 旧版本恢复；35+ 种坏档拒绝且不覆盖。
+func _test_consumable_migration_and_bad_saves() -> void:
+	_check(_seed_warehouse({SHIELD: 2, HAMMER: 1}, 7777, {IRON: 11}, 42), "准备迁移资产基线")
+	var seeded: Profile = _player._module.current.clone()
+	seeded.prototype_gold = 9
+	_check(_player._commit(seeded), "写入基线 prototype_gold")
+	var weapon_before: Dictionary = _player.get_weapon_snapshot().to_dictionary()
+	var source_json: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(_path))
+
+	# v2 -> v3 迁移：保留自定义承重 7777 与全部资产，消耗品为空。
+	var v2_env: Dictionary = source_json.duplicate(true)
+	var v2_p: Dictionary = v2_env.modules_data.player_profile
+	v2_p["schema_version"] = 2
+	v2_p.erase("warehouse_consumables")
+	v2_p.erase("backpack_consumables")
+	v2_p.erase("quick_slots")
+	_storage.unload_current_save()
+	var v2_text := JSON.stringify(v2_env)
+	_write(v2_text)
+	_check(_player.open_profile(CONFIG), "合法 v2 存档可加载迁移")
+	var ws_v2 = _player.get_warehouse_snapshot()
+	_check(
+		ws_v2 != null and ws_v2.limit_grams == 7777 and ws_v2.total_weight_grams == 3150 and _balance(ws_v2, IRON) == 11 and ws_v2.soul == 42
+		and _find_item_quantity(ws_v2, SHIELD) == 2 and _find_item_quantity(ws_v2, HAMMER) == 1 and _player.get_material_balances().get("gold", 0) == 9,
+		"v2 迁移保留仓库战利品、上限、材料、魂与黄金"
+	)
+	_check(_player.get_weapon_snapshot() != null and _player.get_weapon_snapshot().to_dictionary() == weapon_before, "v2 迁移保留武器与牌组 UID")
+	_check(_consumables_empty(_player.get_consumable_snapshot()), "v2 迁移后消耗品库存背包与快捷槽为空且无赠品")
+	_check(FileAccess.get_file_as_string(_path) == v2_text, "v2 迁移后不立即改写文件")
+	_check(_player.save_with_expedition_marker(false), "v2 迁移后正常提交写盘")
+	var upgraded: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(_path)).modules_data.player_profile
+	_check(upgraded.schema_version == 3 and upgraded.warehouse_consumables.is_empty() and upgraded.quick_slots == ["", "", "", ""], "正常提交写入 v3 且通过写后回读")
+	_check(FileAccess.get_file_as_string(_path + ".bak") == v2_text, "提交后 .bak 保存上一版 v2 原文")
+
+	# 从仍为 v2 的 .bak 备份恢复，同样走迁移且不补赠品。
+	_storage.unload_current_save()
+	_check(DirAccess.remove_absolute(_path) == OK and _player.open_profile(CONFIG), "主档缺失从 v2 .bak 备份恢复")
+	_check(_player.get_warehouse_snapshot().limit_grams == 7777 and _consumables_empty(_player.get_consumable_snapshot()), "v2 备份恢复资产保留且无赠品")
+
+	# 纯 v1 -> v3 迁移：补空战利品与批准容量，不补赠品，原其余字段完整。
+	var v1_env: Dictionary = source_json.duplicate(true)
+	var v1_p: Dictionary = v1_env.modules_data.player_profile
+	v1_p["schema_version"] = 1
+	v1_p.erase("warehouse_loot")
+	v1_p.erase("warehouse_limit_grams")
+	v1_p.erase("warehouse_consumables")
+	v1_p.erase("backpack_consumables")
+	v1_p.erase("quick_slots")
+	_storage.unload_current_save()
+	var v1_text := JSON.stringify(v1_env)
+	_write(v1_text)
+	_check(_player.open_profile(CONFIG), "合法 v1 存档迁移到 v3 可读")
+	var ws_v1 = _player.get_warehouse_snapshot()
+	_check(
+		ws_v1 != null and ws_v1.items.is_empty() and ws_v1.limit_grams == CONFIG.initial_warehouse_limit_grams
+		and _balance(ws_v1, IRON) == 11 and ws_v1.soul == 42 and _player.get_material_balances().get("gold", 0) == 9,
+		"v1 迁移保留材料、魂、黄金并补批准仓库容量"
+	)
+	_check(_player.get_weapon_snapshot() != null and _player.get_weapon_snapshot().to_dictionary() == weapon_before, "v1 迁移保留武器牌组")
+	_check(_consumables_empty(_player.get_consumable_snapshot()) and FileAccess.get_file_as_string(_path) == v1_text, "v1 迁移消耗品为空、无赠品且不立即写盘")
+	_check(_storage.save_game(), "v1 迁移后正常保存升级 v3")
+	_check(_reload(), "迁移写盘后重载 v3 成功")
+	_check(_consumables_empty(_player.get_consumable_snapshot()) and _player.get_material_balances().get("gold", 0) == 9, "迁移写盘重载仍不补赠品且资产完整")
+
+	var valid_text := FileAccess.get_file_as_string(_path)
+	var current_ref = _player._module.current
+	var bad_kinds := [
+		"future_99", "version_0", "version_neg",
+		"v1_with_v3_only", "v2_missing_loot",
+		"v2_only_wh_cons", "v2_only_bp_cons", "v2_only_slots", "v2_all_v3",
+		"v3_missing_wh_cons", "v3_missing_bp_cons", "v3_missing_slots",
+		"wh_cons_unknown", "wh_cons_loot_id", "bp_cons_material_id",
+		"wh_cons_zero", "wh_cons_neg", "wh_cons_float", "bp_cons_str_num", "wh_cons_over_max",
+		"wh_cons_not_dict", "bp_cons_not_dict",
+		"slots_not_array", "slots_len_3", "slots_len_5", "slots_num_elem", "slots_unknown_id", "slots_loot_id",
+		"over_capacity_9", "over_capacity_12", "schema_string",
+	]
+	var small_str := String(SMALL)
+	for kind in bad_kinds:
+		var env: Dictionary = JSON.parse_string(valid_text)
+		var p: Dictionary = env.modules_data.player_profile
+		match kind:
+			"future_99": p.schema_version = 99
+			"version_0": p.schema_version = 0
+			"version_neg": p.schema_version = -1
+			"schema_string": p.schema_version = "3"
+			"v1_with_v3_only":
+				p.schema_version = 1
+				p.erase("warehouse_loot")
+				p.erase("warehouse_limit_grams")
+			"v2_missing_loot":
+				p.schema_version = 2
+				p.erase("warehouse_loot")
+				p.erase("warehouse_limit_grams")
+				_erase_v3_fields(p)
+			"v2_all_v3": p.schema_version = 2
+			"v2_only_wh_cons", "v2_only_bp_cons", "v2_only_slots":
+				p.schema_version = 2
+				if kind != "v2_only_wh_cons":
+					p.erase("warehouse_consumables")
+				if kind != "v2_only_bp_cons":
+					p.erase("backpack_consumables")
+				if kind != "v2_only_slots":
+					p.erase("quick_slots")
+			"v3_missing_wh_cons": p.erase("warehouse_consumables")
+			"v3_missing_bp_cons": p.erase("backpack_consumables")
+			"v3_missing_slots": p.erase("quick_slots")
+			"wh_cons_unknown": p.warehouse_consumables = {"core:consumable/nope": 1}
+			"wh_cons_loot_id": p.warehouse_consumables = {String(SHIELD): 1}
+			"bp_cons_material_id": p.backpack_consumables = {"core:material/iron": 1}
+			"wh_cons_zero": p.warehouse_consumables = {small_str: 0}
+			"wh_cons_neg": p.warehouse_consumables = {small_str: -1}
+			"wh_cons_float": p.warehouse_consumables = {small_str: 1.5}
+			"bp_cons_str_num": p.backpack_consumables = {small_str: "2"}
+			"wh_cons_over_max": p.warehouse_consumables = {small_str: Profile.MAX_COUNT + 1}
+			"wh_cons_not_dict": p.warehouse_consumables = [1]
+			"bp_cons_not_dict": p.backpack_consumables = "bad"
+			"slots_not_array": p.quick_slots = "x"
+			"slots_len_3": p.quick_slots = ["", "", ""]
+			"slots_len_5": p.quick_slots = ["", "", "", "", ""]
+			"slots_num_elem": p.quick_slots = [0, "", "", ""]
+			"slots_unknown_id": p.quick_slots = ["core:consumable/nope", "", "", ""]
+			"slots_loot_id": p.quick_slots = [String(SHIELD), "", "", ""]
+			"over_capacity_9":
+				p.backpack_consumables = {small_str: 8}
+				p.quick_slots = [small_str, "", "", ""]
+			"over_capacity_12":
+				p.backpack_consumables = {small_str: 8}
+				p.quick_slots = [small_str, small_str, small_str, small_str]
+		var text := JSON.stringify(env)
+		_write(text)
+		_check(not _storage.load_slot(_slot), "拒绝非法 v3/混合版本存档 " + kind)
+		_check(FileAccess.get_file_as_string(_path) == text and _player._module.current == current_ref, "拒绝后保留原文件与当前内存 " + kind)
+
+	# 边界恰好 8（含槽内 3 件）合法可加载。
+	var exact_env: Dictionary = JSON.parse_string(valid_text)
+	var exact_p: Dictionary = exact_env.modules_data.player_profile
+	exact_p.backpack_consumables = {small_str: 5}
+	exact_p.quick_slots = [String(MEDIUM), String(MEDIUM), String(MEDIUM), ""]
+	exact_p.warehouse_consumables = {String(MEDIUM): 12}
+	_write(JSON.stringify(exact_env))
+	_check(_storage.load_slot(_slot), "含槽恰好 8 件的合法 v3 存档可加载")
+	var exact_snap = _player.get_consumable_snapshot()
+	_check(
+		exact_snap != null and exact_snap.total_carried_count == 8 and exact_snap.get_backpack_total(SMALL) == 5
+		and exact_snap.get_warehouse_quantity(MEDIUM) == 12 and exact_snap.slots[2] == MEDIUM,
+		"含槽合法 v3 还原数量与槽位一致"
+	)
+
+	_write(valid_text)
+	_check(_reload() and not _player.was_expedition_active(), "恢复有效 v3 档案供后续 Base 场景测试")
+
+func _erase_v3_fields(p: Dictionary) -> void:
+	p.erase("warehouse_consumables")
+	p.erase("backpack_consumables")
+	p.erase("quick_slots")
+
+const LARGE := &"core:consumable/large_syringe"
+
+var _ui_storage: Storage
+var _ui_mgr: Manager
+var _ui_slot := ""
+var _ui_path := ""
+var _ui_base: Node3D
+var _ui_native_headless_started := false
+
+# 真实键盘 InputEventKey 路由到 Viewport（与远征端到端测试相同方式）。
+func _press_real_key(key: Key) -> void:
+	for down in [true, false]:
+		var event := InputEventKey.new()
+		event.device = 16
+		event.keycode = key
+		event.physical_keycode = key
+		event.pressed = down
+		root.push_input(event, true)
+
+# 真实鼠标事件序列驱动的 Viewport 原生拖放；返回过程中是否进入引擎拖拽状态。
+func _native_mouse_drag(from_node: Control, to_pos: Vector2) -> bool:
+	var start_pos: Vector2 = from_node.get_global_rect().get_center()
+	var press := InputEventMouseButton.new()
+	press.device = 16
+	press.position = start_pos
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	press.button_mask = MOUSE_BUTTON_MASK_LEFT
+	root.push_input(press, true)
+	var started := false
+	for target in [start_pos + Vector2(40, 0), start_pos.lerp(to_pos, 0.6), to_pos]:
+		var motion := InputEventMouseMotion.new()
+		motion.device = 16
+		motion.position = target
+		motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+		motion.relative = target - start_pos
+		root.push_input(motion, true)
+		if root.gui_is_dragging():
+			started = true
+	var release := InputEventMouseButton.new()
+	release.device = 16
+	release.position = to_pos
+	release.button_index = MOUSE_BUTTON_LEFT
+	release.pressed = false
+	release.button_mask = 0
+	root.push_input(release, true)
+	return started
+
+func _find_consumable_row(container: Node, id: StringName) -> Control:
+	if container == null:
+		return null
+	for child in container.get_children():
+		if child.has_meta("consumable_id") and StringName(child.get_meta("consumable_id")) == id:
+			return child
+	return null
+
+func _count_meta_rows(container: Node) -> int:
+	var count := 0
+	if container == null:
+		return -1
+	for child in container.get_children():
+		if child.has_meta("consumable_id"):
+			count += 1
+	return count
+
+func _ui_snapshot():
+	return _ui_mgr.get_consumable_snapshot() if _ui_mgr != null else null
+
+func _ui_seed_consumables(wh: Dictionary, bp: Dictionary, slots: Array) -> bool:
+	var candidate: Profile = _ui_mgr._module.current.clone()
+	if candidate == null:
+		return false
+	candidate.warehouse_consumables.clear()
+	for key in wh:
+		candidate.warehouse_consumables[StringName(key)] = int(wh[key])
+	candidate.backpack_consumables.clear()
+	for key in bp:
+		candidate.backpack_consumables[StringName(key)] = int(bp[key])
+	candidate.quick_slots = [&"", &"", &"", &""]
+	for i in mini(slots.size(), 4):
+		candidate.quick_slots[i] = StringName(slots[i])
+	candidate.expedition_was_active = false
+	return _ui_mgr._commit(candidate)
+
+func _ui_reload() -> bool:
+	_ui_storage.unload_current_save()
+	return _ui_mgr.open_profile(CONFIG)
+
+func _ui_block_write() -> void:
+	_check(DirAccess.make_dir_absolute(_ui_path + ".tmp") == OK, "消耗品 UI 模拟写盘失败")
+
+func _ui_unblock_write() -> void:
+	if DirAccess.dir_exists_absolute(_ui_path + ".tmp"):
+		_check(DirAccess.remove_absolute(_ui_path + ".tmp") == OK, "恢复消耗品 UI 临时路径")
+
+func _ui_open_warehouse(area: Area3D) -> void:
+	_base = _ui_base
+	if _ui_base.get("_modal") != _base_script.Modal.NONE:
+		await _ui_close_via_esc()
+	await _move_player_to(area)
+	_press_real_key(KEY_F)
+	await process_frame
+	await process_frame
+
+func _ui_open_menu() -> void:
+	if _ui_base.get("_modal") != _base_script.Modal.NONE:
+		await _ui_close_via_esc()
+	_press_real_key(KEY_TAB)
+	await process_frame
+	await process_frame
+
+func _ui_close_via_esc() -> void:
+	_press_real_key(KEY_ESCAPE)
+	await process_frame
+	await process_frame
+
+func _ui_slot_names(menu: Node) -> Array[String]:
+	var result: Array[String] = []
+	for node_name in ["%Slot1", "%Slot2", "%Slot3", "%Slot4"]:
+		result.append(String(menu.get_node(node_name).get_node("%SlotNameLabel").text))
+	return result
+
+# 主入口：在真实 Base.tscn 与独立 SaveManager/Manager 上完成全部消耗品 UI 验收。
+func _test_base_consumable_ui() -> void:
+	var entry := root.get_node("PlayerLoadoutSystem")
+	var original_manager = entry._manager
+	var saved_base := _base
+	_ui_storage = Storage.new()
+	root.add_child(_ui_storage)
+	_ui_slot = "consumable_ui_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()]
+	_ui_path = Storage.SAVE_DIR + _ui_slot + ".json"
+	var slot_free := true
+	for suffix in ["", ".tmp", ".bak"]:
+		if FileAccess.file_exists(_ui_path + suffix):
+			slot_free = false
+	_check(slot_free, "消耗品 UI 独占槽未被占用")
+	var catalog := root.get_node("ContentCatalog")
+	var loot_defs := {}
+	for id in catalog.get_loot_ids():
+		loot_defs[id] = catalog.get_loot(id)
+	var material_defs := {}
+	for id in catalog.get_material_ids():
+		material_defs[id] = catalog.get_material(id)
+	var consumable_defs := {}
+	for id in catalog.get_consumable_ids():
+		consumable_defs[id] = catalog.get_consumable(id)
+	_ui_mgr = Manager.new(
+		_ui_storage, root.get_node("AllCardData").get_cards(), root.get_node("AllWeaponData").get_weapons(),
+		loot_defs, material_defs, CONFIG.initial_warehouse_limit_grams, consumable_defs, _mc_base_recipes()
+	)
+	_ui_mgr._slot_id = _ui_slot
+	var opened_new: bool = _ui_mgr.open_profile(CONFIG)
+	_check(opened_new and _ui_snapshot().get_warehouse_quantity(SMALL) == 2, "隔离新档初始获得两支小型血针")
+
+	entry._manager = _ui_mgr
+	_base_script = load("res://BaseSystem/Scripts/Base.gd")
+	var packed := load("res://BaseSystem/Base.tscn") as PackedScene
+	_ui_base = packed.instantiate()
+	root.add_child(_ui_base)
+	current_scene = _ui_base
+	_base = _ui_base
+	await process_frame
+	await process_frame
+	var ui: CanvasLayer = _ui_base.get("base_ui")
+	_check(ui.validate_configuration() and ui.get_node("%WarehousePanel").validate_configuration() and ui.get_node("%PlayerMenu").validate_configuration(), "消耗品 UI 场景配置完整")
+
+	await _ui_phase_gift_and_modal(ui)
+	await _ui_phase_warehouse_capacity(ui)
+	await _ui_phase_menu_journey_and_slots(ui)
+	await _ui_phase_drag_invalid_and_rapid(ui)
+	await _ui_phase_equipped_deposit_and_failures(ui)
+	await _ui_phase_modal_navigation_and_persistence(ui)
+	await _ui_phase_null_snapshot_safety(ui)
+
+	if _ui_base != null and _ui_base.get("_modal") != _base_script.Modal.NONE:
+		_ui_base._close_modal()
+	current_scene = null
+	if _ui_base != null:
+		_ui_base.queue_free()
+		_ui_base = null
+	await process_frame
+	entry._manager = original_manager
+	_base = saved_base
+	_check(entry._manager == original_manager, "消耗品 UI 测试后恢复全局 Entry Manager")
+	if _ui_storage != null:
+		_ui_storage.unload_current_save()
+		_ui_storage.delete_save(_ui_slot)
+		_ui_storage.free()
+		_ui_storage = null
+	_ui_unblock_write()
+	for suffix in ["", ".tmp", ".bak"]:
+		if FileAccess.file_exists(_ui_path + suffix):
+			_check(DirAccess.remove_absolute(_ui_path + suffix) == OK, "清理消耗品 UI 槽文件 " + suffix)
+		_check(not FileAccess.file_exists(_ui_path + suffix), "消耗品 UI 槽无残留 " + suffix)
+
+# 验收 1、12、14 与数字键不绑定：新档两支赠品展示、占位与承重隔离。
+func _ui_phase_gift_and_modal(ui: CanvasLayer) -> void:
+	var panel: Control = ui.get_node("%WarehousePanel")
+	var area: Area3D = _ui_base.get_node("Facility/Warehouse/InteractionArea")
+	var mouse_before := Input.mouse_mode
+	await _ui_open_warehouse(area)
+	_check(_ui_base.get("_modal") == _base_script.Modal.WAREHOUSE and panel.visible, "真实 F 键打开仓库模态")
+	_check(panel.get_node("%ListHeader").text == "完整战利品（只读）" and _count_meta_rows(panel.get_node("%ItemsBox")) == 0 and panel.get_node("%EmptyLabel").visible, "仓库默认战利品分类不混入消耗品")
+	_click(panel.get_node("%ConsumableCategoryButton"))
+	await process_frame
+	await process_frame
+	_check(panel.get_node("%ConsumableSidePanel").visible and panel.get_node("%ListHeader").text.contains("仓库消耗品"), "点击切换到消耗品分类")
+	_check(panel.get_node("%ConsumableSummaryLabel").text.contains("0 / 8"), "仓库分类显示背包容量 0/8")
+	var row := _find_consumable_row(panel.get_node("%ItemsBox"), SMALL)
+	_check(_count_meta_rows(panel.get_node("%ItemsBox")) == 1 and row != null, "仓库显示一行小型血针赠品")
+	if row != null:
+		_check(row.get_node("Margin/RowLine/Info/NameLabel").text == "小型血针  ×2", "新档赠品名称与数量 2 正确显示")
+		_check(row.get_node("Margin/RowLine/Info/DetailLabel").text == "恢复 15 HP   冷却 20 逻辑时间", "赠品显示治疗效果与逻辑时间冷却且无虚假重量")
+		var ph = row.get_node_or_null("Margin/RowLine/IconPlaceholder")
+		_check(ph != null and ph.text == "[消耗品]" and row.get_node_or_null("Margin/RowLine/IconView") == null, "空图标显示白墨占位标签")
+	_check(panel.get_node("%WeightLabel").text == "仓库用量：0 / 10000 g    超重值：0 g", "战利品承重不受消耗品影响")
+	_check(String(panel.get_node("%SlotOverviewLabel").text).contains("1 空槽"), "仓库内快捷槽概览显示空槽")
+	var before_keys: int = _ui_snapshot().get_warehouse_quantity(SMALL)
+	for key in [KEY_1, KEY_2, KEY_3, KEY_4]:
+		_press_real_key(key)
+	await process_frame
+	_press_real_key(KEY_F)
+	await process_frame
+	_check(_ui_base.get("_modal") == _base_script.Modal.WAREHOUSE and _ui_snapshot().get_warehouse_quantity(SMALL) == before_keys and _ui_snapshot().total_carried_count == 0, "模态中 F 与数字 1–4 不使用道具也不改库存")
+	await _ui_close_via_esc()
+	_check(_ui_base.get("_modal") == _base_script.Modal.NONE and not panel.visible and _controls_restored() and Input.mouse_mode == mouse_before, "Esc 关闭仓库恢复移动、视角与鼠标模式")
+
+# 验收 4、5、6、11、12：取消数量不提交、单件与批量取出、8/8 与第 9 件拒绝。
+func _ui_phase_warehouse_capacity(ui: CanvasLayer) -> void:
+	var panel: Control = ui.get_node("%WarehousePanel")
+	var area: Area3D = _ui_base.get_node("Facility/Warehouse/InteractionArea")
+	_check(_ui_seed_consumables({SMALL: 10, MEDIUM: 5}, {}, ["", "", "", ""]), "准备仓库批量取出样本")
+	await _ui_open_warehouse(area)
+	_click(panel.get_node("%ConsumableCategoryButton"))
+	await process_frame
+	panel._take_spinboxes[SMALL].value = 2
+	var file_before := FileAccess.get_file_as_string(_ui_path)
+	_click(panel.get_node("%TakeClearButton"))
+	await process_frame
+	_check(FileAccess.get_file_as_string(_ui_path) == file_before and _ui_snapshot().get_warehouse_quantity(SMALL) == 10 and _ui_snapshot().total_carried_count == 0, "清空数量选择不提交写盘")
+	panel._take_spinboxes[SMALL].value = 2
+	await _ui_close_via_esc()
+	_check(_ui_snapshot().total_carried_count == 0, "Esc 放弃未确认的数量选择")
+
+	# 关重开后临时选择归零，走完整取出流程。
+	await _ui_open_warehouse(area)
+	_click(panel.get_node("%ConsumableCategoryButton"))
+	await process_frame
+	_check(panel._take_spinboxes.has(SMALL) and panel._take_spinboxes[SMALL].value == 0, "重开仓库无残留临时数量")
+	_click(panel._take_spinboxes[SMALL].get_parent().get_node("QuickButton"))
+	await process_frame
+	_check(_ui_snapshot().get_warehouse_quantity(SMALL) == 9 and _ui_snapshot().get_backpack_unequipped_quantity(SMALL) == 1 and String(panel.get_node("%ConsumableFeedback").text).contains("已取出"), "真实点击取 1 按钮取出单件并刷新")
+	_check(String(panel.get_node("%ConsumableSummaryLabel").text).contains("1 / 8"), "取出后仓库内容量文本更新为 1/8")
+
+	panel._take_spinboxes[SMALL].value = 2
+	panel._take_spinboxes[MEDIUM].value = 1
+	_click(panel.get_node("%TakeSelectedButton"))
+	await process_frame
+	_check(
+		_ui_snapshot().get_warehouse_quantity(SMALL) == 7 and _ui_snapshot().get_warehouse_quantity(MEDIUM) == 4
+		and _ui_snapshot().get_backpack_unequipped_quantity(SMALL) == 3 and _ui_snapshot().get_backpack_unequipped_quantity(MEDIUM) == 1
+		and _ui_snapshot().total_carried_count == 4,
+		"SpinBox 批量选择两种共 3 件一次取出正确"
+	)
+	panel._take_spinboxes[SMALL].value = 4
+	_click(panel.get_node("%TakeSelectedButton"))
+	await process_frame
+	_check(_ui_snapshot().total_carried_count == 8 and String(panel.get_node("%ConsumableSummaryLabel").text).contains("8 / 8"), "恰好装满 8/8 成功")
+	var before_full_state: int = _ui_snapshot().get_backpack_total(SMALL)
+	panel._take_spinboxes[SMALL].value = 1
+	_click(panel.get_node("%TakeSelectedButton"))
+	await process_frame
+	_check(String(panel.get_node("%ConsumableFeedback").text).contains("容量不足"), "第 9 件通过真实 UI 提交被拒绝并显示真实容量原因")
+	_check(_ui_snapshot().total_carried_count == 8 and _ui_snapshot().get_backpack_total(SMALL) == before_full_state and String(_find_consumable_row(panel.get_node("%ItemsBox"), SMALL).get_node("Margin/RowLine/Info/NameLabel").text) == "小型血针  ×3", "第 9 件失败后权威库存与 UI 行数一致未变")
+	_check(_ui_mgr.get_warehouse_snapshot().total_weight_grams == 0 and _ui_mgr.get_warehouse_snapshot().items.is_empty(), "取出消耗品不改变战利品仓库与承重")
+	await _ui_close_via_esc()
+
+# 验收 2、3、4、8：完整用户旅程、全部装入槽内后详情、替换/交换/卸下与守恒。
+func _ui_phase_menu_journey_and_slots(ui: CanvasLayer) -> void:
+	var panel: Control = ui.get_node("%WarehousePanel")
+	var menu: Control = ui.get_node("%PlayerMenu")
+	var area: Area3D = _ui_base.get_node("Facility/Warehouse/InteractionArea")
+
+	# 按需求旅程：仓库取出两支 -> Tab 背包 -> 装到两个不同槽。
+	_check(_ui_seed_consumables({SMALL: 8, MEDIUM: 4}, {}, ["", "", "", ""]), "准备完整旅程样本")
+	await _ui_open_warehouse(area)
+	_click(panel.get_node("%ConsumableCategoryButton"))
+	await process_frame
+	for i in 2:
+		_click(_find_consumable_row(panel.get_node("%ItemsBox"), SMALL).get_node("Margin/RowLine/Controls/QuickButton"))
+		await process_frame
+	_check(_ui_snapshot().get_backpack_unequipped_quantity(SMALL) == 2, "从仓库取出两支到背包")
+	await _ui_close_via_esc()
+	_check(_controls_restored(), "离开仓库后恢复探索控制")
+	await _ui_open_menu()
+	_check(_ui_base.get("_modal") == _base_script.Modal.PLAYER_MENU and menu.visible and menu.get_node("%QuickBarPanel").visible and menu.get_node("%WeaponTab").visible, "真实 Tab 打开基地菜单并显示四槽与共享导航")
+
+	# 用点击替代装备到槽 1（索引 0）与槽 3（索引 2）。
+	await _ui_click_equip_unequipped(menu, SMALL, 0)
+	await _ui_click_equip_unequipped(menu, SMALL, 2)
+	_check(_ui_snapshot().slots == [SMALL, &"", SMALL, &""] and _ui_snapshot().get_backpack_unequipped_quantity(SMALL) == 0, "两支血针装备到两个不同槽位")
+	_check(_ui_slot_names(menu) == ["小型血针", "空槽", "小型血针", "空槽"], "菜单四槽名称即时刷新")
+
+	# 构造只存在于快捷槽、仓库与未装备都没有的血针来验证 slot_views 详情。
+	await _ui_close_via_esc()
+	_check(_ui_seed_consumables({}, {MEDIUM: 2}, [SMALL, SMALL, "", ""]), "构造全在槽内前置（仓库无中型血针）")
+	await _ui_open_menu()
+	await _ui_click_equip_unequipped(menu, MEDIUM, 2)
+	await _ui_click_equip_unequipped(menu, MEDIUM, 3)
+	_check(_ui_snapshot().warehouse_items.is_empty() and _ui_snapshot().backpack_unequipped_items.is_empty(), "仓库与未装备列表均无任何物品展示项")
+	_check(_ui_snapshot().slots == [SMALL, SMALL, MEDIUM, MEDIUM] and _ui_snapshot().total_carried_count == 4, "四槽全满且总量 4 不重复计算")
+	_check(String(menu.get_node("%Weight").text) == "4 / 8 件" and _count_meta_rows(menu.get_node("%LootList")) == 0 and menu.get_node("%ConsumableEmptyHint").visible, "全装备后容量为 4/8 且列表给出未装备空提示")
+	_check(_ui_slot_names(menu) == ["小型血针", "小型血针", "中型血针", "中型血针"], "全装备后四槽仍正确显示名称")
+	_click(menu.get_node("%Slot4"))
+	await process_frame
+	_check(menu.get_node("%ItemName").text == "中型血针" and menu.get_node("%Detail").visible, "仅存在于槽内的中型血针仍可显示详情名称")
+	_check(menu.get_node("%Slot4").get_node("%SelectionBox").visible and not menu.get_node("%Slot1").get_node("%SelectionBox").visible, "点击槽 4 后白底高亮同步切到槽 4")
+	_check(String(menu.get_node("%FactValues").text).contains("30 HP") and String(menu.get_node("%FactValues").text).contains("40 逻辑时间") and String(menu.get_node("%FactValues").text).contains("2 件"), "槽内血针详情显示正确治疗量、冷却和背包持有数")
+	_check(String(menu.get_node("%YieldHeading").text) == "消耗品说明" and menu.get_node("%ConsumableIconPlaceholder").visible, "消耗品详情不显示分解收益且图标空时显示占位")
+
+	# 槽间拖放回调 = 交换，未装备拖到占用槽 = 替换，槽拖回未装备区 = 卸下。
+	var rev_before_ops: int = _ui_snapshot().revision
+	menu._receive_slot_drop(Vector2.ZERO, menu._make_slot_payload(0), 2)
+	await process_frame
+	_check(_ui_snapshot().slots == [MEDIUM, SMALL, SMALL, MEDIUM] and _ui_snapshot().revision == rev_before_ops + 1, "槽 0 小型针与槽 2 中型针拖放执行交换")
+	_check(_ui_seed_consumables({SMALL: 4, LARGE: 4}, {LARGE: 1}, [SMALL, SMALL, MEDIUM, ""]), "准备替换与交换区分样本")
+	await _ui_open_menu()
+	menu._receive_slot_drop(Vector2.ZERO, menu._make_slot_payload(1), 2)
+	await process_frame
+	_check(_ui_snapshot().slots == [SMALL, MEDIUM, SMALL, &""] and _ui_slot_names(menu) == ["小型血针", "中型血针", "小型血针", "空槽"], "不同物品槽间交换结果精确刷新")
+
+	var slot_totals_before: int = _ui_snapshot().get_backpack_total(LARGE)
+	var small_total_before: int = _ui_snapshot().get_backpack_total(SMALL)
+	menu._receive_slot_drop(Vector2.ZERO, menu._make_unequipped_payload(LARGE), 0)
+	await process_frame
+	_check(
+		_ui_snapshot().slots[0] == LARGE and _ui_snapshot().get_backpack_unequipped_quantity(SMALL) == 1
+		and _ui_snapshot().get_backpack_total(LARGE) == slot_totals_before and _ui_snapshot().get_backpack_total(SMALL) == small_total_before,
+		"未装备拖入占用槽执行替换且原槽物品退回未装备池"
+	)
+	menu._receive_backpack_drop(Vector2.ZERO, menu._make_slot_payload(2))
+	await process_frame
+	_check(_ui_snapshot().get_slot_view(2) == null and _ui_slot_names(menu)[2] == "空槽" and _ui_snapshot().get_backpack_unequipped_quantity(SMALL) == 2, "槽位拖回未装备区域执行卸下且不自动补位")
+
+	# 点击替代卸下、替换与交换选取取消/完成。
+	_click(menu.get_node("%Slot1"))
+	await process_frame
+	_click(menu.get_node("%UnequipSlotButton"))
+	await process_frame
+	_check(_ui_snapshot().get_slot_view(0) == null, "点击按钮卸下槽 1")
+	var click_swap_state: Array = _ui_snapshot().slots.duplicate()
+	_click(menu.get_node("%Slot3"))
+	await process_frame
+	_click(menu.get_node("%SwapSlotButton"))
+	await process_frame
+	_check(menu._swap_source_slot == 2, "点击按钮进入交换选取")
+	_click(menu.get_node("%SwapSlotButton"))
+	await process_frame
+	_check(menu._swap_source_slot == -1 and _ui_snapshot().slots == click_swap_state, "再次点击取消交换且不修改槽位")
+	_click(menu.get_node("%SwapSlotButton"))
+	await process_frame
+	_click(menu.get_node("%Slot3"))
+	await process_frame
+	_check(menu._swap_source_slot == -1 and _ui_snapshot().slots == click_swap_state, "交换中点回原槽取消且不改库存")
+
+	# 同种 4 支装四槽不重复计数。
+	_check(_ui_seed_consumables({SMALL: 6}, {SMALL: 4}, ["", "", "", ""]), "准备同种四槽计数样本")
+	await _ui_open_menu()
+	for i in 4:
+		await _ui_click_equip_unequipped(menu, SMALL, i)
+	_check(_ui_snapshot().total_carried_count == 4 and _ui_snapshot().get_backpack_total(SMALL) == 4 and _ui_snapshot().get_equipped_count(SMALL) == 4 and String(menu.get_node("%Weight").text) == "4 / 8 件", "同种四槽装备不会重复计数")
+	await _ui_close_via_esc()
+
+# 用真实鼠标点击序列完成一次「选未装备行 -> 选目标槽 -> 装备/替换」。
+func _ui_click_equip_unequipped(menu: Node, id: StringName, slot_index: int) -> void:
+	var row := _find_consumable_row(menu.get_node("%LootList"), id)
+	if row != null:
+		_click(row)
+		await process_frame
+	var slot_names := ["%Slot1", "%Slot2", "%Slot3", "%Slot4"]
+	_click(menu.get_node(slot_names[slot_index]))
+	await process_frame
+	_click(menu.get_node("%EquipSlotButton"))
+	await process_frame
+
+# 验收 8、9：四槽同种 8/8、拖放取消/无效落点/旧会话、快速重复点击与原生鼠标拖拽。
+func _ui_phase_drag_invalid_and_rapid(ui: CanvasLayer) -> void:
+	var panel: Control = ui.get_node("%WarehousePanel")
+	var menu: Control = ui.get_node("%PlayerMenu")
+	var area: Area3D = _ui_base.get_node("Facility/Warehouse/InteractionArea")
+	# 四槽装满同种 4 件 + 未装备 4 件 = 8/8。
+	_check(_ui_seed_consumables({SMALL: 10}, {}, ["", "", "", ""]), "准备 8/8 混合槽位样本")
+	await _ui_open_warehouse(area)
+	_click(panel.get_node("%ConsumableCategoryButton"))
+	await process_frame
+	panel._take_spinboxes[SMALL].value = 8
+	_click(panel.get_node("%TakeSelectedButton"))
+	await process_frame
+	await _ui_close_via_esc()
+	await _ui_open_menu()
+	for i in 4:
+		await _ui_click_equip_unequipped(menu, SMALL, i)
+	_check(_ui_snapshot().get_equipped_count(SMALL) == 4 and _ui_snapshot().get_backpack_unequipped_quantity(SMALL) == 4 and _ui_snapshot().total_carried_count == 8 and String(menu.get_node("%Weight").text) == "8 / 8 件" and menu.get_node("%Full").visible, "四槽同种 4 件加未装备 4 件总计 8/8 满载且不重复计数")
+	await _ui_close_via_esc()
+
+	# 无效/伪造/自拖放载荷一律不改库存与磁盘文件。
+	_check(_ui_seed_consumables({}, {SMALL: 2, MEDIUM: 1}, [LARGE, &"", &"", &""]), "准备拖放异常样本")
+	await _ui_open_menu()
+	var state_before := _ui_state_fingerprint()
+	var file_before := FileAccess.get_file_as_string(_ui_path)
+	var slot_payload: Dictionary = menu._make_slot_payload(0)
+	_check(not menu._can_slot_drop(Vector2.ZERO, slot_payload, 0), "槽位拖到自身槽 can_drop 拒绝")
+	menu._receive_slot_drop(Vector2.ZERO, slot_payload, 0)
+	var forged_session: Dictionary = slot_payload.duplicate()
+	forged_session["session"] = int(forged_session["session"]) + 99
+	_check(not menu._can_slot_drop(Vector2.ZERO, forged_session, 1), "旧 session 拖放载荷拒绝")
+	menu._receive_slot_drop(Vector2.ZERO, forged_session, 1)
+	var forged_panel: Dictionary = slot_payload.duplicate()
+	forged_panel["panel"] = -12345
+	_check(not menu._can_slot_drop(Vector2.ZERO, forged_panel, 1) and not menu._can_backpack_drop(Vector2.ZERO, forged_panel), "跨窗口伪造 panel 载荷拒绝")
+	_check(menu._make_slot_payload(1).is_empty() and menu._make_unequipped_payload(&"core:consumable/missing").is_empty(), "空槽与不存在物品不生成拖拽载荷")
+	var unequip_row_payload: Dictionary = menu._make_unequipped_payload(SMALL)
+	_check(not menu._can_backpack_drop(Vector2.ZERO, unequip_row_payload), "未装备物品拖回未装备区不属于卸下目标")
+	menu._receive_backpack_drop(Vector2.ZERO, unequip_row_payload)
+	var wrong_kind := slot_payload.duplicate()
+	wrong_kind["kind"] = "weapon_deck_card"
+	menu._receive_slot_drop(Vector2.ZERO, wrong_kind, 1)
+	_check(_ui_state_fingerprint() == state_before and FileAccess.get_file_as_string(_ui_path) == file_before, "全部无效与取消拖放后库存、槽位与文件零变化")
+
+	# 原生 Viewport 鼠标拖拽事件序列：有效落点（若 headless 驱动支持原生拖拽启动）与无效落点取消。
+	var row := _find_consumable_row(menu.get_node("%LootList"), SMALL)
+	var slot_node: Control = menu.get_node("%Slot2")
+	_ui_native_headless_started = _native_mouse_drag(row, slot_node.get_global_rect().get_center())
+	await process_frame
+	print("[WarehouseTest] headless native drag started=", _ui_native_headless_started)
+	if _ui_native_headless_started:
+		_check(_ui_snapshot().get_slot_view(1) != null and _ui_snapshot().get_slot_view(1).content_id == SMALL, "headless 原生鼠标拖拽到槽位完成装备")
+		# 无效落点取消：从未装备行拖到顶部 Header（非投放目标）。
+		var row2 := _find_consumable_row(menu.get_node("%LootList"), MEDIUM)
+		if row2 != null:
+			var snap_before_invalid := _ui_state_fingerprint()
+			_native_mouse_drag(row2, menu.get_node("%WeaponTab").get_global_rect().get_center())
+			await process_frame
+			_check(_ui_state_fingerprint() == snap_before_invalid and not root.gui_is_dragging(), "原生拖拽落到无效区域取消且不改变库存")
+	else:
+		# 若未进入引擎拖拽状态，释放已结束且库存不受影响；原生启动由窗口化探针强校验。
+		_check(not root.gui_is_dragging() and _ui_state_fingerprint() == state_before, "headless 未启动原生拖拽时完整鼠标序列零副作用")
+	await _ui_close_via_esc()
+
+	# 快速重复触发取 1 按钮：库存 2 支时 5 次快速触发仅前 2 次成功。
+	_check(_ui_seed_consumables({SMALL: 2}, {}, ["", "", "", ""]), "准备快速重复取件样本")
+	await _ui_open_warehouse(area)
+	_click(panel.get_node("%ConsumableCategoryButton"))
+	await process_frame
+	var quick_btn: Control = _find_consumable_row(panel.get_node("%ItemsBox"), SMALL).get_node("Margin/RowLine/Controls/QuickButton")
+	for i in 5:
+		quick_btn.pressed.emit()
+	await process_frame
+	_check(_ui_snapshot().get_warehouse_quantity(SMALL) == 0 and _ui_snapshot().get_backpack_unequipped_quantity(SMALL) == 2 and _ui_snapshot().total_carried_count == 2, "库存 2 支快速连点 5 次取 1 恰好只取出 2 支且无负数或丢失")
+	_check(panel.get_node("%EmptyLabel").visible and String(panel.get_node("%ConsumableFeedback").text) != "", "快速重复后 UI 回到权威空仓库状态并保留反馈")
+	await _ui_close_via_esc()
+
+func _ui_state_fingerprint() -> Dictionary:
+	var s = _ui_snapshot()
+	if s == null:
+		return {}
+	var wh := {}
+	for item in s.warehouse_items:
+		wh[item.content_id] = item.quantity
+	var bp := {}
+	for item in s.backpack_unequipped_items:
+		bp[item.content_id] = item.quantity
+	return {"wh": wh, "bp": bp, "slots": s.slots.duplicate(), "total": s.total_carried_count, "rev": s.revision}
+
+# 验收 7、10：已装备存回约束、过期 revision UI 恢复与写盘失败回滚恢复。
+func _ui_phase_equipped_deposit_and_failures(ui: CanvasLayer) -> void:
+	var panel: Control = ui.get_node("%WarehousePanel")
+	var menu: Control = ui.get_node("%PlayerMenu")
+	var area: Area3D = _ui_base.get_node("Facility/Warehouse/InteractionArea")
+
+	_check(_ui_seed_consumables({SMALL: 10}, {SMALL: 4}, [SMALL, SMALL, SMALL, SMALL]), "准备四槽装备与未装备存回样本")
+	await _ui_open_warehouse(area)
+	_click(panel.get_node("%ConsumableCategoryButton"))
+	await process_frame
+	_check(panel._return_spinboxes[SMALL].max_value == 4, "存回 SpinBox 上限仅为未装备 4 件而非含槽总数 8")
+	var bag_row := _find_consumable_row(panel.get_node("%BagItemsBox"), SMALL)
+	_check(bag_row != null and String(bag_row.get_node("Margin/RowLine/Info/NoteLabel").text).contains("4 件"), "背包行明确提示槽内已装备数量需先卸下")
+
+	_check(not _ui_mgr.deposit_consumables(_make_transfer_req({SMALL: 5}, _ui_snapshot().revision)).success, "脚本直接尝试存回含装备超额数量被 Entry 拒绝")
+	panel._return_spinboxes[SMALL].value = 4
+	_click(panel.get_node("%DepositSelectedButton"))
+	await process_frame
+	_check(_ui_snapshot().get_warehouse_quantity(SMALL) == 14 and _ui_snapshot().get_equipped_count(SMALL) == 4 and _ui_snapshot().slots == [SMALL, SMALL, SMALL, SMALL], "存回 4 件未装备后槽内四支保持不变且无悬空引用")
+	_check(_ui_slot_names_from_overview(panel).contains("小型血针"), "存回后仓库内快捷槽概览仍显示装备")
+
+	# 过期 revision：面板未刷新期间外部改变库存，再走真实 UI 按钮提交。
+	_check(_ui_seed_consumables({SMALL: 5, MEDIUM: 3}, {}, ["", "", "", ""]), "准备仓库过期 revision 样本")
+	await _ui_open_warehouse(area)
+	_click(panel.get_node("%ConsumableCategoryButton"))
+	await process_frame
+	_check(_ui_mgr.withdraw_consumables(_make_transfer_req({SMALL: 1}, _ui_snapshot().revision)).success, "后台推进一次库存使面板 revision 过期")
+	_check(panel._consumable_snapshot.revision != _ui_snapshot().revision, "测试确认面板持有过期快照")
+	panel._take_spinboxes[SMALL].value = 1
+	_click(panel.get_node("%TakeSelectedButton"))
+	await process_frame
+	_check(String(panel.get_node("%ConsumableFeedback").text).contains("请求过期"), "过期请求 UI 显示后端真实过期原因")
+	_check(panel._consumable_snapshot.revision == _ui_snapshot().revision and String(_find_consumable_row(panel.get_node("%ItemsBox"), SMALL).get_node("Margin/RowLine/Info/NameLabel").text) == "小型血针  ×4", "过期失败后 UI 用返回的最新权威快照恢复显示")
+
+	# 写盘失败：仓库取出与菜单装备在 .tmp 阻塞下回滚，解除后 UI 重试成功。
+	_check(_ui_seed_consumables({SMALL: 4}, {MEDIUM: 1}, ["", "", "", ""]), "准备写盘失败样本")
+	await _ui_open_warehouse(area)
+	_click(panel.get_node("%ConsumableCategoryButton"))
+	await process_frame
+	var wh_before_fail := _ui_snapshot().get_warehouse_quantity(SMALL)
+	var file_before_fail := FileAccess.get_file_as_string(_ui_path)
+	_ui_block_write()
+	_click(_find_consumable_row(panel.get_node("%ItemsBox"), SMALL).get_node("Margin/RowLine/Controls/QuickButton"))
+	await process_frame
+	_check(String(panel.get_node("%ConsumableFeedback").text).contains("保存失败"), "仓库取 1 写盘失败显示明确原因")
+	_check(_ui_snapshot().get_warehouse_quantity(SMALL) == wh_before_fail and FileAccess.get_file_as_string(_ui_path) == file_before_fail, "仓库写盘失败后库存与磁盘文件完全未变")
+	_ui_unblock_write()
+	_click(_find_consumable_row(panel.get_node("%ItemsBox"), SMALL).get_node("Margin/RowLine/Controls/QuickButton"))
+	await process_frame
+	_check(_ui_snapshot().get_warehouse_quantity(SMALL) == wh_before_fail - 1, "解除写盘故障后仓库 UI 原地重试成功")
+	await _ui_close_via_esc()
+
+	await _ui_open_menu()
+	# 确保有可装备源与目标槽（选槽 2 空槽，选 MEDIUM 未装备）。
+	_click(menu.get_node("%Slot2"))
+	await process_frame
+	if menu.get_node("%EquipSlotButton").disabled:
+		var row := _find_consumable_row(menu.get_node("%LootList"), SMALL)
+		if row != null:
+			_click(row)
+			await process_frame
+	_click(menu.get_node("%Slot2"))
+	await process_frame
+	var slots_before_fail: Array = _ui_snapshot().slots.duplicate()
+	file_before_fail = FileAccess.get_file_as_string(_ui_path)
+	_ui_block_write()
+	_click(menu.get_node("%EquipSlotButton"))
+	await process_frame
+	_check(String(menu.get_node("%ConsumableFeedback").text).contains("保存失败"), "菜单装备写盘失败显示真实原因")
+	_check(_ui_snapshot().slots == slots_before_fail and FileAccess.get_file_as_string(_ui_path) == file_before_fail, "菜单写盘失败后槽位与文件恢复不变")
+	_ui_unblock_write()
+	_click(menu.get_node("%EquipSlotButton"))
+	await process_frame
+	_check(_ui_snapshot().get_slot_view(1) != null, "解除写盘故障后菜单装备重试成功")
+
+	# 菜单过期 revision：后台推进 revision 后，按菜单持有的旧快照点击一个仍非空的槽并卸下。
+	var bump_res = _ui_mgr.swap_quick_slots(_make_swap_req(1, 2, _ui_snapshot().revision)) if _ui_snapshot().get_slot_view(2) == null else _ui_mgr.swap_quick_slots(_make_swap_req(0, 1, _ui_snapshot().revision))
+	_check(bump_res.success, "后台推进菜单测试 revision")
+	var stale_slot := -1
+	for i in 4:
+		if menu._consumable_snapshot.get_slot_view(i) != null:
+			stale_slot = i
+			break
+	_check(stale_slot >= 0, "菜单旧快照存在非空槽可触发过期卸下")
+	if stale_slot >= 0:
+		_click(menu.get_node(["%Slot1", "%Slot2", "%Slot3", "%Slot4"][stale_slot]))
+		await process_frame
+		_click(menu.get_node("%UnequipSlotButton"))
+		await process_frame
+		_check(String(menu.get_node("%ConsumableFeedback").text).contains("请求过期") and menu._consumable_snapshot.revision == _ui_snapshot().revision, "菜单过期请求失败显示原因并同步最新快照 revision")
+	await _ui_close_via_esc()
+
+func _make_transfer_req(map: Dictionary, rev: int):
+	return load("res://PlayerLoadoutSystem/consumable_contracts.gd").ConsumableTransferRequest.new(map, rev)
+
+func _make_swap_req(a: int, b: int, rev: int):
+	return load("res://PlayerLoadoutSystem/consumable_contracts.gd").ConsumableSwapRequest.new(a, b, rev)
+
+func _ui_slot_names_from_overview(panel: Control) -> String:
+	return String(panel.get_node("%SlotOverviewLabel").text)
+
+# 验收 11、12、13、14：重载一致、模态互斥、武器页与旧交互兼容、关闭按钮与鼠标恢复。
+func _ui_phase_modal_navigation_and_persistence(ui: CanvasLayer) -> void:
+	var menu: Control = ui.get_node("%PlayerMenu")
+	var panel: Control = ui.get_node("%WarehousePanel")
+	var mouse_before := Input.mouse_mode
+	await _ui_open_menu()
+	_click(menu.get_node("%WeaponTab"))
+	await process_frame
+	await process_frame
+	_check(menu.get_node("%WeaponView").visible and not menu.get_node("%BackpackPage").visible and not menu.get_node("%QuickBarPanel").visible, "基地菜单切到武器页保留共享牌组视图并收起四槽栏")
+	_click(menu.get_node("%WeaponTab"))
+	_press_real_key(KEY_F)
+	await process_frame
+	_check(_ui_base.get("_modal") == _base_script.Modal.PLAYER_MENU, "菜单模态中 F 不触发设施且模态互斥保持")
+	_click(menu.get_node("%BackpackTab"))
+	await process_frame
+	_check(menu.get_node("%BackpackPage").visible and menu.get_node("%QuickBarPanel").visible, "切回背包页恢复消耗品与四槽显示")
+	_click(menu.get_node("%CloseButton"))
+	await process_frame
+	await process_frame
+	_check(_ui_base.get("_modal") == _base_script.Modal.NONE and not menu.visible and _controls_restored() and Input.mouse_mode == mouse_before, "点击关闭按钮恢复移动、视角与鼠标")
+
+	# 同一 PlayerMenu 实例切回旧式 open_menu 调用时无消耗品残留（兼容远征调用方式）。
+	var cards: Array[CardInstance] = []
+	menu.open_menu(cards, {})
+	_check(not menu.get_node("%QuickBarPanel").visible and not menu.get_node("%ConsumableIconPlaceholder").visible and not menu.get_node("%ConsumableEmptyHint").visible and menu.get_node("%ListHeader").get_node("WeightHeading").text == "总重量" and menu.get_node("%FactLabels").text == "数量\n单件重量\n总重量", "旧式 open_menu 兼容路径隐藏全部消耗品控件并恢复原文本")
+	menu.close_menu()
+
+	# 重载存档后 UI 数量与槽位一致且不补赠品。
+	var persisted_slots: Array = _ui_snapshot().slots.duplicate()
+	var persisted_total: int = _ui_snapshot().total_carried_count
+	_check(_ui_reload(), "隔离档 unload 后重新 open_profile 重载成功")
+	await _ui_open_menu()
+	_check(_ui_slot_names(menu).size() == 4 and _ui_snapshot().slots == persisted_slots and _ui_snapshot().total_carried_count == persisted_total, "重载后菜单槽位与携带总量与持久化一致")
+	await _ui_close_via_esc()
+
+	# 仓库战利品与分解台旧界面不受分类添加影响（在本 UI 测试独占档上复核）。
+	var seeded: Profile = _ui_mgr._module.current.clone()
+	seeded.warehouse_loot.clear()
+	seeded.warehouse_loot[SHIELD] = 2
+	_check(_ui_mgr._commit(seeded), "写入两件战利品验证旧面板")
+	var warehouse_area: Area3D = _ui_base.get_node("Facility/Warehouse/InteractionArea")
+	await _ui_open_warehouse(warehouse_area)
+	_check(panel.get_node("%ItemsBox").get_child_count() == 1 and panel.get_node("%WeightLabel").text.contains("2400"), "仓库战利品行数与承重显示不受消耗品影响")
+	_click(panel.get_node("%ConsumableCategoryButton"))
+	await process_frame
+	_click(panel.get_node("%LootCategoryButton"))
+	await process_frame
+	_check(panel.get_node("%ItemsBox").get_child_count() == 1 and panel.get_node("%ListHeader").text == "完整战利品（只读）", "消耗品分类切回战利品分类完整恢复")
+	await _ui_close_via_esc()
+
+	var dismantle_area: Area3D = _ui_base.get_node("Facility/DismantleStation/InteractionArea")
+	_base = _ui_base
+	await _move_player_to(dismantle_area)
+	_press_real_key(KEY_F)
+	await process_frame
+	_check(_ui_base.get("_modal") == _base_script.Modal.DISMANTLE and panel.get_node("%PreviewPanel").visible and not panel.get_node("%CategoryBar").visible and not panel.get_node("%ConsumableSidePanel").visible, "分解台不显示仓库分类与消耗品面板")
+	await _ui_close_via_esc()
+
+	var editor_area: Area3D = _ui_base.get_node("Facility/testcardeditor/InteractionArea")
+	await _move_player_to(editor_area)
+	_press_real_key(KEY_F)
+	await process_frame
+	_check(_ui_base.get("_modal") == _base_script.Modal.DECK_EDITOR, "牌组编辑设施模态不受影响")
+	await _ui_close_via_esc()
+	_check(_controls_restored(), "牌组编辑关闭后恢复探索控制")
+
+# 空快照与初始化失败安全降级：不崩溃、不伪造数量、控件禁用且可正常关闭。
+func _ui_phase_null_snapshot_safety(ui: CanvasLayer) -> void:
+	var panel: Control = ui.get_node("%WarehousePanel")
+	var menu: Control = ui.get_node("%PlayerMenu")
+	var warehouse_area: Area3D = _ui_base.get_node("Facility/Warehouse/InteractionArea")
+	await _ui_open_warehouse(warehouse_area)
+	panel.open_panel(_ui_mgr.get_warehouse_snapshot(), load("res://BaseSystem/UI/Scripts/WarehousePanel.gd").Mode.VIEW, null)
+	_click(panel.get_node("%ConsumableCategoryButton"))
+	await process_frame
+	_check(panel.get_node("%EmptyLabel").text.contains("不可用") and panel.get_node("%TakeSelectedButton").disabled and panel.get_node("%DepositSelectedButton").disabled and panel.get_node("%SlotOverviewLabel").text.contains("不可用"), "仓库收到空消耗品快照时显示不可用并禁用提交按钮")
+	await _ui_close_via_esc()
+	_check(_controls_restored(), "空消耗品快照仓库可正常 Esc 关闭恢复控制")
+
+	await _ui_open_menu()
+	var cards: Array[CardInstance] = []
+	menu.open_base_menu(cards, null)
+	await process_frame
+	_check(menu.get_node("%Slot1").get_node("%SlotNameLabel").text == "不可用" and menu.get_node("%EquipSlotButton").disabled and menu.get_node("%UnequipSlotButton").disabled and menu.get_node("%SwapSlotButton").disabled, "菜单空快照时四槽标记不可用且全部操作按钮禁用")
+	menu.open_base_menu(cards, null)
+	_click(menu.get_node("%WeaponTab"))
+	await process_frame
+	_check(menu.get_node("%WeaponView").visible, "空快照菜单武器页仍可正常查看")
+	await _ui_close_via_esc()
+	_check(_ui_base.get("_modal") == _base_script.Modal.NONE and _controls_restored(), "空快照菜单 Esc 关闭恢复控制")
+
+# 05C 基地医疗台场景、模态、UI 反馈、无效快照与取出装备验收（20–23 及第 6 节）。
+func _mc_base_recipes() -> Dictionary:
+	var out := {}
+	var catalog := root.get_node("ContentCatalog")
+	for id in catalog.get_base_recipe_ids():
+		out[id] = catalog.get_base_recipe(id)
+	return out
+
+func _mc_seed(materials_map: Dictionary, wh_c: Dictionary = {}, bp_c: Dictionary = {}, slots: Array = [&"", &"", &"", &""], loot_map: Dictionary = {}, soul_value: int = 0) -> bool:
+	var candidate: Profile = _ui_mgr._module.current.clone()
+	if candidate == null:
+		return false
+	candidate.materials.clear()
+	for key in materials_map:
+		candidate.materials[StringName(key)] = int(materials_map[key])
+	candidate.warehouse_consumables.clear()
+	for key in wh_c:
+		candidate.warehouse_consumables[StringName(key)] = int(wh_c[key])
+	candidate.backpack_consumables.clear()
+	for key in bp_c:
+		candidate.backpack_consumables[StringName(key)] = int(bp_c[key])
+	candidate.quick_slots = [&"", &"", &"", &""]
+	for i in mini(slots.size(), 4):
+		candidate.quick_slots[i] = StringName(slots[i])
+	candidate.warehouse_loot.clear()
+	for key in loot_map:
+		candidate.warehouse_loot[StringName(key)] = int(loot_map[key])
+	candidate.soul = soul_value
+	candidate.expedition_was_active = false
+	return _ui_mgr._commit(candidate)
+
+func _mc_row(panel: Control, id: StringName) -> Button:
+	return _find_consumable_row(panel.get_node("%RecipeList"), id) as Button
+
+func _mc_mat_row(panel: Control, mat_id: StringName) -> Control:
+	for child in panel.get_node("%MaterialsBox").get_children():
+		if child.has_meta("material_id") and StringName(child.get_meta("material_id")) == mat_id:
+			return child as Control
+	return null
+
+func _mc_set_line_text(panel: Control, digits: Array) -> void:
+	var spin: SpinBox = panel.get_node("%QuantitySpin")
+	var edit: LineEdit = spin.get_line_edit()
+	_click(edit)
+	await process_frame
+	edit.grab_focus()
+	edit.edit()
+	edit.select_all()
+	for ch in digits:
+		var code: int = int(ch)
+		var key := InputEventKey.new()
+		key.device = 16
+		key.keycode = code
+		key.physical_keycode = code
+		key.unicode = code
+		key.pressed = true
+		root.push_input(key, true)
+		var release := InputEventKey.new()
+		release.device = 16
+		release.keycode = code
+		release.physical_keycode = code
+		release.pressed = false
+		root.push_input(release, true)
+	await process_frame
+
+func _test_medical_station_ui() -> void:
+	var entry := root.get_node("PlayerLoadoutSystem")
+	var original_entry_mgr = entry._manager
+	var saved_base: Node3D = _base
+	var saved_ui_base: Node3D = _ui_base
+	var saved_ui_mgr = _ui_mgr
+	var saved_ui_storage = _ui_storage
+	var saved_ui_slot := _ui_slot
+	var saved_ui_path := _ui_path
+
+	_ui_storage = Storage.new()
+	root.add_child(_ui_storage)
+	_ui_slot = "medical_ui_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()]
+	_ui_path = Storage.SAVE_DIR + _ui_slot + ".json"
+	var path_free := true
+	for suffix in ["", ".tmp", ".bak"]:
+		if FileAccess.file_exists(_ui_path + suffix) or DirAccess.dir_exists_absolute(_ui_path + suffix):
+			path_free = false
+	_check(path_free, "医疗台 UI 独占测试槽未被占用")
+	_ui_mgr = Manager.new(
+		_ui_storage, root.get_node("AllCardData").get_cards(), root.get_node("AllWeaponData").get_weapons(),
+		_loot_defs, _material_defs, CONFIG.initial_warehouse_limit_grams, _consumable_defs, _mc_base_recipes()
+	)
+	_ui_mgr._slot_id = _ui_slot
+	var opened := _ui_mgr.open_profile(CONFIG)
+	_check(opened, "医疗台 UI 隔离档创建成功")
+	entry._manager = _ui_mgr
+	_base_script = load("res://BaseSystem/Scripts/Base.gd")
+	var packed := load("res://BaseSystem/Base.tscn") as PackedScene
+	_ui_base = packed.instantiate()
+	_base = _ui_base
+	_med_base = _ui_base
+	root.add_child(_ui_base)
+	current_scene = _ui_base
+	await process_frame
+	await process_frame
+
+	if opened:
+		_check(_mc_seed({CLOTH: 10, IRON: 3, LEATHER: 3, STEEL: 0, WOOD: 10}, {}, {}, [&"", &"", &"", &""], {BOWL: 1}, 8), "准备医疗台初始材料与魂样本")
+		var ui: CanvasLayer = _ui_base.get("base_ui")
+		var panel: Control = ui.get_node("%MedicalStationPanel")
+		_check(ui.validate_configuration() and panel.validate_configuration(), "BaseUI 与医疗台面板配置校验通过")
+		_check(String(ui.get_node("%MedicalStationPanel").name) == "MedicalStationPanel", "医疗台面板挂载路径正确")
+
+		# 场景位置、交互半径、最近目标与出生点无提示。
+		var med_area: Area3D = _ui_base.get_node("Facility/MedicalStation/InteractionArea")
+		var med_shape: CollisionShape3D = med_area.get_node("CollisionShape3D") as CollisionShape3D
+		_check(med_area != null and med_shape != null and med_shape.shape is SphereShape3D and is_equal_approx((med_shape.shape as SphereShape3D).radius, 2.5), "医疗台 Area3D 与半径 2.5 交互球存在")
+		_check(_ui_base.get("medical_station_area") == med_area and _ui_base.get_node_or_null("Facility/MedicalStation/Visual") != null, "Base 导出 medical_station_area 与占位模型绑定")
+		await _move_player_to(med_area)
+		_check(med_area.overlaps_body(_ui_base.get("player_visual").player), "玩家在医疗台交互范围内")
+		var other_overlap := false
+		for other_name in ["testentrance", "testcardeditor", "Warehouse", "DismantleStation"]:
+			var other_area: Area3D = _ui_base.get_node("Facility/" + other_name + "/InteractionArea")
+			if other_area.overlaps_body(_ui_base.get("player_visual").player):
+				other_overlap = true
+		_check(not other_overlap and _ui_base.get("_selected_area") == med_area, "医疗台范围内无其他设施区域重叠且最近目标唯一")
+		_check(ui.get_node("Prompt").visible and String(ui.get_node("Prompt/Action").text).contains("使用医疗台") and String(ui.get_node("Prompt/Action").text).contains("[F]"), "接近医疗台显示白墨 F 提示")
+
+		var mouse_before := Input.mouse_mode
+		# 验收 21、22：真实 F 打开、模态锁定、互斥、Esc 恢复。
+		_press_real_key(KEY_F)
+		await process_frame
+		await process_frame
+		_check(_ui_base.get("_modal") == _base_script.Modal.MEDICAL_STATION and panel.visible and not ui.get_node("Prompt").visible, "真实 F 打开医疗台并隐藏 F 提示")
+		var visual = _ui_base.get("player_visual")
+		_check(visual.current_mode == "modal" and not visual.player.is_active and not visual.head.is_active and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE, "打开医疗台锁定移动/视角并释放鼠标")
+		_check(not ui.get_node("%WarehousePanel").visible and not ui.get_node("%PlayerMenu").visible and not ui.get_node("%DeckEditor").visible, "打开医疗台时其他面板全部隐藏")
+		_check(int(panel.get("_quantity")) == 1 and panel.get("_selected_id") == SMALL, "医疗台默认选中第一项且数量为 1")
+
+		_press_real_key(KEY_TAB)
+		await process_frame
+		_press_real_key(KEY_F)
+		await process_frame
+		_ui_base._open_player_menu()
+		_ui_base._open_facility(_ui_base.get("warehouse_area"))
+		_ui_base._open_facility(_ui_base.get("dismantle_area"))
+		_ui_base._open_facility(_ui_base.get("entrance_area"))
+		_ui_base._open_facility(_ui_base.get("editor_area"))
+		_check(_ui_base.get("_modal") == _base_script.Modal.MEDICAL_STATION and not ui.get_node("%PlayerMenu").visible and not ui.get_node("%WarehousePanel").visible, "医疗台模态中 Tab/F/其他设施打开请求全部互斥")
+
+		await _ui_close_via_esc()
+		_check(_ui_base.get("_modal") == _base_script.Modal.NONE and not panel.visible and _controls_restored(), "Esc 关闭医疗台恢复探索控制")
+		_check(visual.head.is_active and Input.mouse_mode == mouse_before and ui.get_node("Prompt").visible, "Esc 关闭后视角激活、鼠标模式恢复且提示重新显示")
+
+		# 验收 21 反向：先开其他五种模态时，医疗台均不能叠开。
+		await _move_player_to(_ui_base.get("warehouse_area"))
+		_press(_ui_base, "interact")
+		_check(_ui_base.get("_modal") == _base_script.Modal.WAREHOUSE and not panel.visible, "仓库模态打开时医疗台不显示")
+		_ui_base._open_facility(med_area)
+		_check(_ui_base.get("_modal") == _base_script.Modal.WAREHOUSE and not panel.visible, "仓库模态中请求打开医疗台被拒绝")
+		_press(_ui_base, "ui_cancel")
+		await process_frame
+
+		await _move_player_to(_ui_base.get("dismantle_area"))
+		_press(_ui_base, "interact")
+		_check(_ui_base.get("_modal") == _base_script.Modal.DISMANTLE and not panel.visible, "分解台模态打开时医疗台不显示")
+		_ui_base._open_facility(med_area)
+		_check(_ui_base.get("_modal") == _base_script.Modal.DISMANTLE and not panel.visible, "分解台模态中请求打开医疗台被拒绝")
+		_press(_ui_base, "ui_cancel")
+		await process_frame
+
+		await _move_player_to(_ui_base.get("entrance_area"))
+		_press(_ui_base, "interact")
+		_check(_ui_base.get("_modal") == _base_script.Modal.EXPEDITION and not panel.visible, "远征确认打开时医疗台不显示")
+		_ui_base._open_facility(med_area)
+		_check(_ui_base.get("_modal") == _base_script.Modal.EXPEDITION and not panel.visible, "远征确认中请求打开医疗台被拒绝")
+		_press(_ui_base, "ui_cancel")
+		await process_frame
+
+		await _move_player_to(_ui_base.get("editor_area"))
+		_press(_ui_base, "interact")
+		_check(_ui_base.get("_modal") == _base_script.Modal.DECK_EDITOR and not panel.visible, "牌组编辑打开时医疗台不显示")
+		_ui_base._open_facility(med_area)
+		_check(_ui_base.get("_modal") == _base_script.Modal.DECK_EDITOR and not panel.visible, "牌组编辑中请求打开医疗台被拒绝")
+		_press(_ui_base, "ui_cancel")
+		await process_frame
+
+		await _ui_open_menu()
+		_check(_ui_base.get("_modal") == _base_script.Modal.PLAYER_MENU and not panel.visible, "Tab 背包打开时医疗台不显示")
+		_ui_base._open_facility(med_area)
+		_check(_ui_base.get("_modal") == _base_script.Modal.PLAYER_MENU and not panel.visible, "Tab 背包中请求打开医疗台被拒绝")
+		await _ui_close_via_esc()
+		_check(_controls_restored(), "Tab 背包 Esc 关闭恢复控制")
+
+		# 未确认数量关闭不提交、不保存；重开恢复默认 1 且不重复发放。
+		await _move_player_to(med_area)
+		_press_real_key(KEY_F)
+		await process_frame
+		var stock_before_close := _ui_snapshot().get_warehouse_quantity(SMALL)
+		var mats_before_close := _mc_mat_map()
+		var file_before_close := FileAccess.get_file_as_string(_ui_path)
+		_click(panel.get_node("%PlusButton"))
+		_click(panel.get_node("%PlusButton"))
+		_check(int(panel.get("_quantity")) == 3, "加减按钮增加本地选择到 3")
+		_click(panel.get_node("%CloseButton"))
+		await process_frame
+		_check(_ui_base.get("_modal") == _base_script.Modal.NONE and not panel.visible and _controls_restored() and Input.mouse_mode == mouse_before, "关闭按钮点击关闭并恢复鼠标与玩家控制")
+		_check(_ui_snapshot().get_warehouse_quantity(SMALL) == stock_before_close and _mc_mat_map() == mats_before_close and FileAccess.get_file_as_string(_ui_path) == file_before_close, "带未确认数量关闭不扣材料、不产成品、不写盘")
+		for i in 3:
+			_press_real_key(KEY_F)
+			await process_frame
+			_check(int(panel.get("_quantity")) == 1 and panel.visible and panel.get("_selected_id") == SMALL, "重复打开默认数量 1 且不重复发放")
+			await _ui_close_via_esc()
+		_check(_ui_snapshot().get_warehouse_quantity(SMALL) == stock_before_close, "多次开关后仓库血针数保持不变")
+
+		# 列表与详情字段、白墨选中、材料不足与最大数量、同步加减预览。
+		await _med_ui_craft_interactions(ui, panel, med_area)
+		# 无效快照、不可用状态、静态依赖边界与 Entry null Manager 安全。
+		await _med_ui_invalid_snapshot_and_safety(ui, panel, med_area)
+		# 制作结果经现有仓库取出并经现有 Tab 背包装备。
+		await _med_ui_withdraw_and_equip(panel, med_area, mouse_before)
+		_check(_med_phase_done == ["interactions", "invalid", "withdraw_equip"], "医疗台三个 UI 子阶段全部完整执行未被脚本错误中断")
+	_check(opened and _med_phase_done.size() == 3, "医疗台 UI 主流程与子阶段全部完整跑完")
+
+	# 还原所有全局引用与场景，再清理隔离槽全部文件。
+	if _ui_base != null and _ui_base.get("_modal") != _base_script.Modal.NONE:
+		_ui_base._close_modal()
+	current_scene = null
+	if is_instance_valid(_ui_base):
+		_ui_base.queue_free()
+		_ui_base = null
+	await process_frame
+	entry._manager = original_entry_mgr
+	_check(entry._manager == original_entry_mgr and original_entry_mgr != null, "医疗台 UI 测试恢复全局 Entry 原 Manager")
+	if _ui_storage != null:
+		_ui_storage.unload_current_save()
+		_ui_storage.delete_save(_ui_slot)
+	_ui_unblock_write()
+	_ui_storage.free()
+	for suffix in ["", ".tmp", ".bak"]:
+		var target: String = _ui_path + String(suffix)
+		if FileAccess.file_exists(target) or DirAccess.dir_exists_absolute(target):
+			DirAccess.remove_absolute(target)
+		_check(not FileAccess.file_exists(target) and not DirAccess.dir_exists_absolute(target), "医疗台 UI 测试槽无残留 " + suffix)
+	_ui_base = saved_ui_base
+	_ui_mgr = saved_ui_mgr
+	_ui_storage = saved_ui_storage
+	_ui_slot = saved_ui_slot
+	_ui_path = saved_ui_path
+	_base = saved_base
+	_med_base = null
+
+var _med_base: Node3D
+var _med_phase_done: Array[String] = []
+
+func _mc_mat_map() -> Dictionary:
+	var out := {}
+	for m in _ui_mgr.get_warehouse_snapshot().materials:
+		out[m.content_id] = m.balance
+	return out
+
+func _med_ui_craft_interactions(ui: CanvasLayer, panel: Control, med_area: Area3D) -> void:
+	# 左侧列表顺序、占位、字段与不足标识。
+	await _move_player_to(med_area)
+	_press_real_key(KEY_F)
+	await process_frame
+	await process_frame
+	var list_box: VBoxContainer = panel.get_node("%RecipeList")
+	_check(list_box.get_child_count() == 4, "左侧血针列表固定 4 项")
+	var ids: Array[StringName] = [SMALL, MEDIUM, &"core:consumable/large_syringe", &"core:consumable/special_syringe"]
+	var order_ok := list_box.get_child_count() == 4
+	for i in mini(4, list_box.get_child_count()):
+		if StringName(list_box.get_child(i).get_meta("consumable_id")) != ids[i]:
+			order_ok = false
+	_check(order_ok, "左列表行顺序为小、中、大、特")
+	var small_row := _mc_row(panel, SMALL)
+	var large_id := &"core:consumable/large_syringe"
+	var special_id := &"core:consumable/special_syringe"
+	var large_row := _mc_row(panel, large_id)
+	var special_row := _mc_row(panel, special_id)
+	_check(small_row != null and String(small_row.get_node("Margin/Content/IconPlaceholder").text) == "[消耗品]" and String(small_row.get_node("Margin/Content/IconPlaceholder").text) != "", "无图标行显示统一占位文本")
+	_check(small_row.get_node("Margin/Content/Info/NameLabel").text == "小型血针" and small_row.get_node("Margin/Content/Info/HealLabel").text.contains("15"), "左行显示名称与恢复 HP")
+	_check(String(small_row.get_node("Margin/Content/Stats/StockLabel").text).contains("仓库") and String(small_row.get_node("Margin/Content/Stats/MaxLabel").text) == "最多 3", "左行显示仓库数量与最大可制 3")
+	_check(String(special_row.get_node("Margin/Content/Stats/MaxLabel").text).contains("材料不足") and String(special_row.get_node("Margin/Content/Stats/MaxLabel").text).contains("0"), "材料不足项左行明确显示材料不足与 0")
+	_check(small_row.button_pressed and small_row.get_node("SelectionInk").visible and not large_row.get_node("SelectionInk").visible, "默认首行白墨反显且其他行不反显")
+
+	# 真实鼠标点击第三行大型血针：选中反显切换、数量重置 1、右侧详情与材料表刷新。
+	_click(large_row)
+	await process_frame
+	_check(panel.get("_selected_id") == large_id and large_row.button_pressed and large_row.get_node("SelectionInk").visible and not small_row.get_node("SelectionInk").visible, "点击切换配方后白墨选中转移到大型血针")
+	_check(panel.get_node("%DetailNameLabel").text == "大型血针" and panel.get_node("%EffectLabel").text.contains("50") and panel.get_node("%EffectLabel").text.contains("60"), "右侧显示名称、恢复 50 HP 与冷却 60")
+	_check(String(panel.get_node("%UsageLabel").text).contains("50") and String(panel.get_node("%CooldownNoteLabel").text).contains("共享") and String(panel.get_node("%CooldownNoteLabel").text).contains("healing"), "右侧显示用途说明与共享治疗冷却组说明")
+	_check(String(panel.get_node("%WarehouseStockLabel").text).contains("0") and String(panel.get_node("%WarehouseHintLabel").text).contains("存入基地仓库") and String(panel.get_node("%WarehouseHintLabel").text).contains("不进入背包"), "右侧显示仓库库存与制作入仓库提示")
+	_check(not panel.get_node("%CraftButton").disabled, "材料足够且数量为 1 时制作按钮可用")
+
+	var leather_row := _mc_mat_row(panel, LEATHER)
+	_check(panel.get_node("%MaterialsBox").get_child_count() == 3 and leather_row != null, "大型血针材料表显示布料/铁/皮革三行")
+	if leather_row != null:
+		_check(leather_row.get_node("UnitQty").text == "2" and leather_row.get_node("OwnedQty").text == "3" and leather_row.get_node("TotalQty").text == "2" and leather_row.get_node("MissingQty").text == "0", "单份/拥有/本次需求/缺少列数值正确")
+
+	# 加减立即刷新总需求与缺少量（不等待帧即断言同步预览）。
+	_click(panel.get_node("%PlusButton"))
+	var leather_after_plus := _mc_mat_row(panel, LEATHER)
+	_check(int(panel.get("_quantity")) == 2 and leather_after_plus.get_node("TotalQty").text == "4" and leather_after_plus.get_node("MissingQty").text == "1" and panel.get_node("%CraftButton").disabled, "点击加号同帧刷新总需求为 4、缺少 1 并禁用提交")
+	_check(String(panel.get_node("%FeedbackLabel").text).contains("缺少"), "材料不足反馈文本明确包含缺少说明")
+	_click(panel.get_node("%MinusButton"))
+	_check(int(panel.get("_quantity")) == 1 and _mc_mat_row(panel, LEATHER).get_node("TotalQty").text == "2" and not panel.get_node("%CraftButton").disabled, "点击减号同帧恢复总需求与可提交状态")
+
+	# 材料不足配方查看、Max 禁用与强制 pressed 不提交。
+	_click(special_row)
+	await process_frame
+	_check(String(panel.get_node("%DetailNameLabel").text).contains("特制") and panel.get_node("%CraftButton").disabled and panel.get_node("%MaxButton").disabled, "特制血针材料不足时禁用制作与最大按钮且仍可查看详情")
+	_check(String(panel.get_node("%FeedbackLabel").text).contains("精钢"), "特制血针缺少提示包含具体材料名精钢")
+	var stock_special_before := _ui_snapshot().get_warehouse_quantity(special_id)
+	panel.get_node("%CraftButton").pressed.emit()
+	_check(_ui_snapshot().get_warehouse_quantity(special_id) == stock_special_before, "材料不足时即使直接触发 pressed 信号也不产生物品")
+
+	# 最大按钮：小型血针布 10 铁 3 -> 最大 3。
+	_click(small_row)
+	await process_frame
+	_click(panel.get_node("%MaxButton"))
+	_check(int(panel.get("_quantity")) == 3 and _mc_mat_row(panel, CLOTH).get_node("TotalQty").text == "6" and _mc_mat_row(panel, IRON).get_node("TotalQty").text == "3" and not panel.get_node("%CraftButton").disabled, "最大按钮选择 max_craftable=3 并显示总需求布 6 铁 3")
+	_check(String(panel.get_node("%ProduceLabel").text).contains("3"), "本次计划产出显示 3 支")
+
+	# 真实键盘输入多位数不按回车：先输入 1 再输入 2 形成 12（超材料禁用），改输 2 后点击制作。
+	await _mc_set_line_text(panel, [KEY_1, KEY_2])
+	_check(panel.get_node("%QuantitySpin").get_line_edit().text == "12" and int(panel.get("_quantity")) == 12 and panel.get_node("%CraftButton").disabled, "连续键入 1、2 未回车即按 12 计算并因材料不足禁用")
+	_check(_mc_mat_row(panel, IRON).get_node("TotalQty").text == "12", "键入 12 后铁总需求立即显示 12")
+	var edit: LineEdit = panel.get_node("%QuantitySpin").get_line_edit()
+	_click(edit)
+	edit.grab_focus()
+	edit.edit()
+	edit.select_all()
+	await process_frame
+	await _mc_set_line_text(panel, [KEY_2])
+	_check(edit.text == "2" and int(panel.get("_quantity")) == 2 and not panel.get_node("%CraftButton").disabled, "重新键入 2 后总需求为 2 支且按钮恢复可用")
+	_click(panel.get_node("%CraftButton"))
+	await process_frame
+	await process_frame
+	_check(_ui_snapshot().get_warehouse_quantity(SMALL) == 2, "鼠标点击制作按钮按未回车输入的 2 支入库")
+	_check(int(_mc_mat_map().get(CLOTH, -1)) == 6 and int(_mc_mat_map().get(IRON, -1)) == 1, "制作 2 支小型血针精确扣布 4 铁 2（余布 6 铁 1）")
+	_check(String(panel.get_node("%FeedbackLabel").text).contains("制作成功") and String(panel.get_node("%FeedbackLabel").text).contains("已存入基地仓库") and String(panel.get_node("%FeedbackLabel").text).contains("×2"), "制作成功反馈说明成品已存入仓库")
+	_check(panel.get("_selected_id") == SMALL and int(panel.get("_quantity")) == 2 and panel.get_node("%CraftButton").disabled, "制作成功后保留当前配方选择且不暗减原数量")
+	_check(String(small_row.get_node("Margin/Content/Stats/StockLabel").text) == "仓库 2" and String(small_row.get_node("Margin/Content/Stats/MaxLabel").text) == "最多 1", "制作成功后左侧库存与最大可制数立即刷新")
+	_check(String(ui.get_node("%MaterialBalances").text).contains("布料 6") and String(ui.get_node("%MaterialBalances").text).contains("铁 1"), "Base 右上角材料余额栏同步刷新")
+	await _ui_close_via_esc()
+	_check(_controls_restored(), "批量成功后 Esc 恢复玩家控制")
+
+	# 非法文本数量 0、abc 拒绝且不暗减；LineEdit 编辑中 Esc 可关闭。
+	await _move_player_to(med_area)
+	_press_real_key(KEY_F)
+	await process_frame
+	small_row = _mc_row(panel, SMALL)
+	_click(small_row)
+	await process_frame
+	await _mc_set_line_text(panel, [KEY_0])
+	_check(panel.get_node("%CraftButton").disabled and String(panel.get_node("%FeedbackLabel").text).contains("至少为 1"), "键入 0 时提交按钮禁用并提示数量下限")
+	var stock_before_zero := _ui_snapshot().get_warehouse_quantity(SMALL)
+	panel.get_node("%CraftButton").pressed.emit()
+	_check(_ui_snapshot().get_warehouse_quantity(SMALL) == stock_before_zero, "数量为 0 时强制 pressed 也不提交")
+	var edit2: LineEdit = panel.get_node("%QuantitySpin").get_line_edit()
+	edit2.grab_focus()
+	edit2.edit()
+	_press_real_key(KEY_ESCAPE)
+	await process_frame
+	await process_frame
+	_check(_ui_base.get("_modal") == _base_script.Modal.NONE and not panel.visible and _controls_restored(), "LineEdit 聚焦编辑中按 Esc 关闭医疗台并恢复控制")
+	_check(root.gui_get_focus_owner() == null, "关闭后无隐藏控件残留 GUI 焦点")
+
+	# 过期 revision 与写盘失败经真实按钮点击展示真实原因，恢复后可原地成功。
+	_check(_mc_seed({CLOTH: 20, IRON: 10}, {}, {}, [&"", &"", &"", &""], {}, 8), "准备制作失败反馈材料样本")
+	await _move_player_to(med_area)
+	_press_real_key(KEY_F)
+	await process_frame
+	small_row = _mc_row(panel, SMALL)
+	_click(small_row)
+	await process_frame
+	_check(_mc_seed({CLOTH: 25, IRON: 12}, {}, {}, [&"", &"", &"", &""], {}, 8), "外部提交使面板快照 revision 过期")
+	var stock_before_stale := _ui_snapshot().get_warehouse_quantity(SMALL)
+	_click(panel.get_node("%CraftButton"))
+	await process_frame
+	_check(String(panel.get_node("%FeedbackLabel").text).contains("过期") or String(panel.get_node("%FeedbackLabel").text).contains("已更新"), "过期 revision 点击制作展示真实版本过期原因")
+	_check(_ui_snapshot().get_warehouse_quantity(SMALL) == stock_before_stale and int(panel.get("_snapshot").revision) == int(_ui_mgr._revision), "过期拒绝不扣库存且面板已同步新 revision")
+	_ui_block_write()
+	_click(panel.get_node("%CraftButton"))
+	await process_frame
+	_check(String(panel.get_node("%FeedbackLabel").text).contains("保存失败"), "写盘失败点击制作展示真实保存失败原因")
+	_check(_ui_snapshot().get_warehouse_quantity(SMALL) == stock_before_stale and int(_mc_mat_map().get(CLOTH, -1)) == 25, "写盘失败后成品与材料均保持不变")
+	_ui_unblock_write()
+	_click(panel.get_node("%CraftButton"))
+	await process_frame
+	_check(_ui_snapshot().get_warehouse_quantity(SMALL) == stock_before_stale + 1 and String(panel.get_node("%FeedbackLabel").text).contains("制作成功"), "解除故障后同面板重试制作成功")
+	await _ui_close_via_esc()
+	_med_phase_done.append("interactions")
+
+func _med_ui_invalid_snapshot_and_safety(ui: CanvasLayer, panel: Control, med_area: Area3D) -> void:
+	await _move_player_to(med_area)
+	_press_real_key(KEY_F)
+	await process_frame
+	var before_state := _mc_seed_fingerprint()
+	_check(_ui_base.get("_modal") == _base_script.Modal.MEDICAL_STATION and panel.visible, "无效快照测试前医疗台已打开")
+
+	panel.open_panel(null)
+	_check(panel.get_node("%CraftButton").disabled and panel.get_node("%MinusButton").disabled and panel.get_node("%PlusButton").disabled and panel.get_node("%MaxButton").disabled and not panel.get_node("%QuantitySpin").editable, "null 快照时全部制作与数量控件禁用")
+	_check(panel.get_node("%EmptyListLabel").visible and String(panel.get_node("%FeedbackLabel").text).contains("不可用"), "null 快照显示明确数据不可用提示")
+	panel.get_node("%CraftButton").pressed.emit()
+	_check(_mc_seed_fingerprint() == before_state, "null 快照触发提交意图不改变任何数据")
+	await _ui_close_via_esc()
+	_check(_controls_restored(), "null 快照下 Esc 正常关闭恢复控制")
+
+	_press_real_key(KEY_F)
+	await process_frame
+	panel.open_panel(ConsumableContracts.BaseCraftSnapshot.new())
+	_check(panel.get_node("%CraftButton").disabled and panel.get_node("%EmptyListLabel").visible, "空 recipes 快照禁用制作并显示不可用")
+	await _ui_close_via_esc()
+
+	_press_real_key(KEY_F)
+	await process_frame
+	var snap_noop = _ui_mgr.get_base_craft_snapshot()
+	snap_noop.can_operate = false
+	panel.open_panel(snap_noop)
+	_check(panel.get_node("%CraftButton").disabled and panel.get_node("%MaxButton").disabled and not panel.get_node("%QuantitySpin").editable, "can_operate=false 快照禁用全部提交操作")
+	await _ui_close_via_esc()
+
+	# Entry Manager 为 null 时 F 打开医疗台显示不可用、禁用操作且 Esc 可关；无中途 return。
+	var entry := root.get_node("PlayerLoadoutSystem")
+	var current_mgr = entry._manager
+	entry._manager = null
+	await _move_player_to(med_area)
+	_press_real_key(KEY_F)
+	await process_frame
+	_check(_ui_base.get("_modal") == _base_script.Modal.MEDICAL_STATION and panel.visible and panel.get_node("%CraftButton").disabled and String(panel.get_node("%FeedbackLabel").text).contains("不可用"), "Manager 缺失时医疗台打开为不可用禁用态")
+	await _ui_close_via_esc()
+	entry._manager = current_mgr
+	_check(entry._manager == current_mgr and _controls_restored(), "恢复 Entry Manager 引用并确认玩家控制正常")
+
+	# UI 静态边界：不访问内容目录/档案/存档/计算组件，不硬编码血针名、材料名或配方 ID。
+	var src := FileAccess.get_file_as_string("res://BaseSystem/UI/Scripts/MedicalStationPanel.gd")
+	var forbidden := ["ContentCatalog", "PlayerProfile", "SaveManager", "Calculator", "player_loadout_manager", "core:consumable/", "PlayerLoadoutSystem.", "小型血针", "布料", "精钢", "铁 ×"]
+	var clean_src := true
+	for token in forbidden:
+		if src.contains(String(token)):
+			clean_src = false
+	_check(clean_src, "医疗台 UI 脚本不含业务内部依赖或硬编码配方/名称")
+	_med_phase_done.append("invalid")
+
+func _mc_seed_fingerprint() -> Dictionary:
+	return {
+		"mat": _mc_mat_map(),
+		"wh": _wh_map_of(_ui_mgr.get_consumable_snapshot()),
+		"bp": _uneq_map_ui(_ui_mgr.get_consumable_snapshot()),
+		"slots": _ui_mgr.get_consumable_snapshot().slots.duplicate(),
+		"soul": _ui_mgr.get_warehouse_snapshot().soul,
+	}
+
+func _wh_map_of(snap) -> Dictionary:
+	var out := {}
+	if snap != null:
+		for item in snap.warehouse_items:
+			out[item.content_id] = item.quantity
+	return out
+
+func _uneq_map_ui(snap) -> Dictionary:
+	var out := {}
+	if snap != null:
+		for item in snap.backpack_unequipped_items:
+			out[item.content_id] = item.quantity
+	return out
+
+func _med_ui_withdraw_and_equip(panel: Control, med_area: Area3D, expected_mouse_mode: int) -> void:
+	# 先通过医疗台真实制作 2 支中型血针，再用现有仓库取 1 按钮取出、Tab 背包装备到槽 1。
+	_check(_mc_seed({CLOTH: 10, IRON: 5, LEATHER: 4, STEEL: 4}, {SMALL: 1}, {}, [&"", &"", &"", &""], {BOWL: 2}, 11), "准备验收 20 制作入仓前置")
+	await _move_player_to(med_area)
+	_press_real_key(KEY_F)
+	await process_frame
+	var medium_id := &"core:consumable/medium_syringe"
+	var medium_row := _mc_row(panel, medium_id)
+	_click(medium_row)
+	await process_frame
+	_click(panel.get_node("%MaxButton"))
+	_click(panel.get_node("%CraftButton"))
+	await process_frame
+	_check(_ui_snapshot().get_warehouse_quantity(medium_id) == 2 and int(_mc_mat_map().get(CLOTH, -1)) == 2 and int(_mc_mat_map().get(IRON, -1)) == 1, "医疗台批量制作 2 支中型血针直接入仓库且扣布 8 铁 4")
+	_click(panel.get_node("%CloseButton"))
+	await process_frame
+	_check(_base.get("_modal") == _base_script.Modal.NONE and _controls_restored(), "医疗台关闭按钮关闭后恢复探索控制")
+
+	# 现有仓库消耗品页点击“取 1”两次取出全部新制中型血针。
+	var wpanel: Control = _base.get("base_ui").get_node("%WarehousePanel")
+	await _ui_open_warehouse(_base.get_node("Facility/Warehouse/InteractionArea"))
+	_click(wpanel.get_node("%ConsumableCategoryButton"))
+	await process_frame
+	await process_frame
+	for i in 2:
+		var mrow := _find_consumable_row(wpanel.get_node("%ItemsBox"), medium_id)
+		_check(mrow != null, "仓库消耗品页列出刚制作的中型血针")
+		if mrow != null:
+			_click(mrow.get_node("Margin/RowLine/Controls/QuickButton"))
+		await process_frame
+		await process_frame
+	_check(_ui_snapshot().get_warehouse_quantity(medium_id) == 0 and _ui_snapshot().get_backpack_unequipped_quantity(medium_id) == 2, "经现有仓库 UI 将新制血针全部取出到背包未装备池")
+	await _ui_close_via_esc()
+	_check(_controls_restored(), "关闭仓库后恢复探索控制")
+
+	# 现有 Tab 背包装备到槽 1，核对四槽与库存变化。
+	await _ui_open_menu()
+	var menu: Control = _base.get("base_ui").get_node("%PlayerMenu")
+	_check(_base.get("_modal") == _base_script.Modal.PLAYER_MENU, "Tab 打开基地背包菜单")
+	await _ui_click_equip_unequipped(menu, medium_id, 0)
+	_check(_ui_snapshot().slots[0] == medium_id and _ui_snapshot().get_backpack_unequipped_quantity(medium_id) == 1 and _ui_snapshot().total_carried_count == 2, "新制血针经现有 Tab 菜单装备到槽 1 且槽内/未装备不重复计数")
+	await _ui_close_via_esc()
+	_check(_controls_restored() and Input.mouse_mode == expected_mouse_mode, "Tab 装备完成后关闭恢复全部控制与鼠标")
+
+	# 顺带回归：分解台打开分解模式正常，医疗制作不混入仓库战利品列表。
+	await _move_player_to(_base.get_node("Facility/DismantleStation/InteractionArea"))
+	_press_real_key(KEY_F)
+	await process_frame
+	_check(_base.get("_modal") == _base_script.Modal.DISMANTLE and wpanel.visible and not wpanel.get_node("%CategoryBar").visible, "医疗台使用后分解台原有模式不受影响")
+	await _ui_close_via_esc()
+	_check(_ui_mgr.get_warehouse_snapshot().total_weight_grams == _find_item_quantity(_ui_mgr.get_warehouse_snapshot(), BOWL) * int(_loot_defs[BOWL].get_weight_grams()), "仓库战利品承重仅计原战利品木碗，新制血针不计入承重")
+	_med_phase_done.append("withdraw_equip")

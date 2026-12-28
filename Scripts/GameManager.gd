@@ -82,10 +82,13 @@ func _prepare_expedition(scene: Node) -> bool:
 	var retry_handler := _on_extraction_return_retry_requested.bind(expedition)
 	if not expedition.extraction_return_retry_requested.is_connected(retry_handler):
 		expedition.extraction_return_retry_requested.connect(retry_handler)
+	var death_retry_handler := _on_death_return_retry_requested.bind(expedition)
+	if not expedition.death_return_retry_requested.is_connected(death_retry_handler):
+		expedition.death_return_retry_requested.connect(death_retry_handler)
 	return true
 
 
-# 只接受当前远征处于探索阶段的请求，不允许从其他场景调用。
+# 开发调试 L 返回：只清除活动标记，不执行死亡损失或撤离结算。
 func return_to_base() -> bool:
 	if not OS.is_debug_build() or _transition_in_progress:
 		return false
@@ -96,7 +99,7 @@ func return_to_base() -> bool:
 	if expedition == null or not expedition.can_return_to_base():
 		return false
 	print("[GameManager] 开发调试返回：不执行撤离奖励结算。")
-	return _return_to_base()
+	return _return_debug_to_base()
 
 
 # 校验、准备基地、提交箱内战利品；保存成功后仅剩切场。
@@ -153,22 +156,58 @@ func _return_after_extraction(expedition: ExpeditionSystem, operation_id: int, b
 	expedition.show_extraction_return_retry(operation_id)
 
 
-# 监听者处理返回请求并检查结果，失败时保留当前远征供恢复或重试。
+# 调试返回请求处理失败时保留当前远征供恢复或重试。
 func _on_expedition_return_requested() -> void:
 	if not return_to_base():
-		push_error("[GameManager] 主动返回基地未提交；保留当前场景及可恢复的玩家数据。")
+		push_error("[GameManager] 开发调试返回未提交；保留当前场景及可恢复的玩家数据。")
 
 
-# 仅处理远征协调器发出的死亡确认通知，胜利仍由远征内部处理。
+# 死亡确认走独立损失提交：保存失败保留 DEAD 面板原地重试；保存成功后切场失败只重试切场。
 func _on_expedition_death_confirmed() -> void:
 	if _transition_in_progress:
 		return
-	if not _return_to_base():
-		push_error("[GameManager] 死亡确认后的返回未提交；保留当前场景供重试。")
+	var scene := get_tree().current_scene
+	if scene == null or scene.scene_file_path != EXPEDITION_SCENE_PATH:
+		return
+	var expedition := scene as ExpeditionSystem
+	if expedition == null or not expedition.can_commit_death_return():
+		return
+	var operation_id := expedition.get_death_return_operation_id()
+	if operation_id <= 0:
+		return
+	_transition_in_progress = true
+	var base := _instantiate_scene(BASE_SCENE_PATH)
+	if base == null:
+		_transition_in_progress = false
+		expedition.show_death_return_failure("死亡返回未完成：无法准备基地场景，请点击返回基地重试。")
+		return
+	if not PlayerLoadoutSystem.commit_expedition_loss():
+		base.free()
+		_transition_in_progress = false
+		expedition.show_death_return_failure("死亡消耗品结算保存失败：数据未变更，请点击返回基地重试。")
+		push_warning("[GameManager] 死亡消耗品结算保存失败，已保留长期记录与重试入口。")
+		return
+	if not expedition.confirm_death_return_committed(operation_id):
+		push_error("[GameManager] 死亡消耗品结算已保存，但远征终局确认失败。")
+	_return_after_death(expedition, operation_id, base)
 
 
-# 主动返回与死亡确认复用同一保存、清标记和场景切换路径。
-func _return_to_base() -> bool:
+# 死亡已提交后的返回重试：核对操作身份后只重新切场，不再写档。
+func _on_death_return_retry_requested(operation_id: int, expedition: ExpeditionSystem) -> void:
+	if not _can_process_extraction_event(expedition) or not expedition.is_death_return_pending(operation_id):
+		return
+	_return_after_death(expedition, operation_id, _instantiate_scene(BASE_SCENE_PATH))
+
+
+func _return_after_death(expedition: ExpeditionSystem, operation_id: int, base: Node) -> void:
+	if base != null and _commit_transition(base):
+		return
+	_transition_in_progress = false
+	expedition.show_death_return_retry(operation_id)
+
+
+# 开发调试返回只保存清标记，长期携带消耗品保持出征值。
+func _return_debug_to_base() -> bool:
 	var scene := _instantiate_scene(BASE_SCENE_PATH)
 	return scene != null and _save_and_transition(scene, false)
 

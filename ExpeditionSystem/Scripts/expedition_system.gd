@@ -6,11 +6,14 @@ extends Node
 const ExtractionSettlement = preload("res://ExpeditionSystem/Scripts/ExpeditionExtractionSettlement.gd")
 const LootDefinition = preload("res://Scripts/Content/LootDefinition.gd")
 const MaterialDefinition = preload("res://Scripts/Content/MaterialDefinition.gd")
+const ConsumableContracts = preload("res://PlayerLoadoutSystem/consumable_contracts.gd")
+const ExpeditionConsumableContracts = preload("res://ExpeditionSystem/Scripts/ExpeditionConsumableContracts.gd")
 
 signal death_confirmed
 signal return_to_base_requested
 signal extraction_requested(event: ExpeditionExtractionRequestedEvent)
 signal extraction_return_retry_requested(event: ExpeditionExtractionRequestedEvent)
+signal death_return_retry_requested(operation_id: int)
 
 var _expedition_manager: ExpeditionManager
 
@@ -35,6 +38,8 @@ func _ready() -> void:
 		_expedition_manager.extraction_requested.connect(_on_extraction_requested)
 	if not _expedition_manager.extraction_return_retry_requested.is_connected(_on_extraction_return_retry_requested):
 		_expedition_manager.extraction_return_retry_requested.connect(_on_extraction_return_retry_requested)
+	if not _expedition_manager.death_return_retry_requested.is_connected(_on_death_return_retry_requested):
+		_expedition_manager.death_return_retry_requested.connect(_on_death_return_retry_requested)
 
 
 # 释放缓存，不跨场景生命周期持有内部节点。
@@ -67,9 +72,20 @@ func initialize_player_data(request: ExpeditionInitializationRequest) -> Expedit
 	if loot_definitions.is_empty() or material_definitions.is_empty():
 		push_error("[ExpeditionSystem] 玩家数据初始化失败：正式战利品或材料目录为空。")
 		return ExpeditionInitializationResult.new(false)
+	if not (request.backpack_consumables is Dictionary) or not (request.quick_slots is Array):
+		push_error("[ExpeditionSystem] 玩家数据初始化失败：消耗品交接容器类型无效。")
+		return ExpeditionInitializationResult.new(false)
+	var consumable_definitions: Dictionary[StringName, ConsumableDefinition] = {}
+	for id in ContentCatalog.get_consumable_ids():
+		var consumable := ContentCatalog.get_consumable(id) as ConsumableDefinition
+		if consumable == null:
+			push_error("[ExpeditionSystem] 玩家数据初始化失败：消耗品定义缺失 %s。" % id)
+			return ExpeditionInitializationResult.new(false)
+		consumable_definitions[id] = consumable
 	return ExpeditionInitializationResult.new(_expedition_manager.initialize_player_data(
 		request.source_weapon, request.carried_limit_grams, request.storage_limit_grams,
-		loot_definitions, material_definitions
+		loot_definitions, material_definitions, 0, consumable_definitions,
+		request.backpack_consumables, request.quick_slots
 	))
 
 
@@ -111,6 +127,79 @@ func show_extraction_return_retry(operation_id: int) -> void:
 		_expedition_manager.show_extraction_return_retry(operation_id)
 
 
+# 查询远征探索消耗品与生命值的独立展示快照。
+func get_expedition_consumable_snapshot() -> ExpeditionConsumableContracts.ExpeditionConsumableSnapshot:
+	if not _ensure_manager():
+		return ExpeditionConsumableContracts.ExpeditionConsumableSnapshot.new(null, 0.0, 0.0, false)
+	return _expedition_manager.get_expedition_consumable_snapshot()
+
+
+# 提交探索阶段使用消耗品意图，业务规则与状态门禁由内部 Manager 决定。
+func use_exploration_consumable(request: ExpeditionConsumableContracts.ExpeditionConsumableUseRequest) -> ExpeditionConsumableContracts.ExpeditionConsumableResult:
+	if not _ensure_manager():
+		return ExpeditionConsumableContracts.ExpeditionConsumableResult.new(false, "远征消耗品数据不可用。", "", 0.0, ExpeditionConsumableContracts.ExpeditionConsumableSnapshot.new(null, 0.0, 0.0, false))
+	return _expedition_manager.use_exploration_consumable(request)
+
+
+# 提交探索阶段装备或替换快捷槽意图。
+func equip_exploration_consumable(request: ConsumableContracts.ConsumableEquipRequest) -> ExpeditionConsumableContracts.ExpeditionConsumableResult:
+	if not _ensure_manager():
+		return _unavailable_consumable_result("远征消耗品数据不可用。")
+	return _expedition_manager.equip_exploration_consumable(request)
+
+
+# 提交探索阶段卸下快捷槽意图。
+func unequip_exploration_consumable(request: ConsumableContracts.ConsumableUnequipRequest) -> ExpeditionConsumableContracts.ExpeditionConsumableResult:
+	if not _ensure_manager():
+		return _unavailable_consumable_result("远征消耗品数据不可用。")
+	return _expedition_manager.unequip_exploration_consumable(request)
+
+
+# 提交探索阶段交换快捷槽意图。
+func swap_exploration_consumables(request: ConsumableContracts.ConsumableSwapRequest) -> ExpeditionConsumableContracts.ExpeditionConsumableResult:
+	if not _ensure_manager():
+		return _unavailable_consumable_result("远征消耗品数据不可用。")
+	return _expedition_manager.swap_exploration_consumables(request)
+
+
+# 查询当前是否允许提交死亡损失结算。
+func can_commit_death_return() -> bool:
+	return _ensure_manager() and _expedition_manager.can_commit_death_return()
+
+
+# 返回当前死亡返回操作身份，未就绪返回 -1。
+func get_death_return_operation_id() -> int:
+	return _expedition_manager.get_death_return_operation_id() if _ensure_manager() else -1
+
+
+# 通知远征死亡消耗品结算已完成文件提交。
+func confirm_death_return_committed(operation_id: int) -> bool:
+	return _ensure_manager() and _expedition_manager.confirm_death_return_committed(operation_id)
+
+
+# 查询指定死亡操作是否处于已提交、仅待切场状态。
+func is_death_return_pending(operation_id: int) -> bool:
+	return _ensure_manager() and _expedition_manager.is_death_return_pending(operation_id)
+
+
+# 保存失败时在既有失败面板显示原因并保留重试入口。
+func show_death_return_failure(reason: String) -> void:
+	if _ensure_manager():
+		_expedition_manager.show_death_return_failure(reason)
+
+
+# 已提交后的切场失败只展示返回重试。
+func show_death_return_retry(operation_id: int) -> void:
+	if _ensure_manager():
+		_expedition_manager.show_death_return_retry(operation_id)
+
+
+func _unavailable_consumable_result(reason: String) -> ExpeditionConsumableContracts.ExpeditionConsumableResult:
+	return ExpeditionConsumableContracts.ExpeditionConsumableResult.new(
+		false, reason, "", 0.0, ExpeditionConsumableContracts.ExpeditionConsumableSnapshot.new(null, 0.0, 0.0, false)
+	)
+
+
 # 直接 Editor 初始化失败时停止探索并清理远征数据；可重复调用。
 func abort_failed_initialization() -> void:
 	if _ensure_manager():
@@ -135,3 +224,8 @@ func _on_extraction_requested(operation_id: int) -> void:
 # 转发已入库操作的返回意图，不触发新的战利品入库。
 func _on_extraction_return_retry_requested(operation_id: int) -> void:
 	extraction_return_retry_requested.emit(ExpeditionExtractionRequestedEvent.new(operation_id))
+
+
+# 转发已保存死亡的返回重试意图，不触发新的损失提交。
+func _on_death_return_retry_requested(operation_id: int) -> void:
+	death_return_retry_requested.emit(operation_id)

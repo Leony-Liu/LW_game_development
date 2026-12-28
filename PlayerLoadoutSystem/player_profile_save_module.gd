@@ -1,10 +1,11 @@
-## 将玩家长期模型映射为 PROFILE v2 数据，文件读写由 SaveManager 负责。
-## 支持合法 v1 副本补空库存与初始承重迁移；恢复在临时模型完成，失败不覆盖现有数据。
+## 将玩家长期模型映射为 PROFILE v3 数据，文件读写由 SaveManager 负责。
+## 支持合法 v1、v2 副本迁移（消耗品三字段补空且不补赠品）；恢复在临时模型完成，失败不覆盖现有数据。
 class_name PlayerProfileSaveModule
 extends SaveModule
 
 const Profile = preload("res://PlayerLoadoutSystem/player_profile.gd")
 const Calculator = preload("res://PlayerLoadoutSystem/warehouse_calculator.gd")
+const ConsumableCalc = preload("res://PlayerLoadoutSystem/consumable_calculator.gd")
 const Weapon = preload("res://Scripts/RefCounted/WeaponInstance.gd")
 
 var current: Profile
@@ -15,14 +16,16 @@ var _loot_definitions: Dictionary
 var _material_ids: Array[StringName] = []
 var _initial_warehouse_limit_grams: int
 var _calculator: Calculator
+var _consumable_calc: ConsumableCalc
 
-# 注入只读模板、仓库定义与迁移补值依赖，不依赖全局加载顺序。
+# 注入只读模板、仓库与消耗品定义及迁移补值依赖，不依赖全局加载顺序。
 func _init(
 	cards: Dictionary,
 	weapons: Dictionary,
 	loot_definitions: Dictionary,
 	material_definitions: Dictionary,
-	initial_warehouse_limit_grams: int
+	initial_warehouse_limit_grams: int,
+	consumable_definitions: Dictionary = {}
 ) -> void:
 	_cards = cards
 	_weapons = weapons
@@ -31,6 +34,7 @@ func _init(
 		_material_ids.append(StringName(key))
 	_initial_warehouse_limit_grams = initial_warehouse_limit_grams
 	_calculator = Calculator.new(loot_definitions, material_definitions)
+	_consumable_calc = ConsumableCalc.new(consumable_definitions)
 
 # 新档使用独立且稳定的模块键。
 func get_module_key() -> String:
@@ -40,36 +44,55 @@ func get_module_key() -> String:
 func supports_scope(scope: StringName) -> bool:
 	return scope == &"PROFILE"
 
-# PROFILE 当前为 v2，v1 通过 migrate_save_data 迁移。
+# PROFILE 当前为 v3，v1、v2 通过 migrate_save_data 迁移。
 func get_schema_version(scope: StringName) -> int:
-	return 2 if supports_scope(scope) else 0
+	return 3 if supports_scope(scope) else 0
 
-# 仅将 v1 合法副本转换为 v2，不修改原字典，由下次正常保存写回。
+# 将合法 v1 或 v2 副本转换为 v3，不修改原字典，由下次正常保存写回。
 func migrate_save_data(scope: StringName, data: Variant) -> Dictionary:
 	if scope != &"PROFILE" or not data is Dictionary:
 		return {}
-	var version: Variant = data.get("schema_version")
-	if version == 2:
+	var raw_version: Variant = data.get("schema_version")
+	if not (raw_version is int or raw_version is float) or int(raw_version) != raw_version:
+		return {}
+	var version := int(raw_version)
+	if version == 3:
 		return data
-	# v1 不含仓库字段，拒绝混合版本，避免补默认值时覆盖已有库存。
-	if version != 1 or data.has("warehouse_loot") or data.has("warehouse_limit_grams"):
-		return {}
-	if _decode_v1(data) == null:
-		return {}
-	if _initial_warehouse_limit_grams < 1 or _initial_warehouse_limit_grams > Profile.MAX_COUNT:
-		return {}
 	var migrated: Dictionary = data.duplicate(true)
-	migrated["schema_version"] = 2
-	migrated["warehouse_loot"] = {}
-	migrated["warehouse_limit_grams"] = _initial_warehouse_limit_grams
+	if version == 1:
+		# v1 不含仓库字段，拒绝混合版本，避免补默认值时覆盖已有库存。
+		if data.has("warehouse_loot") or data.has("warehouse_limit_grams") or _has_consumable_fields(data):
+			return {}
+		if _decode_v1(data) == null:
+			return {}
+		if _initial_warehouse_limit_grams < 1 or _initial_warehouse_limit_grams > Profile.MAX_COUNT:
+			return {}
+		migrated["warehouse_loot"] = {}
+		migrated["warehouse_limit_grams"] = _initial_warehouse_limit_grams
+	elif version == 2:
+		if not data.has("warehouse_loot") or not data.has("warehouse_limit_grams") or _has_consumable_fields(data):
+			return {}
+		if _decode_v2(data) == null:
+			return {}
+	else:
+		return {}
+	# 旧档迁移只补空消耗品字段，绝不发放新档赠品。
+	migrated["schema_version"] = 3
+	migrated["warehouse_consumables"] = {}
+	migrated["backpack_consumables"] = {}
+	migrated["quick_slots"] = ["", "", "", ""]
 	return migrated if validate_save_data(migrated) else {}
+
+# 判断输入是否混入 v3 消耗品字段。
+func _has_consumable_fields(data: Dictionary) -> bool:
+	return data.has("warehouse_consumables") or data.has("backpack_consumables") or data.has("quick_slots")
 
 # 仅读取即将提交的状态。
 func can_save() -> bool:
 	var data := staged if staged != null else current
-	return data != null and data.validate() and _valid_warehouse(data.warehouse_loot)
+	return data != null and _valid_warehouse(data.warehouse_loot) and _consumable_calc.validate_profile(data)
 
-# 将实例转为有序字典，将仓库与材料标识显式转换为 JSON 字符串键。
+# 将实例转为有序字典，将仓库、消耗品与材料标识显式转换为 JSON 字符串键。
 func get_save_data() -> Dictionary:
 	var data := staged if staged != null else current
 	if data == null:
@@ -83,6 +106,15 @@ func get_save_data() -> Dictionary:
 	var warehouse := {}
 	for id in data.warehouse_loot:
 		warehouse[String(id)] = data.warehouse_loot[id]
+	var consumables := {}
+	for id in data.warehouse_consumables:
+		consumables[String(id)] = data.warehouse_consumables[id]
+	var backpack_consumables := {}
+	for id in data.backpack_consumables:
+		backpack_consumables[String(id)] = data.backpack_consumables[id]
+	var slots: Array[String] = []
+	for slot_id in data.quick_slots:
+		slots.append(String(slot_id))
 	return {
 		"schema_version": get_schema_version(&"PROFILE"),
 		"owned_weapons": weapons,
@@ -92,6 +124,9 @@ func get_save_data() -> Dictionary:
 		"storage_limit_grams": data.storage_limit_grams,
 		"materials": balances,
 		"warehouse_loot": warehouse,
+		"warehouse_consumables": consumables,
+		"backpack_consumables": backpack_consumables,
+		"quick_slots": slots,
 		"warehouse_limit_grams": data.warehouse_limit_grams,
 		"soul": data.soul,
 		"prototype_gold": data.prototype_gold,
@@ -130,17 +165,24 @@ func _valid_weapon(raw: Variant) -> bool:
 				return false
 	return true
 
-# 验证完整 v2 数据后再还原玩家模型。
+# 验证完整 v3 数据后再还原玩家模型。
 func _decode(raw: Variant) -> Profile:
-	return _decode_version(raw, 2)
+	return _decode_version(raw, 3)
 
 # 仅供迁移预检 v1 数据。
 func _decode_v1(raw: Variant) -> Profile:
 	return _decode_version(raw, 1)
 
+# 仅供迁移预检 v2 数据。
+func _decode_v2(raw: Variant) -> Profile:
+	return _decode_version(raw, 2)
+
 # 按指定 schema 版本还原到独立模型。
 func _decode_version(raw: Variant, version: int) -> Profile:
-	if not raw is Dictionary or raw.get("schema_version") != version:
+	if not raw is Dictionary:
+		return null
+	var raw_schema: Variant = raw.get("schema_version")
+	if not (raw_schema is int or raw_schema is float) or int(raw_schema) != version or int(raw_schema) != raw_schema:
 		return null
 	if not raw.get("owned_weapons") is Array or not raw.get("current_weapon_uid") is String:
 		return null
@@ -149,10 +191,17 @@ func _decode_version(raw: Variant, version: int) -> Profile:
 	for key in ["carried_limit_grams", "storage_limit_grams", "soul", "prototype_gold"]:
 		if not _count(raw.get(key)):
 			return null
-	if version == 2:
+	if version >= 2:
 		if not _count(raw.get("warehouse_limit_grams")) or int(raw.warehouse_limit_grams) < 1:
 			return null
 		if not _valid_warehouse(raw.get("warehouse_loot")):
+			return null
+	if version >= 3:
+		if not _consumable_calc.validate_raw_map(raw.get("warehouse_consumables")):
+			return null
+		if not _consumable_calc.validate_raw_map(raw.get("backpack_consumables")):
+			return null
+		if not _consumable_calc.validate_raw_slots(raw.get("quick_slots")):
 			return null
 	var profile := Profile.new()
 	profile.current_weapon_uid = raw.current_weapon_uid
@@ -161,13 +210,20 @@ func _decode_version(raw: Variant, version: int) -> Profile:
 	profile.storage_limit_grams = int(raw.storage_limit_grams)
 	profile.soul = int(raw.soul)
 	profile.prototype_gold = int(raw.prototype_gold)
-	if version == 2:
+	if version >= 2:
 		profile.warehouse_limit_grams = int(raw.warehouse_limit_grams)
 		for key in raw.warehouse_loot:
 			profile.warehouse_loot[StringName(key)] = int(raw.warehouse_loot[key])
 	elif _initial_warehouse_limit_grams >= 1:
 		# v1 尚无仓库字段，预检时借用注入的批准容量以满足模型正数约束。
 		profile.warehouse_limit_grams = _initial_warehouse_limit_grams
+	if version >= 3:
+		for key in raw.warehouse_consumables:
+			profile.warehouse_consumables[StringName(key)] = int(raw.warehouse_consumables[key])
+		for key in raw.backpack_consumables:
+			profile.backpack_consumables[StringName(key)] = int(raw.backpack_consumables[key])
+		for index in Profile.QUICK_SLOT_COUNT:
+			profile.quick_slots[index] = StringName(raw.quick_slots[index])
 	for key in raw.materials:
 		if not key is String or not _material_ids.has(StringName(key)) or not _count(raw.materials[key]):
 			return null
@@ -179,7 +235,7 @@ func _decode_version(raw: Variant, version: int) -> Profile:
 		if weapon == null:
 			return null
 		profile.owned_weapons.append(weapon)
-	return profile if profile.validate() else null
+	return profile if _consumable_calc.validate_profile(profile) else null
 
 # 预检不替换运行时模型。
 func validate_save_data(data: Variant) -> bool:

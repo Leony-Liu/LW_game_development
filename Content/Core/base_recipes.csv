@@ -1,0 +1,11 @@
+consumable_id,material_id,quantity
+small_syringe,cloth,2
+small_syringe,iron,1
+medium_syringe,cloth,4
+medium_syringe,iron,2
+large_syringe,cloth,6
+large_syringe,iron,3
+large_syringe,leather,2
+special_syringe,cloth,8
+special_syringe,steel,2
+special_syringe,leather,3

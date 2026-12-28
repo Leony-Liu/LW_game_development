@@ -3,25 +3,99 @@
 [ext_resource type="Script" uid="uid://b5yqkdig8tf0" path="res://ExpeditionSystem/WorldSystem/PlayerVisual/Lantern/LanternController.gd" id="1_controller"]
 [ext_resource type="PackedScene" uid="uid://d2hctujx70p8o" path="res://ExpeditionSystem/WorldSystem/PlayerVisual/Lantern/oil_lantern_001_production.tscn" id="2_w5l3q"]
 
+[sub_resource type="CylinderMesh" id="CylinderMesh_wick"]
+top_radius = 0.012
+bottom_radius = 0.013
+height = 0.04
+radial_segments = 8
+rings = 1
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_wick"]
+albedo_color = Color(0.2, 0.14, 0.1, 1)
+roughness = 0.9
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_flame_core"]
+resource_local_to_scene = true
+albedo_color = Color(0, 0, 0, 1)
+roughness = 1.0
+emission_enabled = true
+emission = Color(1, 0.94, 0.76, 1)
+emission_energy_multiplier = 1.15
+
+[sub_resource type="SphereMesh" id="SphereMesh_flame_core"]
+radius = 0.0125
+height = 0.078
+radial_segments = 10
+rings = 5
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_flame_halo"]
+resource_local_to_scene = true
+transparency = 1
+render_priority = 0
+albedo_color = Color(0, 0, 0, 0.18)
+roughness = 1.0
+emission_enabled = true
+emission = Color(1, 0.5, 0.16, 1)
+emission_energy_multiplier = 0.85
+
+[sub_resource type="SphereMesh" id="SphereMesh_flame_halo"]
+radius = 0.018
+height = 0.098
+radial_segments = 10
+rings = 5
+
 [node name="Lantern" type="Node3D" unique_id=621698834 node_paths=PackedStringArray("gravity_pivot", "motion_pivot", "lantern_light")]
 script = ExtResource("1_controller")
 gravity_pivot = NodePath("LanternGravityPivot")
 motion_pivot = NodePath("LanternGravityPivot/LanternMotionPivot")
-lantern_light = NodePath("LanternGravityPivot/LanternMotionPivot/LanternLight")
+lantern_light = NodePath("LanternLight")
 
 [node name="LanternGravityPivot" type="Node3D" parent="." unique_id=1711920898]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.51, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.6215962, -0.5507384, -0.86400044)
 
 [node name="LanternMotionPivot" type="Node3D" parent="LanternGravityPivot" unique_id=220563692]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.50525844, 0)
 
 [node name="ModelRoot" type="Node3D" parent="LanternGravityPivot/LanternMotionPivot" unique_id=1337135507]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1.0158918, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.7358918, 0)
 
 [node name="Oil_Lantern_001_Production" parent="LanternGravityPivot/LanternMotionPivot/ModelRoot" unique_id=1338732251 instance=ExtResource("2_w5l3q")]
 
-[node name="LanternLight" type="OmniLight3D" parent="LanternGravityPivot/LanternMotionPivot" unique_id=1590428343]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.6566254, 0)
-light_color = Color(1, 0.76, 0.46, 1)
-light_energy = 1.2
-omni_range = 8.0
+[node name="BodyFillLight" type="OmniLight3D" parent="LanternGravityPivot/LanternMotionPivot/ModelRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.24, 0.5, 0.34)
+light_cull_mask = 1024
+light_color = Color(1, 0.8, 0.56, 1)
+light_energy = 0.85
+omni_range = 1.05
+
+[node name="Wick" type="MeshInstance3D" parent="LanternGravityPivot/LanternMotionPivot/ModelRoot"]
+layers = 1024
+cast_shadow = 0
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.302, 0)
+mesh = SubResource("CylinderMesh_wick")
+material_override = SubResource("StandardMaterial3D_wick")
+
+[node name="FlameRoot" type="Node3D" parent="LanternGravityPivot/LanternMotionPivot/ModelRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.282, 0)
+
+[node name="FlameCore" type="MeshInstance3D" parent="LanternGravityPivot/LanternMotionPivot/ModelRoot/FlameRoot"]
+layers = 2048
+cast_shadow = 0
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.076, 0)
+material_override = SubResource("StandardMaterial3D_flame_core")
+mesh = SubResource("SphereMesh_flame_core")
+
+[node name="FlameHalo" type="MeshInstance3D" parent="LanternGravityPivot/LanternMotionPivot/ModelRoot/FlameRoot"]
+layers = 2048
+cast_shadow = 0
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.076, 0)
+material_override = SubResource("StandardMaterial3D_flame_halo")
+mesh = SubResource("SphereMesh_flame_halo")
+
+[node name="LanternLight" type="OmniLight3D" parent="." unique_id=1590428343]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.15, -0.16, 0)
+light_cull_mask = 4294964223
+light_color = Color(1, 0.768627, 0.486275, 1)
+light_energy = 1.75
+omni_range = 7.2
+omni_attenuation = 0.85

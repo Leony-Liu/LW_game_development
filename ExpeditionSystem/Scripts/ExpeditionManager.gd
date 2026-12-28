@@ -6,11 +6,15 @@ extends Node
 const ExpeditionPlayerData = preload("res://Scripts/RefCounted/ExpeditionPlayerData.gd")
 const CardWorkbenchSession = preload("res://Scripts/RefCounted/CardWorkbenchSession.gd")
 const BattleEndedEvent = preload("res://ExpeditionSystem/BattleSystem/Scripts/BattleEndedEvent.gd")
+const Prompt = preload("res://UI/InteractionPrompt.gd")
 const LootPickup = preload("res://ExpeditionSystem/WorldSystem/RoomSystem/Scripts/LootPickup.gd")
 const LootCargo = preload("res://Scripts/RefCounted/ExpeditionLootCargo.gd")
 const ConversionStorage = preload("res://ExpeditionSystem/WorldSystem/RoomSystem/Scripts/ConversionStorageFacility.gd")
 const ExtractionSettlement = preload("res://ExpeditionSystem/Scripts/ExpeditionExtractionSettlement.gd")
 const Contracts = preload("res://ExpeditionSystem/Scripts/ExpeditionLootContracts.gd")
+const ConsumableContracts = preload("res://PlayerLoadoutSystem/consumable_contracts.gd")
+const ConsumableCalc = preload("res://PlayerLoadoutSystem/consumable_calculator.gd")
+const ExpeditionConsumableContracts = preload("res://ExpeditionSystem/Scripts/ExpeditionConsumableContracts.gd")
 const TEST_LOOT_PLACED_META: StringName = &"_expedition_test_loot_placed"
 const TEST_LOOT_Y: float = 0.1
 const TEST_LOOT_TOP_Z: float = 2.6
@@ -22,14 +26,19 @@ signal death_confirmed
 signal return_to_base_requested
 signal extraction_requested(operation_id: int)
 signal extraction_return_retry_requested(operation_id: int)
+signal death_return_retry_requested(operation_id: int)
 signal soul_balance_changed(current_balance: int)
 
 enum TerminalState { ACTIVE, EXTRACTING, DEAD, EXTRACTED }
 var _terminal_state := TerminalState.ACTIVE
 var _extraction_operation_id := 0
+var _death_return_committed := false
+var _death_operation_id := 0
+var _next_terminal_operation_id := 0
 
 @export var world_manager: WorldManager
 @export var battle_manager: BattleManager
+@export var interaction_prompt: Prompt
 @export var result_ui: ExpeditionResultUI
 @export var player_menu: Control
 @export var conversion_storage_panel: Control
@@ -58,6 +67,7 @@ var _deck_initialized := false
 var _expedition_player_data: ExpeditionPlayerData
 var _loot_definitions: Dictionary[StringName, LootDefinition] = {}
 var _material_definitions: Dictionary[StringName, MaterialDefinition] = {}
+var _consumable_definitions: Dictionary = {}
 var _material_order: Array[StringName] = []
 var _player_menu_open := false
 var _storage_panel_open := false
@@ -68,6 +78,7 @@ var _encounter_accepted := false
 var _encounter_reward_active := false
 var _encounter_soul_reward: int = 0
 var _encounter_reward_claimed := false
+var _preview_message := ""
 var _preview_pickup: LootPickup
 var _preview_cargo_version: int = -1
 var _cargo_version: int = 0
@@ -103,8 +114,8 @@ func _process(_delta: float) -> void:
 	if _storage_panel_open and not _can_keep_storage_panel_open():
 		_close_storage_panel(_can_keep_exploration_modal())
 	if is_instance_valid(world_manager):
-		world_manager.update_interaction_targets(_can_begin_terminal_operation())
-	_refresh_loot_preview()
+		world_manager.update_interaction_targets(_can_begin_terminal_operation() and is_instance_valid(interaction_prompt))
+	_refresh_interaction_prompt()
 
 
 # 接受只代表已锁定操作并上报，应用层仍须验证结算及保存。
@@ -160,7 +171,14 @@ func build_extraction_settlement(operation_id: int) -> ExtractionSettlement:
 		if not quantity is int or quantity <= 0:
 			return ExtractionSettlement.new(operation_id, "撤离未完成：箱内物品 %s 的数量无效。" % content_id)
 		candidates[content_id] = quantity
-	return ExtractionSettlement.new(operation_id, "", candidates)
+	var normalized_consumables := ConsumableCalc.new(_consumable_definitions).normalize_carried_containers(
+		_expedition_player_data.get_backpack_consumables_snapshot(), _expedition_player_data.get_quick_slots_snapshot()
+	)
+	if normalized_consumables.is_empty():
+		return ExtractionSettlement.new(operation_id, "撤离未完成：随身消耗品数据未通过校验。")
+	var final_backpack: Dictionary[StringName, int] = normalized_consumables["unequipped"]
+	var final_slots: Array[StringName] = normalized_consumables["slots"]
+	return ExtractionSettlement.new(operation_id, "", candidates, final_backpack, final_slots)
 
 
 # 存档提交后锁定终局，当前实例只允许完成返回。
@@ -186,10 +204,218 @@ func show_extraction_return_retry(operation_id: int) -> void:
 	result_ui.show_extraction_return_retry()
 
 
-# 重试意图携带原撤离身份，由应用层重新准备基地。
+# 重试意图携带已提交操作身份，由应用层只切场不重复结算。
 func _on_extraction_return_retry_pressed() -> void:
 	if is_extraction_return_pending(_extraction_operation_id):
 		extraction_return_retry_requested.emit(_extraction_operation_id)
+	elif _death_return_committed and _death_operation_id > 0:
+		death_return_retry_requested.emit(_death_operation_id)
+
+
+# 探索消耗品总门闩：仅允许有效 EXPLORE（Tab 背包模态或无冲突空闲探索）且无战斗/结算/切场。
+func _can_operate_exploration_consumables() -> bool:
+	if (
+		not is_inside_tree() or owner == null or get_tree().current_scene != owner
+		or not _deck_initialized or _expedition_player_data == null
+		or _terminal_state != TerminalState.ACTIVE
+		or _is_starting_battle or _result_pending or _encounter_accepted
+		or not is_instance_valid(battle_manager) or battle_manager.is_battle_active or battle_manager.is_starting_battle()
+		or not is_instance_valid(world_manager) or world_manager.current_state != WorldManager.WorldState.EXPLORE
+		or GameManager.is_scene_transition_pending()
+	):
+		return false
+	if _player_menu_open:
+		return world_manager.is_exploration_modal_valid()
+	return not _workbench_open and not _storage_panel_open and not _map_open and world_manager.can_interact_in_exploration()
+
+
+# 组装独立探索消耗品展示快照（含当前 HP、上限与实时可操作标记）。
+func get_expedition_consumable_snapshot() -> ExpeditionConsumableContracts.ExpeditionConsumableSnapshot:
+	if _expedition_player_data == null:
+		return ExpeditionConsumableContracts.ExpeditionConsumableSnapshot.new(null, 0.0, 0.0, false)
+	return ExpeditionConsumableContracts.ExpeditionConsumableSnapshot.new(
+		_expedition_player_data.build_consumable_snapshot(),
+		_expedition_player_data.get_current_hp(), _expedition_player_data.get_max_hp(),
+		_can_operate_exploration_consumables()
+	)
+
+
+# 探索阶段使用血针：状态门闩通过后委托 ExpeditionPlayerData 原子结算库存与 HP。
+func use_exploration_consumable(request: ExpeditionConsumableContracts.ExpeditionConsumableUseRequest) -> ExpeditionConsumableContracts.ExpeditionConsumableResult:
+	if not _can_operate_exploration_consumables():
+		return _consumable_rejected("当前处于战斗、准备、结算或切场阶段，无法操作探索消耗品。")
+	var label := _use_target_label(request)
+	var hp_before := _expedition_player_data.get_current_hp()
+	var reason := _expedition_player_data.use_exploration_consumable(request)
+	if reason != "":
+		return _consumable_rejected(reason)
+	var hp_after := _expedition_player_data.get_current_hp()
+	var healed := maxf(0.0, hp_after - hp_before)
+	var message := "使用%s，恢复 %s HP（当前 %s/%s）。" % [
+		label, _fmt_hp(healed), _fmt_hp(hp_after), _fmt_hp(_expedition_player_data.get_max_hp())
+	]
+	return ExpeditionConsumableContracts.ExpeditionConsumableResult.new(
+		true, "", message, healed, get_expedition_consumable_snapshot()
+	)
+
+
+# 探索阶段装备或替换快捷槽。
+func equip_exploration_consumable(request: ConsumableContracts.ConsumableEquipRequest) -> ExpeditionConsumableContracts.ExpeditionConsumableResult:
+	if not _can_operate_exploration_consumables():
+		return _consumable_rejected("当前状态不允许调整快捷槽。")
+	if _expedition_player_data == null:
+		return _consumable_rejected("远征消耗品数据不可用。")
+	var reason := _expedition_player_data.equip_exploration_consumable(request)
+	if reason != "":
+		return _consumable_rejected(reason)
+	return ExpeditionConsumableContracts.ExpeditionConsumableResult.new(
+		true, "", "快捷槽装备已更新。", 0.0, get_expedition_consumable_snapshot()
+	)
+
+
+# 探索阶段卸下快捷槽到未装备池。
+func unequip_exploration_consumable(request: ConsumableContracts.ConsumableUnequipRequest) -> ExpeditionConsumableContracts.ExpeditionConsumableResult:
+	if not _can_operate_exploration_consumables():
+		return _consumable_rejected("当前状态不允许调整快捷槽。")
+	if _expedition_player_data == null:
+		return _consumable_rejected("远征消耗品数据不可用。")
+	var reason := _expedition_player_data.unequip_exploration_consumable(request)
+	if reason != "":
+		return _consumable_rejected(reason)
+	return ExpeditionConsumableContracts.ExpeditionConsumableResult.new(
+		true, "", "已卸下消耗品。", 0.0, get_expedition_consumable_snapshot()
+	)
+
+
+# 探索阶段交换两个快捷槽。
+func swap_exploration_consumables(request: ConsumableContracts.ConsumableSwapRequest) -> ExpeditionConsumableContracts.ExpeditionConsumableResult:
+	if not _can_operate_exploration_consumables():
+		return _consumable_rejected("当前状态不允许调整快捷槽。")
+	if _expedition_player_data == null:
+		return _consumable_rejected("远征消耗品数据不可用。")
+	var reason := _expedition_player_data.swap_exploration_consumables(request)
+	if reason != "":
+		return _consumable_rejected(reason)
+	return ExpeditionConsumableContracts.ExpeditionConsumableResult.new(
+		true, "", "已交换快捷槽。", 0.0, get_expedition_consumable_snapshot()
+	)
+
+
+func _consumable_rejected(reason: String) -> ExpeditionConsumableContracts.ExpeditionConsumableResult:
+	return ExpeditionConsumableContracts.ExpeditionConsumableResult.new(false, reason, "", 0.0, get_expedition_consumable_snapshot())
+
+
+func _fmt_hp(value: float) -> String:
+	return String.num(value, 1).trim_suffix(".0")
+
+
+func _use_target_label(request: ExpeditionConsumableContracts.ExpeditionConsumableUseRequest) -> String:
+	if _expedition_player_data == null or request == null:
+		return "血针"
+	var snap := _expedition_player_data.build_consumable_snapshot()
+	if snap == null:
+		return "血针"
+	if request.from_quick_slot:
+		if request.slot_index is int and int(request.slot_index) >= 0 and int(request.slot_index) < 4:
+			var slot_view := snap.get_slot_view(int(request.slot_index))
+			if slot_view != null:
+				return slot_view.display_name
+	elif request.content_id is String or request.content_id is StringName:
+		var id := StringName(request.content_id)
+		for item in snap.backpack_unequipped_items:
+			if item.content_id == id:
+				return item.display_name
+	return "血针"
+
+
+# 仅处理当前已打开的 Tab 菜单意图，结果回推菜单刷新快照与反馈。
+func _on_menu_consumable_use_requested(request: ExpeditionConsumableContracts.ExpeditionConsumableUseRequest) -> void:
+	if _player_menu_open:
+		_push_consumable_menu_result(use_exploration_consumable(request), "use")
+
+
+func _on_menu_consumable_equip_requested(request: ConsumableContracts.ConsumableEquipRequest) -> void:
+	if _player_menu_open:
+		_push_consumable_menu_result(equip_exploration_consumable(request), "equip")
+
+
+func _on_menu_consumable_unequip_requested(request: ConsumableContracts.ConsumableUnequipRequest) -> void:
+	if _player_menu_open:
+		_push_consumable_menu_result(unequip_exploration_consumable(request), "unequip")
+
+
+func _on_menu_consumable_swap_requested(request: ConsumableContracts.ConsumableSwapRequest) -> void:
+	if _player_menu_open:
+		_push_consumable_menu_result(swap_exploration_consumables(request), "swap")
+
+
+func _push_consumable_menu_result(result: ExpeditionConsumableContracts.ExpeditionConsumableResult, action_kind: String) -> void:
+	if is_instance_valid(player_menu) and player_menu.has_method("display_expedition_consumable_result"):
+		player_menu.display_expedition_consumable_result(result, action_kind)
+
+
+# 死亡终局在失败确认按钮点击前保持未提交；外部查询额外要求应用未在切场。
+func can_commit_death_return() -> bool:
+	return _is_death_return_commit_ready() and not GameManager.is_scene_transition_pending()
+
+
+# 内部损失就绪判定：不含应用切场锁，供 GameManager 加锁后完成终局确认。
+func _is_death_return_commit_ready() -> bool:
+	return (
+		is_inside_tree() and owner != null and get_tree().current_scene == owner
+		and _deck_initialized and _expedition_player_data != null
+		and _terminal_state == TerminalState.DEAD and _result_pending and not _death_return_committed
+		and is_instance_valid(battle_manager) and battle_manager.battle_result == BattleManager.BattleResult.DEFEAT
+	)
+
+
+func get_death_return_operation_id() -> int:
+	if not can_commit_death_return():
+		return -1
+	if _death_operation_id <= 0:
+		_next_terminal_operation_id += 1
+		_death_operation_id = _next_terminal_operation_id
+	return _death_operation_id
+
+
+# 损失已落盘后锁定终局，禁止再次提交或恢复探索。
+func confirm_death_return_committed(operation_id: int) -> bool:
+	if not _is_death_return_commit_ready() or operation_id <= 0 or operation_id != _death_operation_id:
+		return false
+	_death_return_committed = true
+	_result_pending = false
+	close_workbench(false)
+	_close_expedition_map(false)
+	_close_player_menu(false)
+	_close_storage_panel(false)
+	if is_instance_valid(result_ui):
+		result_ui.hide_result()
+	if is_instance_valid(world_manager):
+		world_manager.update_interaction_targets(false)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	return true
+
+
+func is_death_return_pending(operation_id: int) -> bool:
+	return _death_return_committed and operation_id > 0 and operation_id == _death_operation_id
+
+
+func show_death_return_failure(reason: String) -> void:
+	if not can_commit_death_return():
+		return
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if is_instance_valid(result_ui):
+		result_ui.show_death_return_status(reason)
+
+
+func show_death_return_retry(operation_id: int) -> void:
+	if not is_death_return_pending(operation_id):
+		return
+	if is_instance_valid(world_manager):
+		world_manager.update_interaction_targets(false)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if is_instance_valid(result_ui):
+		result_ui.show_return_retry("死亡消耗品结算已保存", "随身消耗品损失已记录。暂时无法切换场景，请重试返回基地。")
 
 # 在焦点遍历前消费 Tab；关闭时不拦截其他系统的 Esc。
 func _input(event: InputEvent) -> void:
@@ -299,6 +525,7 @@ func _on_loot_pickup_requested(pickup: LootPickup) -> void:
 			_cargo_version += 1
 			_preview_pickup = null
 			pickup.mark_claimed()
+			interaction_prompt.hide_prompt()
 		LootCargo.Result.CAPACITY_EXCEEDED:
 			pickup.show_status("随身承重不足")
 		LootCargo.Result.UNKNOWN_ITEM:
@@ -334,7 +561,9 @@ func _open_player_menu() -> void:
 	if not world_manager.begin_exploration_modal():
 		return
 	_player_menu_open = true
-	player_menu.open_menu(get_player_deck(), _cargo_display(cargo.get_carried_snapshot(), true))
+	player_menu.open_expedition_menu(
+		get_player_deck(), _cargo_display(cargo.get_carried_snapshot(), true), get_expedition_consumable_snapshot()
+	)
 
 # 模态期间允许维持窗口，但任何世界、战斗或场景冲突都会使其失效。
 func _can_keep_exploration_modal() -> bool:
@@ -358,7 +587,7 @@ func _close_player_menu(manual: bool = true) -> void:
 	if is_instance_valid(world_manager):
 		world_manager.end_exploration_modal(restore_controls)
 
-# 仅由已选中的 E 目标打开，协调器提供两边的库存快照。
+# 仅由已选中的 F 目标打开，协调器提供两边的库存快照。
 func _on_conversion_storage_requested(facility: ConversionStorage) -> void:
 	if not _can_begin_terminal_operation() or GameManager.is_scene_transition_pending():
 		return
@@ -482,42 +711,57 @@ func _make_loot_view(
 	)
 
 
-# 只为 World 当前选中的掉落点刷新正式预览与随身承重，不改变目标选择。
-func _refresh_loot_preview() -> void:
-	var pickup: LootPickup = null
-	if is_instance_valid(world_manager):
-		pickup = world_manager.get_active_loot_pickup()
-	if pickup == null:
-		_preview_pickup = null
+# 在 World 完成仲裁后显示唯一目标，模态和战斗期间撤下提示。
+func _refresh_interaction_prompt() -> void:
+	if not is_instance_valid(interaction_prompt):
 		return
-	if pickup == _preview_pickup and _preview_cargo_version == _cargo_version:
+	var target := world_manager.get_active_interaction_target() if is_instance_valid(world_manager) else null
+	if target is LootPickup:
+		_refresh_loot_preview(target)
 		return
-	if _expedition_player_data == null:
+	_preview_pickup = null
+	if target == null:
+		interaction_prompt.hide_prompt()
+	elif target is Door:
+		interaction_prompt.show_action("开门")
+	elif target is ConversionStorage:
+		interaction_prompt.show_action("打开转化储物箱")
+	elif target == world_manager.get_current_extraction_facility():
+		var status: String = target.get_status()
+		interaction_prompt.show_action("撤离" if status.is_empty() else "撤离  ·  " + status)
+	else:
+		interaction_prompt.show_action("使用卡牌工作台")
+
+
+# 目标、背包或失败原因改变时重建预览，避免重复创建显示快照。
+func _refresh_loot_preview(pickup: LootPickup) -> void:
+	var message := pickup.get_status()
+	if pickup == _preview_pickup and _preview_cargo_version == _cargo_version and message == _preview_message:
 		return
-	var cargo := _expedition_player_data.get_loot_cargo()
+	var cargo := _expedition_player_data.get_loot_cargo() if _expedition_player_data != null else null
 	if cargo == null:
+		interaction_prompt.show_action("拾取  ·  随身容器不可用")
 		return
 	var snapshot := cargo.get_carried_snapshot()
 	var loot_view := pickup.get_loot_view()
 	if loot_view == null:
 		loot_view = _make_loot_view(pickup.item_id, pickup.quantity)
 	if loot_view == null:
+		interaction_prompt.show_action("拾取  ·  物品信息不可用")
 		return
-	var player: CharacterBody3D = null
-	if is_instance_valid(world_manager) and is_instance_valid(world_manager.player_visual):
-		player = world_manager.player_visual.player
-	pickup.configure_interaction(
-		player, true,
-		Contracts.ExpeditionLootPickupPreview.new(
-			loot_view, int(snapshot.get("weight_grams", 0)), int(snapshot.get("limit_grams", 0))
-		)
+	var preview := Contracts.ExpeditionLootPickupPreview.new(
+		loot_view, int(snapshot.get("weight_grams", 0)), int(snapshot.get("limit_grams", 0))
 	)
+	interaction_prompt.show_loot(preview, message)
+	_preview_message = message
 	_preview_pickup = pickup
 	_preview_cargo_version = _cargo_version
 
 
 # 离开场景时只清理会话，不重新启用即将退出的玩家。
 func _exit_tree() -> void:
+	if is_instance_valid(interaction_prompt):
+		interaction_prompt.hide_prompt()
 	close_workbench(false)
 	_close_expedition_map(false)
 	_close_player_menu(false)
@@ -536,10 +780,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		return_to_base_requested.emit()
 
 
-# 校验正式定义后创建武器、空容器和独立上限；只发布完整的本次远征数据。
+# 校验正式定义后创建武器、空容器、消耗品副本和独立上限；只发布完整的本次远征数据。
 func initialize_player_data(
 	source: WeaponInstance, carried_limit_grams: int, storage_limit_grams: int,
-	loot_definitions: Dictionary, material_definitions: Dictionary, initial_soul: int = 0
+	loot_definitions: Dictionary, material_definitions: Dictionary, initial_soul: int = 0,
+	consumable_definitions: Dictionary = {}, initial_backpack_consumables: Variant = null,
+	initial_quick_slots: Variant = null
 ) -> bool:
 	if source == null or carried_limit_grams <= 0 or storage_limit_grams <= 0:
 		push_error("[ExpeditionManager] 玩家数据初始化失败：来源武器或承重上限无效。")
@@ -552,10 +798,15 @@ func initialize_player_data(
 	if normalized_loot.is_empty():
 		push_error("[ExpeditionManager] 玩家数据初始化失败：正式战利品定义无效。")
 		return false
+	var normalized_consumables := _normalize_consumable_definitions(consumable_definitions)
+	if normalized_consumables.is_empty() and not consumable_definitions.is_empty():
+		push_error("[ExpeditionManager] 玩家数据初始化失败：正式消耗品定义无效。")
+		return false
 	var data := ExpeditionPlayerData.new()
 	if not data.initialize_from_weapon(
 		source, initial_soul, Callable(AllCardData, "get_card_pool"),
-		player_max_hp, player_current_hp, normalized_loot, carried_limit_grams, storage_limit_grams
+		player_max_hp, player_current_hp, normalized_loot, carried_limit_grams, storage_limit_grams,
+		normalized_consumables, initial_backpack_consumables, initial_quick_slots
 	):
 		push_error("[ExpeditionManager] 玩家数据初始化失败。")
 		return false
@@ -563,6 +814,7 @@ func initialize_player_data(
 	clear_player_data()
 	_loot_definitions = normalized_loot
 	_material_definitions = normalized_materials
+	_consumable_definitions = normalized_consumables
 	_material_order = _sorted_material_order(normalized_materials)
 	_expedition_player_data = data
 	data.get_wallet().balance_changed.connect(_on_soul_balance_changed)
@@ -624,6 +876,23 @@ func _normalize_loot_definitions(
 				return {}
 			if not amount is int or amount <= 0:
 				return {}
+		checked[content_id] = definition
+	return checked
+
+
+# 规范化只读消耗品定义引用，拒绝类型不符、ID 不一致或无恢复量的记录。
+func _normalize_consumable_definitions(raw_definitions: Dictionary) -> Dictionary:
+	var checked := {}
+	for raw_id in raw_definitions:
+		if not (raw_id is String or raw_id is StringName):
+			return {}
+		var content_id := StringName(raw_id)
+		var definition := raw_definitions[raw_id] as ConsumableDefinition
+		if (
+			content_id == &"" or checked.has(content_id) or definition == null
+			or definition.get_content_id() != content_id or definition.get_heal_amount() <= 0
+		):
+			return {}
 		checked[content_id] = definition
 	return checked
 
@@ -734,8 +1003,11 @@ func clear_player_data() -> void:
 	_close_storage_panel(false)
 	_clear_encounter_state()
 	_deck_initialized = false
+	_death_return_committed = false
+	_death_operation_id = 0
 	_loot_definitions.clear()
 	_material_definitions.clear()
+	_consumable_definitions.clear()
 	_material_order.clear()
 	_preview_pickup = null
 	_preview_cargo_version = -1
@@ -837,6 +1109,8 @@ func _create_player_data() -> EntityData:
 
 # 校验依赖并接收 World 的遭遇请求。
 func _ready() -> void:
+	if not is_instance_valid(interaction_prompt):
+		push_error("[ExpeditionManager] 缺少交互提示，停用探索交互。")
 	if is_instance_valid(card_workbench):
 		card_workbench.close_requested.connect(close_workbench)
 	else:
@@ -851,6 +1125,10 @@ func _ready() -> void:
 	_on_expedition_map_updated(world_manager.get_expedition_map_snapshot())
 	if is_instance_valid(player_menu):
 		player_menu.close_requested.connect(_close_player_menu)
+		player_menu.consumable_equip_requested.connect(_on_menu_consumable_equip_requested)
+		player_menu.consumable_unequip_requested.connect(_on_menu_consumable_unequip_requested)
+		player_menu.consumable_swap_requested.connect(_on_menu_consumable_swap_requested)
+		player_menu.consumable_use_requested.connect(_on_menu_consumable_use_requested)
 	else:
 		push_error("[ExpeditionManager] 玩家菜单不可用：缺少 PlayerMenu 引用。")
 	if is_instance_valid(conversion_storage_panel):
@@ -876,7 +1154,7 @@ func _ready() -> void:
 	result_ui.victory_confirmed.connect(_on_victory_confirmed)
 	result_ui.restart_requested.connect(_on_restart_requested)
 	result_ui.extraction_return_retry_pressed.connect(_on_extraction_return_retry_pressed)
-	battle_manager.set_presentation_ready(false)
+	_sync_battle_presentation(world_manager.current_state, false)
 	# 兼容地图在玩家数据之后入树的顺序；尚无初始房时只会安全跳过。
 	_try_place_test_loot_layout()
 
@@ -931,6 +1209,12 @@ func _on_world_encounter_requested(room_data: RoomData, enemy_id: int) -> void:
 		push_error("ExpeditionManager: Battle 已启动，但原 encounter request 接受失败。")
 		return
 	_encounter_accepted = true
+	# 遭遇被 World 接受后再绑定本场消耗品桥；桥只引用远征 RefCounted 模型。
+	if _expedition_player_data != null:
+		battle_manager.set_battle_consumable_bridge(
+			Callable(_expedition_player_data, "build_consumable_snapshot"),
+			Callable(_expedition_player_data, "consume_battle_quick_slot")
+		)
 	if reward < 0:
 		push_error("[ExpeditionManager] 遭遇奖励无效：敌人模板缺失或 soul_reward 为负数；本场不发放 Soul。")
 	else:
@@ -979,9 +1263,24 @@ func _on_world_state_changed(_previous_state: int, current_state: int) -> void:
 		_close_expedition_map(false)
 		_close_player_menu(false)
 		_close_storage_panel(false)
-	var presentation_ready := current_state == WorldManager.WorldState.BATTLE
-	if not battle_manager.set_presentation_ready(presentation_ready):
-		push_error("ExpeditionManager: World 已进入 BATTLE，但 Battle 尚未激活。")
+	_sync_battle_presentation(current_state, current_state == WorldManager.WorldState.BATTLE)
+
+
+# 仅在 BattleManager 节点就绪后请求表现同步；未就绪的非战斗状态由其 _ready() 保持默认关闭。
+func _sync_battle_presentation(current_state: int, presentation_ready: bool) -> void:
+	if not is_instance_valid(battle_manager):
+		push_error("[ExpeditionManager] 战斗表现状态同步失败：缺少必需的 BattleManager 引用（世界状态=%d，目标表现开放=%s）。" % [current_state, str(presentation_ready)])
+		return
+	if not battle_manager.is_node_ready():
+		if presentation_ready:
+			push_error("[ExpeditionManager] 进入战斗时 BattleManager 尚未完成初始化（世界状态=%d，目标表现开放=%s）。" % [current_state, str(presentation_ready)])
+		return
+	if battle_manager.set_presentation_ready(presentation_ready):
+		return
+	if presentation_ready and not battle_manager.is_battle_active:
+		push_error("[ExpeditionManager] 进入战斗时 Battle 尚未激活（世界状态=%d，目标表现开放=%s）。" % [current_state, str(presentation_ready)])
+		return
+	push_error("[ExpeditionManager] 战斗表现状态同步失败（世界状态=%d，目标表现开放=%s）。" % [current_state, str(presentation_ready)])
 
 
 # 只消费已接受的遭遇结果，提交 HP 后才结算奖励与恢复探索。
@@ -1006,6 +1305,9 @@ func _on_battle_ended(event: BattleEndedEvent) -> void:
 	if not event.is_player_victory:
 		_clear_encounter_state()
 		_terminal_state = TerminalState.DEAD
+		_death_return_committed = false
+		_next_terminal_operation_id += 1
+		_death_operation_id = _next_terminal_operation_id
 	else:
 		settle_active_encounter_reward()
 	_result_pending = true
@@ -1039,6 +1341,8 @@ func _clear_encounter_state() -> void:
 	_encounter_reward_active = false
 	_encounter_soul_reward = 0
 	_encounter_reward_claimed = false
+	if is_instance_valid(battle_manager):
+		battle_manager.clear_battle_consumable_bridge()
 
 
 # 战斗发出执行事件，World 决定当前房间是否有可用模型。
@@ -1093,9 +1397,9 @@ func _on_victory_confirmed() -> void:
 	result_ui.hide_result()
 
 
-# 沿用失败确认入口，将保存与返回基地交给应用级拥有者。
+# 沿用失败确认入口，将保存与返回基地交给应用级拥有者；已提交后不再重复发出。
 func _on_restart_requested() -> void:
-	if not _result_pending or battle_manager.battle_result != BattleManager.BattleResult.DEFEAT:
+	if _death_return_committed or not _result_pending or battle_manager.battle_result != BattleManager.BattleResult.DEFEAT:
 		return
 	death_confirmed.emit()
 

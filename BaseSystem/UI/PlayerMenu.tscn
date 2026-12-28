@@ -8,6 +8,7 @@
 [ext_resource type="FontFile" path="res://Arts/Fort/SourceHanSansSC-Medium.otf" id="medium"]
 [ext_resource type="PackedScene" path="res://BaseSystem/UI/BackpackItemRow.tscn" id="row"]
 [ext_resource type="PackedScene" path="res://BaseSystem/UI/WeaponDeckEditor.tscn" id="weapon"]
+[ext_resource type="PackedScene" path="res://BaseSystem/UI/QuickSlotView.tscn" id="quickslot"]
 
 [sub_resource type="StyleBoxEmpty" id="bare"]
 
@@ -156,6 +157,91 @@ size_flags_horizontal = 3
 size_flags_stretch_ratio = 38.0
 theme_override_constants/separation = 12
 
+[node name="CategoryBar" type="HBoxContainer" parent="Frame/Content/Pages/BackpackPage/Inventory"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
+theme_override_constants/separation = 20
+mouse_filter = 2
+
+[node name="LootCategoryButton" type="Button" parent="Frame/Content/Pages/BackpackPage/Inventory/CategoryBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(96, 36)
+layout_mode = 2
+theme_override_styles/normal = SubResource("bare")
+theme_override_styles/pressed = SubResource("bare")
+theme_override_styles/hover = SubResource("bare")
+theme_override_styles/focus = SubResource("bare")
+theme_override_styles/hover_pressed = SubResource("bare")
+theme_override_colors/font_outline_color = Color(0.04, 0.035, 0.03, 0.74)
+theme_override_constants/outline_size = 5
+theme_override_fonts/font = ExtResource("medium")
+theme_override_font_sizes/font_size = 22
+theme_override_colors/font_color = Color(0.84, 0.83, 0.8, 1)
+theme_override_colors/font_hover_color = Color(1, 1, 1, 1)
+theme_override_colors/font_pressed_color = Color(1, 1, 1, 1)
+theme_override_colors/font_hover_pressed_color = Color(1, 1, 1, 1)
+theme_override_colors/font_focus_color = Color(1, 1, 1, 1)
+toggle_mode = true
+text = "战利品"
+
+[node name="InkLine" type="TextureRect" parent="Frame/Content/Pages/BackpackPage/Inventory/CategoryBar/LootCategoryButton"]
+layout_mode = 1
+anchor_top = 1.0
+anchor_bottom = 1.0
+anchor_right = 1.0
+offset_top = -4.0
+offset_bottom = 4.0
+texture = ExtResource("line")
+expand_mode = 1
+mouse_filter = 2
+
+[node name="ConsumableCategoryButton" type="Button" parent="Frame/Content/Pages/BackpackPage/Inventory/CategoryBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(96, 36)
+layout_mode = 2
+theme_override_styles/normal = SubResource("bare")
+theme_override_styles/pressed = SubResource("bare")
+theme_override_styles/hover = SubResource("bare")
+theme_override_styles/focus = SubResource("bare")
+theme_override_styles/hover_pressed = SubResource("bare")
+theme_override_colors/font_outline_color = Color(0.04, 0.035, 0.03, 0.74)
+theme_override_constants/outline_size = 5
+theme_override_fonts/font = ExtResource("medium")
+theme_override_font_sizes/font_size = 22
+theme_override_colors/font_color = Color(0.84, 0.83, 0.8, 1)
+theme_override_colors/font_hover_color = Color(1, 1, 1, 1)
+theme_override_colors/font_pressed_color = Color(1, 1, 1, 1)
+theme_override_colors/font_hover_pressed_color = Color(1, 1, 1, 1)
+theme_override_colors/font_focus_color = Color(1, 1, 1, 1)
+toggle_mode = true
+text = "消耗品"
+
+[node name="InkLine" type="TextureRect" parent="Frame/Content/Pages/BackpackPage/Inventory/CategoryBar/ConsumableCategoryButton"]
+layout_mode = 1
+anchor_top = 1.0
+anchor_bottom = 1.0
+anchor_right = 1.0
+offset_top = -4.0
+offset_bottom = 4.0
+texture = ExtResource("line")
+expand_mode = 1
+mouse_filter = 2
+
+[node name="ExpeditionHpLabel" type="Label" parent="Frame/Content/Pages/BackpackPage/Inventory/CategoryBar"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+horizontal_alignment = 2
+theme_override_colors/font_outline_color = Color(0.04, 0.035, 0.03, 0.74)
+theme_override_constants/outline_size = 5
+theme_override_fonts/font = ExtResource("medium")
+theme_override_font_sizes/font_size = 21
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+text = "HP 100 / 100"
+vertical_alignment = 1
+
 [node name="ListHeader" type="HBoxContainer" parent="Frame/Content/Pages/BackpackPage/Inventory"]
 unique_name_in_owner = true
 layout_mode = 2
@@ -217,6 +303,18 @@ unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/separation = 5
+
+[node name="ConsumableEmptyHint" type="Label" parent="Frame/Content/Pages/BackpackPage/Inventory"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_outline_color = Color(0.04, 0.035, 0.03, 0.74)
+theme_override_constants/outline_size = 5
+theme_override_fonts/font = ExtResource("regular")
+theme_override_font_sizes/font_size = 20
+text = "背包暂无未装备消耗品"
+autowrap_mode = 3
 
 [node name="Capacity" type="VBoxContainer" parent="Frame/Content/Pages/BackpackPage/Inventory"]
 unique_name_in_owner = true
@@ -334,6 +432,20 @@ stretch_mode = 5
 mouse_filter = 2
 visible = false
 
+[node name="ConsumableIconPlaceholder" type="Label" parent="Frame/Content/Pages/BackpackPage/Detail/ItemDetails"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(0, 110)
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_outline_color = Color(0.04, 0.035, 0.03, 0.74)
+theme_override_constants/outline_size = 5
+theme_override_fonts/font = ExtResource("medium")
+theme_override_font_sizes/font_size = 28
+text = "[消耗品]"
+horizontal_alignment = 1
+vertical_alignment = 1
+
 [node name="ItemFacts" type="HBoxContainer" parent="Frame/Content/Pages/BackpackPage/Detail/ItemDetails"]
 unique_name_in_owner = true
 layout_mode = 2
@@ -398,6 +510,147 @@ visible = false
 unique_name_in_owner = true
 visible = false
 layout_mode = 1
+
+[node name="QuickBarPanel" type="VBoxContainer" parent="Frame/Content"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="HeaderLabel" type="Label" parent="Frame/Content/QuickBarPanel"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_outline_color = Color(0.04, 0.035, 0.03, 0.74)
+theme_override_constants/outline_size = 5
+theme_override_fonts/font = ExtResource("medium")
+theme_override_font_sizes/font_size = 20
+text = "快捷装备槽（槽位 1–4 · 基地内仅管理不可使用）"
+
+[node name="QuickSlots" type="HBoxContainer" parent="Frame/Content/QuickBarPanel"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="Slot1" parent="Frame/Content/QuickBarPanel/QuickSlots" instance=ExtResource("quickslot")]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="Slot2" parent="Frame/Content/QuickBarPanel/QuickSlots" instance=ExtResource("quickslot")]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="Slot3" parent="Frame/Content/QuickBarPanel/QuickSlots" instance=ExtResource("quickslot")]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="Slot4" parent="Frame/Content/QuickBarPanel/QuickSlots" instance=ExtResource("quickslot")]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="SlotActionBar" type="HBoxContainer" parent="Frame/Content/QuickBarPanel"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="EquipSlotButton" type="Button" parent="Frame/Content/QuickBarPanel/SlotActionBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(190, 42)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_styles/normal = SubResource("bare")
+theme_override_styles/pressed = SubResource("bare")
+theme_override_styles/hover = SubResource("bare")
+theme_override_styles/focus = SubResource("bare")
+theme_override_styles/hover_pressed = SubResource("bare")
+theme_override_styles/disabled = SubResource("bare")
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+theme_override_colors/font_hover_color = Color(1, 1, 1, 1)
+theme_override_colors/font_pressed_color = Color(1, 1, 1, 1)
+theme_override_colors/font_disabled_color = Color(0.74, 0.73, 0.7, 1)
+theme_override_colors/font_outline_color = Color(0.04, 0.035, 0.03, 0.74)
+theme_override_constants/outline_size = 5
+theme_override_fonts/font = ExtResource("medium")
+theme_override_font_sizes/font_size = 20
+text = "装备/替换到槽 1"
+
+[node name="UnequipSlotButton" type="Button" parent="Frame/Content/QuickBarPanel/SlotActionBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(150, 42)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_styles/normal = SubResource("bare")
+theme_override_styles/pressed = SubResource("bare")
+theme_override_styles/hover = SubResource("bare")
+theme_override_styles/focus = SubResource("bare")
+theme_override_styles/hover_pressed = SubResource("bare")
+theme_override_styles/disabled = SubResource("bare")
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+theme_override_colors/font_hover_color = Color(1, 1, 1, 1)
+theme_override_colors/font_pressed_color = Color(1, 1, 1, 1)
+theme_override_colors/font_disabled_color = Color(0.74, 0.73, 0.7, 1)
+theme_override_colors/font_outline_color = Color(0.04, 0.035, 0.03, 0.74)
+theme_override_constants/outline_size = 5
+theme_override_fonts/font = ExtResource("medium")
+theme_override_font_sizes/font_size = 20
+text = "卸下槽 1"
+
+[node name="SwapSlotButton" type="Button" parent="Frame/Content/QuickBarPanel/SlotActionBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(150, 42)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_styles/normal = SubResource("bare")
+theme_override_styles/pressed = SubResource("bare")
+theme_override_styles/hover = SubResource("bare")
+theme_override_styles/focus = SubResource("bare")
+theme_override_styles/hover_pressed = SubResource("bare")
+theme_override_styles/disabled = SubResource("bare")
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+theme_override_colors/font_hover_color = Color(1, 1, 1, 1)
+theme_override_colors/font_pressed_color = Color(1, 1, 1, 1)
+theme_override_colors/font_disabled_color = Color(0.74, 0.73, 0.7, 1)
+theme_override_colors/font_outline_color = Color(0.04, 0.035, 0.03, 0.74)
+theme_override_constants/outline_size = 5
+theme_override_fonts/font = ExtResource("medium")
+theme_override_font_sizes/font_size = 20
+text = "交换选中槽"
+
+[node name="UseConsumableButton" type="Button" parent="Frame/Content/QuickBarPanel/SlotActionBar"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(156, 42)
+layout_mode = 2
+size_flags_horizontal = 1
+theme_override_styles/normal = SubResource("bare")
+theme_override_styles/pressed = SubResource("bare")
+theme_override_styles/hover = SubResource("bare")
+theme_override_styles/focus = SubResource("bare")
+theme_override_styles/hover_pressed = SubResource("bare")
+theme_override_styles/disabled = SubResource("bare")
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+theme_override_colors/font_hover_color = Color(1, 1, 1, 1)
+theme_override_colors/font_pressed_color = Color(1, 1, 1, 1)
+theme_override_colors/font_disabled_color = Color(0.74, 0.73, 0.7, 1)
+theme_override_colors/font_outline_color = Color(0.04, 0.035, 0.03, 0.74)
+theme_override_constants/outline_size = 5
+theme_override_fonts/font = ExtResource("medium")
+theme_override_font_sizes/font_size = 20
+text = "使用血针"
+
+[node name="ConsumableFeedback" type="Label" parent="Frame/Content/QuickBarPanel/SlotActionBar"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.96, 0.95, 0.92, 1)
+theme_override_colors/font_outline_color = Color(0.04, 0.035, 0.03, 0.74)
+theme_override_constants/outline_size = 5
+theme_override_fonts/font = ExtResource("regular")
+theme_override_font_sizes/font_size = 18
+text = ""
+autowrap_mode = 3
+vertical_alignment = 1
 
 [node name="Footer" type="HBoxContainer" parent="Frame/Content"]
 unique_name_in_owner = true

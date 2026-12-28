@@ -10,6 +10,7 @@ class_name PlayerHandDeck
 @export var left_reserved_width: float = 440.0
 @export var right_reserved_width: float = 340.0
 @export var bottom_margin: float = 88.0
+@export var hand_scale_ratio: float = 0.9
 
 # 将出牌请求向上汇报
 signal card_play_requested(runtime_card: RuntimeCard)
@@ -63,7 +64,7 @@ func _update_hand_layout() -> void:
 	var right_space := minf(right_reserved_width, canvas.size.x * 0.18)
 	var available_width := maxf(1.0, canvas.size.x - left_space - right_space)
 	var available_height := maxf(1.0, canvas.size.y - minf(bottom_margin, canvas.size.y * 0.08))
-	var hand_scale := minf(1.0, minf(available_width / natural_width, available_height / card_height))
+	var hand_scale := minf(1.0, minf(available_width / natural_width, available_height / card_height)) * hand_scale_ratio
 	size = Vector2(natural_width, card_height)
 	scale = Vector2.ONE * hand_scale
 	position = Vector2(left_space + (available_width - natural_width * hand_scale) * 0.5,

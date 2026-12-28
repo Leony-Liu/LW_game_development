@@ -7,29 +7,14 @@
 resource_local_to_scene = true
 radius = 1.5
 
-[node name="CardWorkbenchFacility" type="Node3D" unique_id=1502927487 node_paths=PackedStringArray("interaction_area", "prompt_label")]
+[node name="CardWorkbenchFacility" type="Node3D" unique_id=1502927487 node_paths=PackedStringArray("interaction_area")]
 script = ExtResource("1")
 interaction_area = NodePath("InteractionArea")
-prompt_label = NodePath("Prompt")
-
-[node name="Prompt" type="Label3D" parent="." unique_id=531954453]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
-visible = false
-billboard = 1
-text = "E - 使用工作台"
-font_size = 28
 
 [node name="Visuals" type="Node3D" parent="." unique_id=149177394]
 
 [node name="Model" parent="Visuals" unique_id=80398167 instance=ExtResource("2_model")]
 transform = Transform3D(0.9, 0, 0, 0, 0.9, 0, 0, 0, 0.9, 0, 0, 0)
-
-[node name="Title" type="Label3D" parent="Visuals" unique_id=86087862]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.65, 0)
-visible = false
-billboard = 1
-text = "卡牌工作台"
-font_size = 36
 
 [node name="InteractionArea" type="Area3D" parent="." unique_id=1569528197]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.8, 0)

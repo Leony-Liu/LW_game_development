@@ -5,10 +5,14 @@ extends Node
 const Loader = preload("res://Scripts/Content/ContentLoader.gd")
 const MaterialDef = preload("res://Scripts/Content/MaterialDefinition.gd")
 const LootDef = preload("res://Scripts/Content/LootDefinition.gd")
+const ConsumableDef = preload("res://Scripts/Content/ConsumableDefinition.gd")
 
 var _initialization_succeeded := false
 var _materials: Dictionary[StringName, MaterialDef] = {}
 var _loot: Dictionary[StringName, LootDef] = {}
+var _consumables: Dictionary[StringName, ConsumableDef] = {}
+var _base_recipes: Dictionary = {}
+var _expedition_recipes: Dictionary[StringName, int] = {}
 
 # 在玩家数据服务前准备定义。
 func _ready() -> void:
@@ -31,8 +35,11 @@ func _initialize_core() -> void:
 func _publish_catalog(result: Loader.LoadResult) -> void:
 	_materials = result.materials
 	_loot = result.loot
+	_consumables = result.consumables
+	_base_recipes = result.base_recipes
+	_expedition_recipes = result.expedition_recipes
 	_initialization_succeeded = true
-	print("[ContentCatalog] Loaded %d materials and %d loot definitions" % [_materials.size(), _loot.size()])
+	print("[ContentCatalog] Loaded %d materials, %d loot and %d consumable definitions" % [_materials.size(), _loot.size(), _consumables.size()])
 
 # 查询是否成功加载。
 func is_initialized() -> bool:
@@ -74,3 +81,45 @@ func get_loot_yields(id: StringName) -> Dictionary[StringName, int]:
 	if item == null:
 		return {}
 	return item.get_yields()
+
+# 判断消耗品定义是否存在。
+func has_consumable(id: StringName) -> bool:
+	return _consumables.has(id)
+
+# 查询只读消耗品定义，未知 ID 返回空引用。
+func get_consumable(id: StringName) -> ConsumableDef:
+	return _consumables.get(id)
+
+# 保留 CSV 的展示顺序，返回独立数组。
+func get_consumable_ids() -> Array[StringName]:
+	return _consumables.keys()
+
+# 判断是否存在基地材料配方。
+func has_base_recipe(id: StringName) -> bool:
+	return _base_recipes.has(id)
+
+# 返回制作 1 件所需材料消耗副本，未知或无配方返回空表。
+func get_base_recipe(id: StringName) -> Dictionary[StringName, int]:
+	var copy: Dictionary[StringName, int] = {}
+	var source: Dictionary = _base_recipes.get(id, {})
+	for key in source:
+		copy[StringName(key)] = int(source[key])
+	return copy
+
+# 返回有基地配方的消耗品 ID，顺序与 CSV 一致且数组独立。
+func get_base_recipe_ids() -> Array[StringName]:
+	var ids: Array[StringName] = []
+	ids.assign(_base_recipes.keys())
+	return ids
+
+# 判断是否可在远征医疗设施制作。
+func has_expedition_recipe(id: StringName) -> bool:
+	return _expedition_recipes.has(id)
+
+# 返回远征可制作的消耗品 ID 独立数组。
+func get_expedition_recipe_ids() -> Array[StringName]:
+	return _expedition_recipes.keys()
+
+# 返回远征制作 1 件的魂费用；不可远征制作或未知 ID 返回 -1。
+func get_expedition_soul_cost(id: StringName) -> int:
+	return _expedition_recipes.get(id, -1)

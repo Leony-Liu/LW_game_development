@@ -1,5 +1,6 @@
 [gd_scene format=3 uid="uid://cgstkmha5whja"]
 
+[ext_resource type="PackedScene" path="res://UI/InteractionPrompt.tscn" id="u02_prompt"]
 [ext_resource type="Script" uid="uid://ccb783k5mdxpc" path="res://ExpeditionSystem/Scripts/ExpeditionManager.gd" id="1_2pn7p"]
 [ext_resource type="Script" path="res://ExpeditionSystem/Scripts/expedition_system.gd" id="1_entry"]
 [ext_resource type="PackedScene" uid="uid://dn2c6ojwph1kq" path="res://ExpeditionSystem/WorldSystem/RoomSystem/BattleRoom.tscn" id="1_5x4cq"]
@@ -21,11 +22,12 @@
 [node name="Expedition‌System" type="Node" unique_id=692706964]
 script = ExtResource("1_entry")
 
-[node name="ExpeditionManager" type="Node" parent="." unique_id=1711523906 node_paths=PackedStringArray("world_manager", "battle_manager", "result_ui", "player_menu", "conversion_storage_panel", "expedition_map", "card_workbench")]
+[node name="ExpeditionManager" type="Node" parent="." unique_id=1711523906 node_paths=PackedStringArray("world_manager", "battle_manager", "result_ui", "interaction_prompt", "player_menu", "conversion_storage_panel", "expedition_map", "card_workbench")]
 script = ExtResource("1_2pn7p")
 world_manager = NodePath("../WorldSystem")
 battle_manager = NodePath("../BattleSystem")
 result_ui = NodePath("../UISystem")
+interaction_prompt = NodePath("../UISystem/InteractionPrompt")
 player_menu = NodePath("../UISystem/PlayerMenu")
 conversion_storage_panel = NodePath("../UISystem/ConversionStoragePanel")
 expedition_map = NodePath("../UISystem/ExpeditionMap")
@@ -85,6 +87,8 @@ confirm_button = NodePath("VictoryPanel/CenterContainer/PanelContainer/VBoxConta
 restart_button = NodePath("GameOverPanel/CenterContainer/PanelContainer/VBoxContainer/RestartButton")
 extraction_retry_panel = NodePath("ExtractionRetryPanel")
 extraction_retry_button = NodePath("ExtractionRetryPanel/Center/Panel/Content/RetryButton")
+
+[node name="InteractionPrompt" parent="UISystem" instance=ExtResource("u02_prompt")]
 
 [node name="VictoryPanel" type="ColorRect" parent="UISystem" unique_id=262216113]
 visible = false
@@ -155,6 +159,17 @@ horizontal_alignment = 1
 [node name="RestartButton" type="Button" parent="UISystem/GameOverPanel/CenterContainer/PanelContainer/VBoxContainer" unique_id=1096384164]
 layout_mode = 2
 text = "返回基地"
+
+[node name="StatusLabel" type="Label" parent="UISystem/GameOverPanel/CenterContainer/PanelContainer/VBoxContainer"]
+visible = false
+custom_minimum_size = Vector2(280, 0)
+layout_mode = 2
+theme_override_colors/font_outline_color = Color(0.04, 0.035, 0.03, 0.8)
+theme_override_constants/outline_size = 5
+theme_override_font_sizes/font_size = 18
+theme_override_colors/font_color = Color(1, 0.92, 0.85, 1)
+autowrap_mode = 3
+text = ""
 
 [node name="PlayerMenu" parent="UISystem" instance=ExtResource("6_player_menu")]
 

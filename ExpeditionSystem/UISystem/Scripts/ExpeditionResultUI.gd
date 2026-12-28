@@ -31,6 +31,7 @@ func _ready() -> void:
 # 展示对应结果，并将键盘焦点交给唯一操作按钮。
 func show_result(is_player_victory: bool) -> void:
 	extraction_retry_panel.hide()
+	_clear_game_over_status()
 	victory_panel.visible = is_player_victory
 	game_over_panel.visible = not is_player_victory
 	if is_player_victory:
@@ -41,6 +42,7 @@ func show_result(is_player_victory: bool) -> void:
 
 # 结果处理成功后隐藏面板。
 func hide_result() -> void:
+	_clear_game_over_status()
 	victory_panel.hide()
 	game_over_panel.hide()
 	extraction_retry_panel.hide()
@@ -48,9 +50,39 @@ func hide_result() -> void:
 
 # 战利品已入账，只提供返回基地的重试按钮。
 func show_extraction_return_retry() -> void:
+	show_return_retry("战利品已入库", "暂时无法切换场景，请重试返回基地。")
+
+
+# 已提交终局共用返回重试面板，仅替换标题与说明，不触发任何保存。
+func show_return_retry(title_text: String, message_text: String) -> void:
 	hide_result()
+	var title_label := extraction_retry_panel.get_node_or_null("Center/Panel/Content/Title") as Label
+	var message_label := extraction_retry_panel.get_node_or_null("Center/Panel/Content/Message") as Label
+	if title_label != null:
+		title_label.text = title_text
+	if message_label != null:
+		message_label.text = message_text
 	extraction_retry_panel.show()
 	extraction_retry_button.grab_focus()
+
+
+# 死亡损失保存失败时保留失败面板并显示可重试原因。
+func show_death_return_status(message_text: String) -> void:
+	hide_result()
+	game_over_panel.show()
+	var status_label := game_over_panel.get_node_or_null("CenterContainer/PanelContainer/VBoxContainer/StatusLabel") as Label
+	if status_label != null:
+		status_label.text = message_text
+		status_label.show()
+	restart_button.disabled = false
+	restart_button.grab_focus()
+
+
+func _clear_game_over_status() -> void:
+	var status_label := game_over_panel.get_node_or_null("CenterContainer/PanelContainer/VBoxContainer/StatusLabel") as Label
+	if status_label != null:
+		status_label.text = ""
+		status_label.hide()
 
 
 # 将胜利确认上报给 ExpeditionManager。

@@ -1,0 +1,5 @@
+id,name_zh,icon,heal_amount,cooldown_group,cooldown_duration
+small_syringe,小型血针,,15,healing,20
+medium_syringe,中型血针,,30,healing,40
+large_syringe,大型血针,,50,healing,60
+special_syringe,特制血针,,80,healing,90

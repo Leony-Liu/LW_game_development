@@ -15,10 +15,9 @@ size = Vector3(0.4, 6.4, 0.5)
 resource_local_to_scene = true
 radius = 1.5
 
-[node name="ExtractionFacility" type="Node3D" unique_id=1434819917 node_paths=PackedStringArray("interaction_area", "prompt_label", "conversion_storage")]
+[node name="ExtractionFacility" type="Node3D" unique_id=1434819917 node_paths=PackedStringArray("interaction_area", "conversion_storage")]
 script = ExtResource("1_facility")
 interaction_area = NodePath("InteractionArea")
-prompt_label = NodePath("Prompt")
 conversion_storage = NodePath("ConversionStorageFacility")
 
 [node name="Visuals" type="Node3D" parent="." unique_id=720776627]
@@ -55,15 +54,6 @@ monitorable = false
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="InteractionArea" unique_id=521917091]
 shape = SubResource("InteractionShape")
-
-[node name="Prompt" type="Label3D" parent="." unique_id=177502840]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.75, 1.3)
-visible = false
-billboard = 1
-text = "按 E 撤离"
-font_size = 28
-autowrap_mode = 3
-width = 560.0
 
 [node name="ConversionStorageFacility" parent="." instance=ExtResource("3_storage")]
 position = Vector3(1.85, 0, 1.1)

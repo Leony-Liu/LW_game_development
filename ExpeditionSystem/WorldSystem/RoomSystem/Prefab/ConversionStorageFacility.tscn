@@ -41,10 +41,3 @@ monitorable = false
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="InteractionArea"]
 shape = SubResource("InteractionShape")
-
-[node name="Prompt" type="Label3D" parent="."]
-position = Vector3(0, 1.15, 0)
-visible = false
-billboard = 1
-text = "E - 转化储物箱"
-font_size = 28

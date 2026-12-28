@@ -6,6 +6,11 @@ extends Node
 const PLAYER_ADVANCE_TIME: int = 10
 const DRAW_TO_FULL_STAMINA_COST: int = 1
 const BattleEndedEvent = preload("res://ExpeditionSystem/BattleSystem/Scripts/BattleEndedEvent.gd")
+const ConsumableContracts = preload("res://PlayerLoadoutSystem/consumable_contracts.gd")
+const ExpConsumableContracts = preload("res://ExpeditionSystem/Scripts/ExpeditionConsumableContracts.gd")
+const QUICK_SLOT_ACTIONS: Array[StringName] = [
+	&"combat_quick_slot_1", &"combat_quick_slot_2", &"combat_quick_slot_3", &"combat_quick_slot_4"
+]
 
 enum BattleResult { NONE, VICTORY, DEFEAT }
 
@@ -18,7 +23,7 @@ enum BattleResult { NONE, VICTORY, DEFEAT }
 @export var battle_save_module: Node # 可选：挂载 BattleSaveModules
 
 @export_category("Combat Timing")
-@export_range(0.0, 1.0, 0.01) var action_transition_delay: float = 0.1
+@export_range(0.0, 1.0, 0.01) var action_transition_delay: float = 0.5
 
 #region 外部与中介通信信号
 signal battle_started
@@ -53,12 +58,16 @@ var _card_exit_execution_id: int = 0
 var _card_exit_effect_id: int = 0
 var _hovered_runtime_card: RuntimeCard = null
 var _pending_next_attack_buffs: Array[CardBuff] = []
+var _cooldown_ready_at: Dictionary = {}
+var _cooldown_total_by_group: Dictionary = {}
+var _consumable_snapshot_query: Callable = Callable()
+var _consumable_slot_consume: Callable = Callable()
 
 
 # 连接各个子系统的中介信号
 func _ready() -> void:
 	if not _validate_dependencies():
-		set_process_unhandled_input(false)
+		_apply_initialization_failure_state()
 		return
 	_connect_hud_updates()
 	_setup_connections()
@@ -66,6 +75,10 @@ func _ready() -> void:
 	_apply_battle_presentation()
 	_apply_effective_input_lock()
 	_refresh_hud()
+
+
+func _exit_tree() -> void:
+	clear_battle_consumable_bridge()
 
 
 # 通过 InputMap 动作接收战斗键盘输入，物理按键可在运行时重绑。
@@ -80,6 +93,12 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("combat_advance_time"):
 		request_advance_time()
 		get_viewport().set_input_as_handled()
+	else:
+		for i in QUICK_SLOT_ACTIONS.size():
+			if event.is_action_pressed(QUICK_SLOT_ACTIONS[i]):
+				request_battle_consumable_use(ExpConsumableContracts.BattleConsumableUseRequest.for_slot(i))
+				get_viewport().set_input_as_handled()
+				break
 
 
 # 校验场景保存的必需子系统引用。
@@ -93,6 +112,27 @@ func _validate_dependencies() -> bool:
 	return entity_manager.validate_configuration() and card_manager.validate_configuration() and combat_hud.validate_configuration()
 
 
+# 初始化依赖校验失败时隐藏战斗 UI 并锁定输入，不访问可能损坏的 HUD 内部控件。
+func _apply_initialization_failure_state() -> void:
+	var should_notify_lock := not _effective_input_locked
+	_dependencies_ready = false
+	is_battle_active = false
+	_is_starting_battle = false
+	battle_result = BattleResult.NONE
+	_presentation_input_ready = false
+	_internal_input_locked = true
+	_effective_input_locked = true
+	_hovered_runtime_card = null
+	clear_battle_consumable_bridge()
+	set_process_unhandled_input(false)
+	if is_instance_valid(battle_ui):
+		battle_ui.visible = false
+	if should_notify_lock:
+		input_lock_changed.emit(true)
+	if is_instance_valid(card_manager) and is_instance_valid(card_manager.player_hand_deck):
+		card_manager.set_input_locked(true)
+
+
 # 连接 Card、Timeline 与 Entity 子系统信号。
 func _setup_connections() -> void:
 	# 1. 监听 CardManager 信号
@@ -101,6 +141,7 @@ func _setup_connections() -> void:
 	combat_hud.draw_requested.connect(_on_hud_draw_requested)
 	combat_hud.discard_mode_toggle_requested.connect(_on_hud_discard_toggle_requested)
 	combat_hud.advance_requested.connect(_on_hud_advance_requested)
+	combat_hud.consumable_slot_requested.connect(_on_hud_consumable_slot_requested)
 	card_manager.discard_empty_area_clicked.connect(_on_discard_empty_area_clicked)
 	card_manager.card_discarded.connect(_on_hud_card_discarded.unbind(1))
 	card_manager.player_hand_deck.discard_mode_changed.connect(combat_hud.set_discard_mode)
@@ -157,6 +198,7 @@ func start_battle(
 
 	_is_starting_battle = true
 	_pending_next_attack_buffs.clear()
+	clear_battle_consumable_bridge()
 	_hovered_runtime_card = null
 	combat_hud.clear_intent_preview()
 	battle_result = BattleResult.NONE
@@ -201,6 +243,8 @@ func start_battle(
 
 # 接收远征层的表现就绪门闩，不覆盖时间轴等战斗内部锁。
 func set_presentation_ready(is_ready: bool) -> bool:
+	if not _dependencies_ready:
+		return false
 	if not _validate_dependencies():
 		return false
 	if is_ready and not is_battle_active:
@@ -243,6 +287,7 @@ func _validate_startup_inputs(
 # 将失败后的 Battle 保持为未激活、隐藏且锁定状态。
 func _secure_failed_startup_state() -> void:
 	_pending_next_attack_buffs.clear()
+	clear_battle_consumable_bridge()
 	_clear_action_presentation(true)
 	_reset_card_exit_tracking()
 	if timeline != null:
@@ -376,7 +421,7 @@ func _on_card_play_requested(runtime_card: RuntimeCard) -> void:
 	timeline.receive_card(runtime_card, "player", "enemy")
 
 
-# 已确认出牌的离场完成；若其行动已经开始，归还对应凭据。
+# 已确认出牌的离场完成；玩家行动归还凭据，暂缓的敌方行动转入行动前等待。
 func _on_card_play_presentation_completed(runtime_card: RuntimeCard) -> void:
 	if runtime_card != _pending_card_exit:
 		return
@@ -387,6 +432,163 @@ func _on_card_play_presentation_completed(runtime_card: RuntimeCard) -> void:
 	_card_exit_effect_id = 0
 	if effect_id > 0:
 		notify_visual_completed(execution_id, effect_id)
+	elif execution_id > 0 and _active_action != null and not _active_action.is_player and _active_execution_id == execution_id:
+		_wait_before_enemy_action(_active_action, execution_id)
+
+#endregion
+
+
+#region 战斗消耗品与逻辑冷却
+
+# 父 Manager 在新一场战斗遭遇接受后注入库存快照查询与槽消费；重绑即清空旧冷却。
+func set_battle_consumable_bridge(snapshot_query: Callable, slot_consume: Callable) -> void:
+	_reset_cooldowns()
+	if snapshot_query.is_valid() and slot_consume.is_valid():
+		_consumable_snapshot_query = snapshot_query
+		_consumable_slot_consume = slot_consume
+	else:
+		_consumable_snapshot_query = Callable()
+		_consumable_slot_consume = Callable()
+
+
+# 解除库存桥并清空本场冷却；字段级幂等清理，不访问其他节点。
+func clear_battle_consumable_bridge() -> void:
+	_consumable_snapshot_query = Callable()
+	_consumable_slot_consume = Callable()
+	_reset_cooldowns()
+
+
+func _reset_cooldowns() -> void:
+	_cooldown_ready_at.clear()
+	_cooldown_total_by_group.clear()
+
+
+# 查询指定冷却组剩余战斗逻辑时间，最低为 0。
+func get_battle_cooldown_remaining(cooldown_group: StringName) -> int:
+	if cooldown_group == &"" or not is_instance_valid(timeline) or not _cooldown_ready_at.has(cooldown_group):
+		return 0
+	return maxi(0, int(_cooldown_ready_at[cooldown_group]) - timeline.current_time)
+
+
+# 复用 _can_accept_player_control 选牌控制权限，叠加 HUD、桥接、实体与弃牌模式条件。
+func is_battle_consumable_window_open() -> bool:
+	if not is_instance_valid(timeline) or not timeline.is_inside_tree() or not is_inside_tree():
+		return false
+	if not _can_accept_player_control():
+		return false
+	if not is_instance_valid(battle_ui) or not battle_ui.visible or not is_instance_valid(combat_hud):
+		return false
+	if not is_instance_valid(entity_manager) or not is_instance_valid(entity_manager.player_entity) or entity_manager.player_entity.attribute_set == null:
+		return false
+	if not is_instance_valid(card_manager) or not is_instance_valid(card_manager.player_hand_deck):
+		return false
+	if card_manager.player_hand_deck.is_discard_mode_active:
+		return false
+	return _consumable_snapshot_query.is_valid() and _consumable_slot_consume.is_valid()
+
+
+# 键盘与鼠标共用的战斗用药唯一入口：全量预检后同步清槽、治疗与写逻辑冷却。
+func request_battle_consumable_use(request: ExpConsumableContracts.BattleConsumableUseRequest) -> ExpConsumableContracts.BattleConsumableUseResult:
+	var logic_now := timeline.current_time if is_instance_valid(timeline) else -1
+	if request == null or not (request.slot_index is int) or int(request.slot_index) < 0 or int(request.slot_index) >= QUICK_SLOT_ACTIONS.size():
+		return ExpConsumableContracts.BattleConsumableUseResult.new(false, "槽位索引无效。", "", 0.0, -1, logic_now)
+	var index := int(request.slot_index)
+	if not is_battle_consumable_window_open():
+		return _reject_battle_consumable(index, "当前战斗阶段不可使用消耗品（需等待选牌控制权）。", logic_now)
+	var snap := _read_consumable_snapshot()
+	if snap == null or snap.slots.size() != QUICK_SLOT_ACTIONS.size() or snap.slot_views.size() != QUICK_SLOT_ACTIONS.size():
+		return _reject_battle_consumable(index, "远征消耗品快照不可用。", logic_now)
+	var view := snap.get_slot_view(index)
+	if view == null or view.content_id == &"":
+		return _reject_battle_consumable(index, "槽位为空，无法使用。", logic_now)
+	if view.heal_amount <= 0 or view.cooldown_duration <= 0 or view.cooldown_group == &"":
+		return _reject_battle_consumable(index, "消耗品缺少有效治疗效果或逻辑冷却配置。", logic_now)
+	var remaining := get_battle_cooldown_remaining(view.cooldown_group)
+	if remaining > 0:
+		return _reject_battle_consumable(index, "治疗冷却中，剩余 %d 逻辑时间。" % remaining, logic_now)
+	var planned_heal := entity_manager.preview_player_heal(float(view.heal_amount))
+	if planned_heal <= 0.0 or not is_finite(planned_heal):
+		var attributes := entity_manager.player_entity.attribute_set
+		var hp_now := attributes.get_value("hp")
+		var hp_max := attributes.get_value("max_hp")
+		var reason := "当前生命值已满，无需使用血针。" if hp_now >= hp_max else "当前生命状态不可用。"
+		return _reject_battle_consumable(index, reason, logic_now)
+
+	# 清槽内部先校验后写且不发信号；随后对同一 hp 属性加血并记录冷却结束时刻。
+	var consume_error := String(_consumable_slot_consume.call(index, view.content_id, snap.revision))
+	if consume_error != "":
+		return _reject_battle_consumable(index, consume_error, logic_now)
+	var healed := entity_manager.apply_player_heal(float(view.heal_amount))
+	logic_now = timeline.current_time
+	var end_time := logic_now + view.cooldown_duration
+	_cooldown_ready_at[view.cooldown_group] = end_time
+	_cooldown_total_by_group[view.cooldown_group] = view.cooldown_duration
+	_refresh_hud()
+	if is_instance_valid(combat_hud):
+		combat_hud.play_consumable_feedback(index, true)
+	var hp_attr_now := entity_manager.player_entity.attribute_set.get_value("hp")
+	var hp_attr_max := entity_manager.player_entity.attribute_set.get_value("max_hp")
+	var message := "使用%s，恢复 %s HP（当前 %s/%s）。" % [
+		view.display_name, _format_battle_number(healed), _format_battle_number(hp_attr_now), _format_battle_number(hp_attr_max)
+	]
+	var result := ExpConsumableContracts.BattleConsumableUseResult.new(true, "", message, healed, index, logic_now)
+	result.content_id = view.content_id
+	result.cooldown_group = view.cooldown_group
+	result.cooldown_end_time = end_time
+	return result
+
+
+# HUD 槽位按钮意图转发到统一战斗用药入口。
+func _on_hud_consumable_slot_requested(slot_index: int) -> void:
+	request_battle_consumable_use(ExpConsumableContracts.BattleConsumableUseRequest.for_slot(slot_index))
+
+
+# 组装 4 个独立槽位展示字典供 CombatHUD 显示，不暴露内部库存引用。
+func _build_quick_slot_hud_data() -> Array[Dictionary]:
+	var items: Array[Dictionary] = []
+	var snap := _read_consumable_snapshot()
+	var valid_snap := snap != null and snap.slot_views.size() == QUICK_SLOT_ACTIONS.size()
+	for i in QUICK_SLOT_ACTIONS.size():
+		var view: ConsumableContracts.ConsumableItemView = snap.get_slot_view(i) if valid_snap else null
+		var group: StringName = view.cooldown_group if view != null else &""
+		var own_duration: int = view.cooldown_duration if view != null else 1
+		var rem_cd := get_battle_cooldown_remaining(group) if view != null else 0
+		var cd_total := int(_cooldown_total_by_group.get(group, own_duration)) if rem_cd > 0 else own_duration
+		items.append({
+			"slot_index": i,
+			"has_item": view != null and view.content_id != &"",
+			"content_id": view.content_id if view != null else &"",
+			"display_name": view.display_name if view != null else "",
+			"icon": view.icon if view != null else null,
+			"heal_amount": view.heal_amount if view != null else 0,
+			"cooldown_duration": view.cooldown_duration if view != null else 0,
+			"cooldown_group": group,
+			"cooldown_total": maxi(1, cd_total),
+			"remaining_cooldown": rem_cd,
+		})
+	return items
+
+
+# 每次从注入的只读查询 Callable 读取最新快照副本，不缓存库存。
+func _read_consumable_snapshot() -> ConsumableContracts.ConsumableSnapshot:
+	if not _consumable_snapshot_query.is_valid():
+		return null
+	var raw: Variant = _consumable_snapshot_query.call()
+	if raw is ConsumableContracts.ConsumableSnapshot:
+		return raw as ConsumableContracts.ConsumableSnapshot
+	return null
+
+
+# 预期业务拒绝：不刷新冷却、不改库存 HP，只排队刷新显示并给轻量失败闪示。
+func _reject_battle_consumable(index: int, reason: String, logic_now: int) -> ExpConsumableContracts.BattleConsumableUseResult:
+	_queue_hud_refresh()
+	if is_instance_valid(combat_hud):
+		combat_hud.play_consumable_feedback(index, false)
+	return ExpConsumableContracts.BattleConsumableUseResult.new(false, reason, "", 0.0, index, logic_now)
+
+
+func _format_battle_number(value: float) -> String:
+	return String.num(value, 1).trim_suffix(".0")
 
 #endregion
 
@@ -435,6 +637,8 @@ func _queue_hud_refresh() -> void:
 # 汇总值快照并向 HUD 下发，文本与布局仍由 HUD 决定。
 func _refresh_hud() -> void:
 	_hud_refresh_queued = false
+	if not _dependencies_ready or not is_inside_tree():
+		return
 	var enemies: Array[Dictionary] = []
 	for entity in entity_manager.get_enemy_entities():
 		enemies.append(_get_entity_display_data(entity))
@@ -462,6 +666,8 @@ func _refresh_hud() -> void:
 		"is_advancing": timeline.is_advancing,
 		"has_pending_action": timeline.has_pending_action(),
 		"battle_ended": battle_result != BattleResult.NONE,
+		"quick_slots": _build_quick_slot_hud_data(),
+		"consumable_window_open": is_battle_consumable_window_open(),
 	})
 
 
@@ -499,7 +705,7 @@ func _get_entity_display_data(entity: CombatEntity) -> Dictionary:
 
 #region 时间轴调度与行动结算
 
-# 时间轴推进经过特定刻度，触发需要生效的 CombatAction
+# 时间轴推进经过特定刻度，初始化执行状态；敌方行动遇在途飞牌时暂缓派发并保留时间轴等待。
 func _on_timeline_action_triggered(action: CombatAction) -> void:
 	if not is_battle_active or action == null or not timeline.is_pending_action(action):
 		return
@@ -513,9 +719,20 @@ func _on_timeline_action_triggered(action: CombatAction) -> void:
 	if action.is_player and _pending_card_exit != null:
 		_card_exit_execution_id = _active_execution_id
 		_card_exit_effect_id = _register_presentation_effect()
+	elif not action.is_player and _pending_card_exit != null:
+		_card_exit_execution_id = _active_execution_id
+		_card_exit_effect_id = 0
+		return
+	_dispatch_action(action, _active_execution_id)
+
+
+# 执行实际行动派发：敌方攻击通知、属性结算、增伤与卡牌增益，随后收口表现凭据。
+func _dispatch_action(action: CombatAction, execution_id: int) -> void:
+	if not _is_action_presentation_current(action, execution_id):
+		return
 	if not action.is_player and action.action_type == "attack":
 		var effect_id := _register_presentation_effect() if enemy_attack_started.has_connections() else 0
-		enemy_attack_started.emit(action.source_id, _active_execution_id, effect_id)
+		enemy_attack_started.emit(action.source_id, execution_id, effect_id)
 	# 1. 实体数值结算：交由 EntityManager 结算护盾、生命等属性冲击与实体 Buff
 	_apply_next_attack_buffs(action)
 	entity_manager.execute_action(action)
@@ -574,6 +791,25 @@ func notify_visual_completed(execution_id: int, effect_id: int) -> bool:
 	_pending_presentation_effects.erase(effect_id)
 	_try_finish_action_presentation()
 	return true
+
+
+# 飞牌结束后等待统一行动间隔；等待令牌或行动失效时安全退出，不重复派发。
+func _wait_before_enemy_action(action: CombatAction, execution_id: int) -> void:
+	if not _is_action_presentation_current(action, execution_id) or not _presentation_dispatch_open:
+		return
+	if action_transition_delay > 0.0:
+		if _transition_wait_execution_id == execution_id:
+			return
+		_transition_wait_execution_id = execution_id
+		await get_tree().create_timer(action_transition_delay, false).timeout
+		if _transition_wait_execution_id != execution_id:
+			return
+		_transition_wait_execution_id = 0
+	if not _is_action_presentation_current(action, execution_id) or not _presentation_dispatch_open:
+		if _active_action == action and _active_execution_id == execution_id:
+			_clear_action_presentation(true)
+		return
+	_dispatch_action(action, execution_id)
 
 
 # 全部表现结束后等待可配置间隙，再补充敌方排期并释放 Timeline 门闩。
@@ -714,6 +950,7 @@ func _on_entity_died(entity: CombatEntity) -> void:
 		return
 	is_battle_active = false
 	_pending_next_attack_buffs.clear()
+	clear_battle_consumable_bridge()
 	var is_player_victory := not entity.is_player
 	var player_current_hp := 0.0
 	if is_player_victory:
@@ -751,6 +988,8 @@ func _apply_battle_presentation() -> void:
 		card_manager.player_hand_deck.set_discard_mode(false)
 		if combat_hud != null:
 			combat_hud.hide_intent_tooltip()
+	if _dependencies_ready:
+		_queue_hud_refresh()
 
 
 # 仅在最终锁状态变化时向手牌广播。

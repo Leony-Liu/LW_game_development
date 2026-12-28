@@ -38,13 +38,21 @@ size = Vector3(1.8, 1.2, 1)
 [sub_resource type="SphereShape3D" id="WarehouseRange"]
 radius = 2.5
 
-[node name="Base" type="Node3D" unique_id=1222264343 node_paths=PackedStringArray("player_visual", "entrance_area", "editor_area", "warehouse_area", "dismantle_area", "base_ui")]
+[sub_resource type="StandardMaterial3D" id="MedicalMaterial"]
+albedo_color = Color(0.84, 0.92, 0.9, 1)
+
+[sub_resource type="BoxMesh" id="MedicalBox"]
+material = SubResource("MedicalMaterial")
+size = Vector3(2, 1, 1.2)
+
+[node name="Base" type="Node3D" unique_id=1222264343 node_paths=PackedStringArray("player_visual", "entrance_area", "editor_area", "warehouse_area", "dismantle_area", "medical_station_area", "base_ui")]
 script = ExtResource("3_base")
 player_visual = NodePath("PlayerVisual")
 entrance_area = NodePath("Facility/testentrance/InteractionArea")
 editor_area = NodePath("Facility/testcardeditor/InteractionArea")
 warehouse_area = NodePath("Facility/Warehouse/InteractionArea")
 dismantle_area = NodePath("Facility/DismantleStation/InteractionArea")
+medical_station_area = NodePath("Facility/MedicalStation/InteractionArea")
 base_ui = NodePath("BaseUI")
 
 [node name="PlayerVisual" parent="." unique_id=1841750863 instance=ExtResource("4_player")]
@@ -117,14 +125,6 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 6.5, 0, -5.5)
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0)
 mesh = SubResource("WarehouseBox")
 
-[node name="Label3D" type="Label3D" parent="Facility/Warehouse"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.4, 0)
-pixel_size = 0.01
-billboard = 1
-outline_size = 12
-font_size = 64
-text = "仓库"
-
 [node name="InteractionArea" type="Area3D" parent="Facility/Warehouse"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0)
 collision_layer = 0
@@ -139,19 +139,25 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 6.5, 0, 3.5)
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.6, 0)
 mesh = SubResource("DismantleBox")
 
-[node name="Label3D" type="Label3D" parent="Facility/DismantleStation"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.2, 0)
-pixel_size = 0.01
-billboard = 1
-outline_size = 12
-font_size = 64
-text = "分解台"
-
 [node name="InteractionArea" type="Area3D" parent="Facility/DismantleStation"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0)
 collision_layer = 0
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="Facility/DismantleStation/InteractionArea"]
+shape = SubResource("WarehouseRange")
+
+[node name="MedicalStation" type="Node3D" parent="Facility"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 9.2)
+
+[node name="Visual" type="MeshInstance3D" parent="Facility/MedicalStation"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.5, 0)
+mesh = SubResource("MedicalBox")
+
+[node name="InteractionArea" type="Area3D" parent="Facility/MedicalStation"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0)
+collision_layer = 0
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Facility/MedicalStation/InteractionArea"]
 shape = SubResource("WarehouseRange")
 
 [node name="BaseUI" parent="." unique_id=1995217083 instance=ExtResource("5_ui")]

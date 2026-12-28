@@ -44,7 +44,6 @@ var _pending_encounter_room: RoomData = null
 var _preparation_transition_id: int = 0
 var _preparation_room: RoomData = null
 var _preparation_target: Node3D = null
-var _presented_extraction_facility: Node3D = null
 var _exploration_modal_active := false
 var _modal_previous_mode: String = "explore"
 var _modal_previous_mouse_mode: int = Input.MOUSE_MODE_CAPTURED
@@ -207,28 +206,18 @@ func is_conversion_storage_in_range(storage: ConversionStorage) -> bool:
 func update_extraction_interaction(allowed: bool) -> void:
 	update_interaction_targets(allowed)
 
-# 上层下发资格，World 对现有门与设施选择唯一最近目标。
+# 门、设施和当前房间的掉落物只授予一个最近目标交互资格。
 func update_interaction_targets(allowed: bool) -> void:
 	_interaction_allowed = allowed
-	_clear_interaction_target()
-	_update_loot_pickup_target()
 	var facility := get_current_extraction_facility()
-	if is_instance_valid(_presented_extraction_facility) and _presented_extraction_facility != facility:
-		_presented_extraction_facility.configure_interaction(null, false)
-	_presented_extraction_facility = facility
-	var player: CharacterBody3D = player_visual.player if is_instance_valid(player_visual) else null
 	if facility != null:
 		facility.set_external_interaction_dispatch(true)
-		facility.configure_interaction(player, false)
-	if not is_instance_valid(room_set) or not is_instance_valid(player_visual) or not is_instance_valid(player_visual.player):
+	if not allowed or not can_interact_in_exploration() or not is_instance_valid(room_set):
+		_clear_interaction_target()
 		return
-	for data in room_set.get_workbench_rooms():
-		var workbench_facility := room_set.get_workbench_facility(data)
-		if workbench_facility.is_inside_tree():
-			workbench_facility.configure_interaction(player, false)
-	if not allowed or not can_interact_in_exploration():
-		return
+	var player := player_visual.player
 	var candidates: Array[Node3D] = []
+	_update_loot_pickup_target(candidates)
 	if is_instance_valid(door_set):
 		for door in door_set.get_interaction_candidates(player):
 			candidates.append(door)
@@ -245,19 +234,29 @@ func update_interaction_targets(allowed: bool) -> void:
 	var distance := INF
 	for target in candidates:
 		var candidate_distance := target.global_position.distance_squared_to(player.global_position)
-		if selected == null or candidate_distance < distance or (is_equal_approx(candidate_distance, distance) and str(target.get_path()) < str(selected.get_path())):
+		if selected == null or candidate_distance < distance or (
+			candidate_distance == distance and str(target.get_path()) < str(selected.get_path())
+		):
 			selected = target
 			distance = candidate_distance
+	var previous: Node3D = _active_interaction_ref.get_ref() if _active_interaction_ref != null else null
+	if selected != null and previous == selected:
+		return
+	_clear_interaction_target()
 	if selected != null:
 		_active_interaction_ref = weakref(selected)
-		if selected.has_method("configure_interaction"):
+		if selected is LootPickup:
+			_set_loot_pickup_target(selected)
+		elif selected.has_method("configure_interaction"):
 			selected.configure_interaction(player, true)
 
-# 同一 World 为门和设施选择唯一目标，不另建注册表。
+# 只返回仍在有效范围内的当前目标。
 func get_active_interaction_target() -> Node3D:
 	var target: Node3D = _active_interaction_ref.get_ref() if _active_interaction_ref != null else null
 	if not _interaction_allowed or not can_interact_in_exploration() or not is_instance_valid(target) or not target.is_inside_tree() or target.is_queued_for_deletion():
 		return null
+	if target is LootPickup:
+		return get_active_loot_pickup()
 	if target is Door:
 		return target if target.can_interact(player_visual.player) else null
 	return target if target.is_player_in_range(player_visual.player) else null
@@ -266,28 +265,25 @@ func get_active_interaction_target() -> Node3D:
 func _clear_interaction_target() -> void:
 	var previous: Node3D = _active_interaction_ref.get_ref() if _active_interaction_ref != null else null
 	_active_interaction_ref = null
-	if is_instance_valid(previous) and previous.is_inside_tree() and previous.has_method("configure_interaction"):
-		var player: CharacterBody3D = player_visual.player if is_instance_valid(player_visual) else null
-		previous.configure_interaction(player, false)
+	_set_loot_pickup_target(null)
+	if is_instance_valid(previous) and not previous is LootPickup and previous.has_method("configure_interaction"):
+		previous.configure_interaction(null, false)
 
-# 按探索动作分别派发 E 与 F，战斗期间保留 F 给战斗输入。
+# 战斗保留 F 抽牌；探索按键只派发给按下前后均有效的同一对象。
 func _unhandled_key_input(event: InputEvent) -> void:
-	if not event is InputEventKey:
+	if not event is InputEventKey or not event.is_action_pressed("interact", true):
 		return
-	if event.is_action_pressed("pickup_loot", true) and _interaction_allowed and can_interact_in_exploration():
-		get_viewport().set_input_as_handled()
-		if not event.echo:
-			_update_loot_pickup_target()
-			if is_pickup_context_valid(_active_loot_pickup):
-				_active_loot_pickup.request_interaction()
-		return
-	if not event.is_action_pressed("interact", true):
+	if not _interaction_allowed or not can_interact_in_exploration():
 		return
 	get_viewport().set_input_as_handled()
 	if event.echo:
 		return
+	var shown := get_active_interaction_target()
 	update_interaction_targets(_interaction_allowed)
 	var target := get_active_interaction_target()
+	if target != shown:
+		_clear_interaction_target()
+		return
 	if target is Door:
 		target.request_interaction(player_visual.player)
 	elif target is ConversionStorage:
@@ -374,29 +370,19 @@ func _get_occupied_pickup_room() -> BattleRoom:
 	return room if room != null and room.is_player_inside_entry() else null
 
 
-# F 独立选择最近掉落点；同一目标保留上次拾取失败提示。
-func _update_loot_pickup_target() -> void:
+# 只收集当前实际占用房间内可拾取的物品，交给统一距离比较。
+func _update_loot_pickup_target(candidates: Array[Node3D]) -> void:
 	var room := _get_occupied_pickup_room()
-	var selected: LootPickup
-	var distance := INF
-	if room != null:
-		var player := player_visual.player
-		for child in room.get_children():
-			var pickup := child as LootPickup
-			if pickup == null or not pickup.is_player_in_range(player):
-				continue
-			var candidate_distance := pickup.global_position.distance_squared_to(player.global_position)
-			if candidate_distance < distance:
-				distance = candidate_distance
-				selected = pickup
-	_set_loot_pickup_target(selected)
+	if room == null:
+		return
+	for child in room.get_children():
+		var pickup := child as LootPickup
+		if pickup != null and pickup.is_player_in_range(player_visual.player):
+			candidates.append(pickup)
 
 
 # 离开时撤下提示；首次选中时连接掉落点，无论它如何放进房间。
 func _set_loot_pickup_target(pickup: LootPickup) -> void:
-	if is_instance_valid(_active_loot_pickup) and _active_loot_pickup == pickup:
-		pickup.configure_interaction(player_visual.player, true)
-		return
 	if is_instance_valid(_active_loot_pickup) and _active_loot_pickup.is_inside_tree():
 		_active_loot_pickup.configure_interaction(null, false)
 	_active_loot_pickup = pickup
@@ -415,7 +401,7 @@ func is_pickup_context_valid(pickup: LootPickup) -> bool:
 	return room != null and pickup.get_parent() == room and pickup.is_player_in_range(player_visual.player)
 
 
-# 只向协调器提供当前最近且仍有效的 F 目标，不参与 E 设施仲裁。
+# 仅当统一目标为有效掉落物时向协调器提供拾取对象。
 func get_active_loot_pickup() -> LootPickup:
 	return _active_loot_pickup if is_pickup_context_valid(_active_loot_pickup) else null
 
@@ -445,7 +431,6 @@ func _on_workbench_requested(room: RoomData, facility: Node3D) -> void:
 func _exit_tree() -> void:
 	_interaction_allowed = false
 	_clear_interaction_target()
-	_set_loot_pickup_target(null)
 
 
 # 不把旧地图或越界设施的通知当作当前撤离请求。
@@ -523,7 +508,6 @@ func has_valid_encounter_approach(room_data: RoomData, enemy_id: int) -> bool:
 func init_map(blueprint: MapBlueprint = null) -> bool:
 	_interaction_allowed = false
 	_clear_interaction_target()
-	_set_loot_pickup_target(null)
 	print("WorldManager ： 地图初始化开始。")
 	_set_world_state(WorldState.INIT)
 	_reset_exploration_map()

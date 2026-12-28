@@ -62,9 +62,9 @@ func _ready() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if _external_dispatch:
 		return
-	# 门处于关闭状态、玩家在交互范围内、按 E 键触发开门
+	# 门处于关闭状态、玩家在交互范围内、按 F 键触发开门
 	if not is_open and not is_animating and is_instance_valid(current_player):
-		if event is InputEventKey and event.pressed and event.keycode == KEY_E:
+		if event is InputEventKey and not event.echo and event.is_action_pressed("interact"):
 			open_door()
 			get_viewport().set_input_as_handled()
 

@@ -1,0 +1,125 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://BaseSystem/UI/Scripts/QuickSlotView.gd" id="script"]
+[ext_resource type="Texture2D" path="res://Arts/UI/Ink/InkLine.svg" id="line"]
+[ext_resource type="FontFile" path="res://Arts/Fort/SourceHanSansSC-Regular.otf" id="regular"]
+[ext_resource type="FontFile" path="res://Arts/Fort/SourceHanSansSC-Bold.otf" id="bold"]
+[ext_resource type="FontFile" path="res://Arts/Fort/SourceHanSansSC-Medium.otf" id="medium"]
+
+[sub_resource type="StyleBoxEmpty" id="bare"]
+
+[sub_resource type="StyleBoxFlat" id="BoxBase"]
+bg_color = Color(0.05, 0.05, 0.05, 0.68)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.72, 0.71, 0.67, 0.32)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="BoxSelected"]
+bg_color = Color(0.94, 0.93, 0.89, 0.97)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[node name="QuickSlotView" type="Button"]
+custom_minimum_size = Vector2(120, 112)
+size_flags_horizontal = 3
+theme_override_styles/normal = SubResource("bare")
+theme_override_styles/pressed = SubResource("bare")
+theme_override_styles/hover = SubResource("bare")
+theme_override_styles/focus = SubResource("bare")
+theme_override_styles/hover_pressed = SubResource("bare")
+theme_override_styles/disabled = SubResource("bare")
+script = ExtResource("script")
+
+[node name="BaseBox" type="Panel" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_styles/panel = SubResource("BoxBase")
+
+[node name="SelectionBox" type="Panel" parent="."]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_styles/panel = SubResource("BoxSelected")
+
+[node name="HoverInk" type="TextureRect" parent="."]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 12
+anchor_top = 1.0
+anchor_bottom = 1.0
+anchor_right = 1.0
+offset_top = -6.0
+offset_bottom = 2.0
+grow_horizontal = 2
+mouse_filter = 2
+texture = ExtResource("line")
+expand_mode = 1
+
+[node name="Margin" type="MarginContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 16.0
+offset_top = 8.0
+offset_right = -16.0
+offset_bottom = -10.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="Content" type="VBoxContainer" parent="Margin"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 2
+
+[node name="SlotIndexLabel" type="Label" parent="Margin/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_outline_color = Color(0.04, 0.035, 0.03, 0.74)
+theme_override_constants/outline_size = 5
+theme_override_fonts/font = ExtResource("medium")
+theme_override_font_sizes/font_size = 17
+text = "槽位 1"
+
+[node name="SlotNameLabel" type="Label" parent="Margin/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_outline_color = Color(0.04, 0.035, 0.03, 0.74)
+theme_override_constants/outline_size = 5
+theme_override_fonts/font = ExtResource("bold")
+theme_override_font_sizes/font_size = 24
+text = "空槽"
+text_overrun_behavior = 3
+
+[node name="SlotDetailLabel" type="Label" parent="Margin/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_outline_color = Color(0.04, 0.035, 0.03, 0.74)
+theme_override_constants/outline_size = 5
+theme_override_fonts/font = ExtResource("regular")
+theme_override_font_sizes/font_size = 17
+text = "可放置"
+text_overrun_behavior = 3

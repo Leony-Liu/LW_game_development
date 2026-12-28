@@ -1,4 +1,4 @@
-## 展示单个正式掉落点的广告牌、完整拾取预览与范围提示，向 World 上报意图。
+## 展示单个正式掉落点的广告牌、正式物品信息，向 World 上报意图。
 ## 掉落点只记录待领取批次与只读展示数据，随身库存由远征协调器修改。
 extends Node3D
 
@@ -25,14 +25,12 @@ var loot_view: Contracts.ExpeditionLootView:
 
 @onready var _sprite: Sprite3D = $Visual
 @onready var _area: Area3D = $InteractionArea
-@onready var _prompt: Label3D = $Prompt
 
 var _placeholder_texture: Texture2D
 var _placeholder_pixel_size: float
 var _player: CharacterBody3D
 var _request_pending := false
 var _claimed := false
-var _preview: Contracts.ExpeditionLootPickupPreview
 var _status_message := ""
 
 
@@ -59,20 +57,10 @@ func get_loot_view() -> Contracts.ExpeditionLootView:
 
 
 # 由 World 指定 F 键当前目标；失焦时清除上次失败提示。
-func configure_interaction(
-	player: CharacterBody3D, enabled: bool,
-	preview: Contracts.ExpeditionLootPickupPreview = null
-) -> void:
+func configure_interaction(player: CharacterBody3D, enabled: bool) -> void:
 	_player = player if enabled else null
 	if not enabled:
-		_prompt.visible = false
 		_status_message = ""
-		_prompt.text = "F - 拾取"
-		return
-	if preview != null:
-		_preview = preview
-	_prompt.visible = true
-	_refresh_prompt()
 
 
 # 当前目标必须仍有正式物品、未领取且与真实玩家物理重叠。
@@ -111,30 +99,8 @@ func mark_claimed() -> void:
 # 在当前目标提示里反馈拒绝原因，保留地上的物品。
 func show_status(message: String) -> void:
 	_status_message = message
-	_refresh_prompt()
 
 
-# 提示同时展示名称、单重、全部单件产出、随身承重与 F 操作。
-func _refresh_prompt() -> void:
-	var lines := PackedStringArray()
-	if not _status_message.is_empty():
-		lines.append(_status_message)
-	if _preview != null and _preview.loot != null:
-		var view := _preview.loot
-		lines.append(view.display_name)
-		lines.append("单件重量：%s kg" % _kg(view.weight_grams))
-		lines.append("单件分解：%s" % view.get_yield_summary())
-		lines.append("随身承重：%s / %s kg" % [
-			_kg(_preview.carried_weight_grams), _kg(_preview.carried_limit_grams)
-		])
-	elif loot_view != null:
-		lines.append(loot_view.display_name)
-		lines.append("单件重量：%s kg" % _kg(loot_view.weight_grams))
-		lines.append("单件分解：%s" % loot_view.get_yield_summary())
-	lines.append("F - 拾取")
-	_prompt.text = "\n".join(lines)
-
-
-# 使用千克显示重量，内部仍使用整数克并省略无意义尾零。
-func _kg(grams: int) -> String:
-	return String.num(grams / 1000.0, 3).trim_suffix(".0")
+# 只读提供当前目标的失败反馈。
+func get_status() -> String:
+	return _status_message

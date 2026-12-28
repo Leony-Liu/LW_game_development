@@ -2,6 +2,26 @@
 
 [ext_resource type="Script" path="res://BaseSystem/UI/Scripts/WarehousePanel.gd" id="1"]
 [ext_resource type="Theme" path="res://Arts/Theme/GlobalTheme.tres" id="2_theme"]
+[ext_resource type="Texture2D" path="res://Arts/UI/Ink/InkLine.svg" id="ink_line"]
+[ext_resource type="FontFile" path="res://Arts/Fort/SourceHanSansSC-Medium.otf" id="font_medium"]
+
+[sub_resource type="StyleBoxEmpty" id="cons_bare"]
+
+[sub_resource type="StyleBoxFlat" id="cons_panel"]
+content_margin_left = 12.0
+content_margin_top = 12.0
+content_margin_right = 12.0
+content_margin_bottom = 12.0
+bg_color = Color(0.06, 0.06, 0.06, 0.86)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.55, 0.54, 0.5, 0.4)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
 
 [node name="WarehousePanel" type="Control"]
 visible = false
@@ -86,6 +106,77 @@ layout_mode = 2
 text = "木材 0   铁 0   精钢 0   皮革 0   布料 0"
 autowrap_mode = 3
 
+[node name="CategoryBar" type="HBoxContainer" parent="Window/Margin/Content"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="LootCategoryButton" type="Button" parent="Window/Margin/Content/CategoryBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(120, 44)
+layout_mode = 2
+theme_override_styles/normal = SubResource("cons_bare")
+theme_override_styles/pressed = SubResource("cons_bare")
+theme_override_styles/hover = SubResource("cons_bare")
+theme_override_styles/focus = SubResource("cons_bare")
+theme_override_styles/hover_pressed = SubResource("cons_bare")
+theme_override_colors/font_color = Color(0.84, 0.83, 0.8, 1)
+theme_override_colors/font_hover_color = Color(1, 1, 1, 1)
+theme_override_colors/font_pressed_color = Color(1, 1, 1, 1)
+theme_override_colors/font_hover_pressed_color = Color(1, 1, 1, 1)
+theme_override_colors/font_focus_color = Color(1, 1, 1, 1)
+theme_override_colors/font_outline_color = Color(0.04, 0.035, 0.03, 0.74)
+theme_override_constants/outline_size = 5
+theme_override_fonts/font = ExtResource("font_medium")
+theme_override_font_sizes/font_size = 22
+toggle_mode = true
+text = "战利品"
+
+[node name="InkLine" type="TextureRect" parent="Window/Margin/Content/CategoryBar/LootCategoryButton"]
+layout_mode = 1
+anchor_top = 1.0
+anchor_bottom = 1.0
+anchor_right = 1.0
+offset_top = -2.0
+offset_bottom = 4.0
+mouse_filter = 2
+texture = ExtResource("ink_line")
+expand_mode = 1
+
+[node name="ConsumableCategoryButton" type="Button" parent="Window/Margin/Content/CategoryBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(120, 44)
+layout_mode = 2
+theme_override_styles/normal = SubResource("cons_bare")
+theme_override_styles/pressed = SubResource("cons_bare")
+theme_override_styles/hover = SubResource("cons_bare")
+theme_override_styles/focus = SubResource("cons_bare")
+theme_override_styles/hover_pressed = SubResource("cons_bare")
+theme_override_colors/font_color = Color(0.84, 0.83, 0.8, 1)
+theme_override_colors/font_hover_color = Color(1, 1, 1, 1)
+theme_override_colors/font_pressed_color = Color(1, 1, 1, 1)
+theme_override_colors/font_hover_pressed_color = Color(1, 1, 1, 1)
+theme_override_colors/font_focus_color = Color(1, 1, 1, 1)
+theme_override_colors/font_outline_color = Color(0.04, 0.035, 0.03, 0.74)
+theme_override_constants/outline_size = 5
+theme_override_fonts/font = ExtResource("font_medium")
+theme_override_font_sizes/font_size = 22
+toggle_mode = true
+text = "消耗品"
+
+[node name="InkLine" type="TextureRect" parent="Window/Margin/Content/CategoryBar/ConsumableCategoryButton"]
+visible = false
+layout_mode = 1
+anchor_top = 1.0
+anchor_bottom = 1.0
+anchor_right = 1.0
+offset_top = -2.0
+offset_bottom = 4.0
+mouse_filter = 2
+texture = ExtResource("ink_line")
+expand_mode = 1
+
 [node name="Body" type="HBoxContainer" parent="Window/Margin/Content"]
 layout_mode = 2
 size_flags_vertical = 3
@@ -104,6 +195,13 @@ theme_override_constants/separation = 8
 unique_name_in_owner = true
 layout_mode = 2
 text = "完整战利品（只读）"
+
+[node name="ConsumableSummaryLabel" type="Label" parent="Window/Margin/Content/Body/ListPanel/ListBox"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+autowrap_mode = 3
 
 [node name="ItemsScroll" type="ScrollContainer" parent="Window/Margin/Content/Body/ListPanel/ListBox"]
 unique_name_in_owner = true
@@ -193,4 +291,85 @@ unique_name_in_owner = true
 layout_mode = 2
 size_flags_vertical = 3
 text = ""
+autowrap_mode = 3
+
+[node name="TakeBar" type="HBoxContainer" parent="Window/Margin/Content/Body/ListPanel/ListBox"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="TakeSelectedButton" type="Button" parent="Window/Margin/Content/Body/ListPanel/ListBox/TakeBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+size_flags_horizontal = 3
+text = "取出所选"
+
+[node name="TakeClearButton" type="Button" parent="Window/Margin/Content/Body/ListPanel/ListBox/TakeBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+text = "清空数量"
+
+[node name="ConsumableSidePanel" type="PanelContainer" parent="Window/Margin/Content/Body"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(380, 0)
+layout_mode = 2
+theme_override_styles/panel = SubResource("cons_panel")
+size_flags_horizontal = 3
+size_flags_stretch_ratio = 1.2
+
+[node name="BagBox" type="VBoxContainer" parent="Window/Margin/Content/Body/ConsumableSidePanel"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="BagHeader" type="Label" parent="Window/Margin/Content/Body/ConsumableSidePanel/BagBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "背包未装备消耗品"
+
+[node name="BagItemsScroll" type="ScrollContainer" parent="Window/Margin/Content/Body/ConsumableSidePanel/BagBox"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="BagItemsBox" type="VBoxContainer" parent="Window/Margin/Content/Body/ConsumableSidePanel/BagBox/BagItemsScroll"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 8
+
+[node name="SlotOverviewLabel" type="Label" parent="Window/Margin/Content/Body/ConsumableSidePanel/BagBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+autowrap_mode = 3
+
+[node name="ReturnBar" type="HBoxContainer" parent="Window/Margin/Content/Body/ConsumableSidePanel/BagBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="DepositSelectedButton" type="Button" parent="Window/Margin/Content/Body/ConsumableSidePanel/BagBox/ReturnBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+size_flags_horizontal = 3
+text = "存回所选"
+
+[node name="ReturnClearButton" type="Button" parent="Window/Margin/Content/Body/ConsumableSidePanel/BagBox/ReturnBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+text = "清空数量"
+
+[node name="ConsumableFeedback" type="Label" parent="Window/Margin/Content"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(0, 28)
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
 autowrap_mode = 3
