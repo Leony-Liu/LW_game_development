@@ -16,6 +16,7 @@ const ConsumableContracts = preload("res://PlayerLoadoutSystem/consumable_contra
 const ConsumableCalc = preload("res://PlayerLoadoutSystem/consumable_calculator.gd")
 const ExpeditionConsumableContracts = preload("res://ExpeditionSystem/Scripts/ExpeditionConsumableContracts.gd")
 const MapContracts = preload("res://ExpeditionSystem/Scripts/WorldMapContracts.gd")
+const CombatUILayoutType = preload("res://ExpeditionSystem/BattleSystem/Scripts/CombatUILayout.gd")
 const TEST_LOOT_PLACED_META: StringName = &"_expedition_test_loot_placed"
 const TEST_LOOT_Y: float = 0.1
 const TEST_LOOT_TOP_Z: float = 2.6
@@ -51,6 +52,7 @@ var _next_terminal_operation_id := 0
 var _debug_flags: Dictionary[String, bool] = {
 	"enemy_invincible": false, "invincible": false, "lethal": false, "stamina": false, "mana": false,
 }
+var _pending_combat_layout: CombatUILayoutType = null
 
 @export_category("玩家战斗属性")
 @export var player_attributes_configured: bool = false
@@ -1004,6 +1006,7 @@ func _build_test_loot_layout() -> Array[Contracts.ExpeditionLootPlacementRequest
 # 清理仅释放本次远征数据，不写入持久武器或存档。
 func clear_player_data() -> void:
 	if OS.is_debug_build():
+		_pending_combat_layout = null
 		if is_instance_valid(world_manager):
 			world_manager.reset_debug_encounter_radii()
 		for key in _debug_flags:
@@ -1133,6 +1136,92 @@ func _on_debug_toggle_requested(id: String, enabled: bool) -> void:
 	_refresh_debug_panel()
 
 
+# 布局调整独立于玩家数值修改：战斗与空闲探索均允许，但终局或切场期间拒绝。
+func _can_debug_combat_layout() -> bool:
+	return (
+		OS.is_debug_build() and is_inside_tree() and is_instance_valid(runtime_tuner)
+		and runtime_tuner.visible and owner != null and get_tree().current_scene == owner
+		and is_instance_valid(battle_manager)
+		and _terminal_state == TerminalState.ACTIVE
+		and not GameManager.is_scene_transition_pending()
+	)
+
+
+# 查询 HUD/手牌原始基准与实际手牌指标并传给修改器；未就绪与不可用分别反馈。
+func _refresh_combat_layout() -> void:
+	if not OS.is_debug_build() or not is_instance_valid(runtime_tuner):
+		return
+	if not is_instance_valid(battle_manager):
+		runtime_tuner.display_combat_layout_result(false, null, "布局不可用：缺少战斗协调器")
+		return
+	var defaults := battle_manager.get_debug_layout_defaults()
+	if defaults == null:
+		var reason := "待战斗界面初始化" if not battle_manager.is_node_ready() else "布局不可用"
+		runtime_tuner.display_combat_layout_result(false, null, reason)
+		return
+	runtime_tuner.initialize_combat_layout(defaults)
+	if _pending_combat_layout != null:
+		_try_apply_pending_combat_layout()
+	runtime_tuner.display_hand_layout_metrics(battle_manager.get_debug_hand_layout_metrics())
+
+
+func _on_combat_layout_change_requested(layout: CombatUILayoutType) -> void:
+	if not OS.is_debug_build() or not is_instance_valid(runtime_tuner):
+		return
+	if layout == null or not layout.is_valid():
+		runtime_tuner.display_combat_layout_result(false, null, "布局参数无效，已恢复上次确认值")
+		return
+	if not _can_debug_combat_layout():
+		runtime_tuner.display_combat_layout_result(false, null, "当前阶段不可调整战斗 UI 布局，已恢复当前设置")
+		return
+	if not battle_manager.can_apply_debug_layout(layout):
+		if not battle_manager.is_debug_layout_ready():
+			_pending_combat_layout = layout.duplicate_layout()
+			runtime_tuner.display_combat_layout_result(false, layout, "待战斗界面初始化")
+		else:
+			_pending_combat_layout = null
+			runtime_tuner.display_combat_layout_result(false, null, "布局不可用：组件拒绝调整，已恢复上次布局")
+		return
+	if battle_manager.apply_debug_layout(layout):
+		_pending_combat_layout = null
+		runtime_tuner.display_combat_layout_result(true, layout, "已应用   ·   实时预览")
+		runtime_tuner.display_hand_layout_metrics(battle_manager.get_debug_hand_layout_metrics())
+	else:
+		runtime_tuner.display_combat_layout_result(false, null, "布局不可用：应用失败，已回滚上次布局")
+
+
+func _on_hand_layout_metrics_changed(metrics: Dictionary) -> void:
+	if not OS.is_debug_build() or not is_instance_valid(runtime_tuner):
+		return
+	runtime_tuner.display_hand_layout_metrics(metrics)
+
+
+func _try_apply_pending_combat_layout() -> void:
+	if _pending_combat_layout == null or not is_instance_valid(battle_manager):
+		return
+	if not battle_manager.apply_debug_layout(_pending_combat_layout):
+		runtime_tuner.display_combat_layout_result(false, _pending_combat_layout, "待战斗界面初始化")
+		return
+	var applied := _pending_combat_layout
+	_pending_combat_layout = null
+	runtime_tuner.display_combat_layout_result(true, applied, "已应用   ·   待初始化布局已生效")
+	runtime_tuner.display_hand_layout_metrics(battle_manager.get_debug_hand_layout_metrics())
+
+
+# 每场战斗启动后重放本次远征已确认布局，保证跨战斗一致且不改变默认状态。
+func _reapply_combat_layout_for_battle() -> void:
+	if not OS.is_debug_build() or not is_instance_valid(runtime_tuner) or not is_instance_valid(battle_manager):
+		return
+	if _pending_combat_layout != null:
+		_try_apply_pending_combat_layout()
+		return
+	if not runtime_tuner.has_method("get_confirmed_combat_layout"):
+		return
+	var confirmed: CombatUILayoutType = runtime_tuner.get_confirmed_combat_layout()
+	if confirmed != null and battle_manager.apply_debug_layout(confirmed):
+		runtime_tuner.display_hand_layout_metrics(battle_manager.get_debug_hand_layout_metrics())
+
+
 # 未初始化时只返回安全默认值，不创建钱包。
 func get_soul_balance() -> int:
 	var wallet: RefCounted = _expedition_player_data.get_wallet() if _expedition_player_data != null else null
@@ -1219,6 +1308,12 @@ func _ready() -> void:
 		runtime_tuner.debug_refresh_requested.connect(_refresh_debug_panel)
 		runtime_tuner.debug_value_requested.connect(_on_debug_value_requested)
 		runtime_tuner.debug_toggle_requested.connect(_on_debug_toggle_requested)
+		if not runtime_tuner.combat_layout_refresh_requested.is_connected(_refresh_combat_layout):
+			runtime_tuner.combat_layout_refresh_requested.connect(_refresh_combat_layout)
+		if not runtime_tuner.combat_layout_change_requested.is_connected(_on_combat_layout_change_requested):
+			runtime_tuner.combat_layout_change_requested.connect(_on_combat_layout_change_requested)
+		if is_instance_valid(battle_manager) and not battle_manager.hand_layout_metrics_changed.is_connected(_on_hand_layout_metrics_changed):
+			battle_manager.hand_layout_metrics_changed.connect(_on_hand_layout_metrics_changed)
 	if not is_instance_valid(interaction_prompt):
 		push_error("[ExpeditionManager] 缺少交互提示，停用探索交互。")
 	if is_instance_valid(card_workbench):
@@ -1531,6 +1626,7 @@ func _on_battle_started() -> void:
 	_close_player_menu(false)
 	_close_storage_panel(false)
 	world_manager.cancel_combat_feedback()
+	_reapply_combat_layout_for_battle()
 
 
 # 胜利确认后通过 World API 清敌并恢复探索。

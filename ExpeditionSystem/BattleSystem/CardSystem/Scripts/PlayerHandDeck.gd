@@ -3,6 +3,8 @@
 extends HBoxContainer
 class_name PlayerHandDeck
 
+const CombatUILayoutType = preload("res://ExpeditionSystem/BattleSystem/Scripts/CombatUILayout.gd")
+
 # 配置需要实例化的 Card 场景。
 @export var card_scene: PackedScene
 
@@ -20,16 +22,28 @@ signal card_discard_requested(runtime_card: RuntimeCard)
 signal card_play_exit_finished(runtime_card: RuntimeCard)
 signal discard_mode_changed(active: bool)
 signal card_hover_changed(runtime_card: RuntimeCard)
+signal hand_layout_metrics_changed(metrics: Dictionary)
 
 # 记录当前系统是否锁定了手牌交互
 var is_input_locked: bool = false
 var is_discard_mode_active: bool = false
 var _playing_cards: Array[RuntimeCard] = []
 var _hovered_card_ui: CardLogic = null
+var _hand_layout_offset: Vector2 = Vector2.ZERO
+var _layout_queued: bool = false
+var _hand_baseline_ready: bool = false
+var _baseline_left_reserved: float = 440.0
+var _baseline_right_reserved: float = 340.0
+var _baseline_bottom_margin: float = 88.0
+var _baseline_hand_scale_ratio: float = 0.9
+var _baseline_separation: float = 1.0
+var _baseline_has_sep_override: bool = false
+var _last_hand_metrics: Dictionary = {}
 
 
 # 依据可用宽度居中现有手牌，并在卡牌数量或视口变化时重排。
 func _ready() -> void:
+	_capture_hand_layout_baseline()
 	var canvas := get_parent() as Control
 	if canvas == null:
 		push_error("[PlayerHandDeck] 无法布局手牌：父节点不是 Control。")
@@ -40,13 +54,87 @@ func _ready() -> void:
 	_queue_hand_layout()
 
 
-# 等待容器完成增删卡牌，再计算实际最小宽度。
+# 捕获一次场景原始手牌配置；后续恢复默认始终以此为依据。
+func _capture_hand_layout_baseline() -> void:
+	if _hand_baseline_ready:
+		return
+	_baseline_left_reserved = left_reserved_width
+	_baseline_right_reserved = right_reserved_width
+	_baseline_bottom_margin = bottom_margin
+	_baseline_hand_scale_ratio = hand_scale_ratio
+	_baseline_separation = get_theme_constant("separation")
+	_baseline_has_sep_override = has_theme_constant_override("separation")
+	_hand_baseline_ready = true
+
+
+func get_hand_layout_defaults() -> CombatUILayoutType:
+	if not _hand_baseline_ready:
+		_capture_hand_layout_baseline()
+	var layout := CombatUILayoutType.new()
+	layout.hand_x = 0.0
+	layout.hand_y = 0.0
+	layout.hand_scale = _baseline_hand_scale_ratio
+	layout.hand_gap = _baseline_separation
+	layout.hand_left = _baseline_left_reserved
+	layout.hand_right = _baseline_right_reserved
+	layout.hand_bottom = _baseline_bottom_margin
+	return layout
+
+
+func get_current_hand_layout() -> CombatUILayoutType:
+	var layout := CombatUILayoutType.new()
+	layout.hand_x = _hand_layout_offset.x
+	layout.hand_y = _hand_layout_offset.y
+	layout.hand_scale = hand_scale_ratio
+	layout.hand_gap = float(get_theme_constant("separation"))
+	layout.hand_left = left_reserved_width
+	layout.hand_right = right_reserved_width
+	layout.hand_bottom = bottom_margin
+	return layout
+
+
+func can_apply_hand_layout(layout: CombatUILayoutType) -> bool:
+	if not OS.is_debug_build() or layout == null or not is_inside_tree() or not _hand_baseline_ready:
+		return false
+	if (get_parent() as Control) == null:
+		return false
+	for id: String in CombatUILayoutType.HAND_IDS:
+		if not CombatUILayoutType.is_valid_field_value(id, layout.get(id)):
+			return false
+	return true
+
+
+# 更新手牌布局目标参数并立即同步重排一次，不额外堆积 deferred 调用。
+func apply_hand_layout(layout: CombatUILayoutType) -> bool:
+	if not can_apply_hand_layout(layout):
+		return false
+	left_reserved_width = layout.hand_left
+	right_reserved_width = layout.hand_right
+	bottom_margin = layout.hand_bottom
+	hand_scale_ratio = layout.hand_scale
+	_hand_layout_offset = Vector2(layout.hand_x, layout.hand_y)
+	if is_equal_approx(layout.hand_gap, _baseline_separation):
+		if _baseline_has_sep_override:
+			add_theme_constant_override("separation", int(roundf(_baseline_separation)))
+		else:
+			remove_theme_constant_override("separation")
+	else:
+		add_theme_constant_override("separation", int(roundf(layout.hand_gap)))
+	_update_hand_layout()
+	return true
+
+
+# 合并同一帧的重排请求，避免堆积重复 deferred 调用；暂停时 deferred 仍会刷新。
 func _queue_hand_layout() -> void:
+	if _layout_queued or not is_inside_tree():
+		return
+	_layout_queued = true
 	_update_hand_layout.call_deferred()
 
 
-# 在父级可编辑区域内缩放居中，卡牌仍由原 HBoxContainer 排列。
+# 在父级可编辑区域内按原自适应公式缩放居中，再叠加偏移与安全缩放上限。
 func _update_hand_layout() -> void:
+	_layout_queued = false
 	var canvas := get_parent() as Control
 	if canvas == null or not is_inside_tree():
 		return
@@ -60,15 +148,42 @@ func _update_hand_layout() -> void:
 			card_height = maxf(card_height, card.get_combined_minimum_size().y)
 			card_count += 1
 	var natural_width := maxf(200.0, card_width + maxf(0.0, card_count - 1) * get_theme_constant("separation"))
+	var bottom_space := minf(bottom_margin, canvas.size.y * 0.08)
 	var left_space := minf(left_reserved_width, canvas.size.x * 0.23)
 	var right_space := minf(right_reserved_width, canvas.size.x * 0.18)
 	var available_width := maxf(1.0, canvas.size.x - left_space - right_space)
-	var available_height := maxf(1.0, canvas.size.y - minf(bottom_margin, canvas.size.y * 0.08))
-	var hand_scale := minf(1.0, minf(available_width / natural_width, available_height / card_height)) * hand_scale_ratio
+	var available_height := maxf(1.0, canvas.size.y - bottom_space)
+	var fit_scale := minf(available_width / natural_width, available_height / card_height)
+	var adaptive_scale := minf(1.0, fit_scale)
+	var hand_scale := minf(adaptive_scale * hand_scale_ratio, fit_scale)
 	size = Vector2(natural_width, card_height)
 	scale = Vector2.ONE * hand_scale
 	position = Vector2(left_space + (available_width - natural_width * hand_scale) * 0.5,
-		canvas.size.y - minf(bottom_margin, canvas.size.y * 0.08) - card_height * hand_scale)
+		canvas.size.y - bottom_space - card_height * hand_scale) + _hand_layout_offset
+	var metrics := {
+		"count": card_count,
+		"target_scale": hand_scale_ratio,
+		"adaptive_scale": adaptive_scale,
+		"fit_scale": fit_scale,
+		"actual_scale": hand_scale,
+		"actual_gap": float(get_theme_constant("separation")),
+		"left_reserved": left_space,
+		"right_reserved": right_space,
+		"bottom_reserved": bottom_space,
+		"natural_width": natural_width,
+		"available_width": available_width,
+		"available_height": available_height,
+	}
+	if metrics != _last_hand_metrics:
+		_last_hand_metrics = metrics
+		hand_layout_metrics_changed.emit(metrics.duplicate())
+
+
+# 返回由当前真实手牌布局计算得到的只读基础数值副本。
+func get_hand_layout_metrics() -> Dictionary:
+	if is_inside_tree() and (get_parent() as Control) != null:
+		_update_hand_layout()
+	return _last_hand_metrics.duplicate()
 
 # 实例化 Card 并直接交给 HBoxContainer 自动排版。
 func add_card_to_hand(runtime_card: RuntimeCard) -> CardLogic:

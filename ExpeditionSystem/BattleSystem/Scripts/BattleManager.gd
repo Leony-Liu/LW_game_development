@@ -8,6 +8,7 @@ const DRAW_TO_FULL_STAMINA_COST: int = 1
 const BattleEndedEvent = preload("res://ExpeditionSystem/BattleSystem/Scripts/BattleEndedEvent.gd")
 const ConsumableContracts = preload("res://PlayerLoadoutSystem/consumable_contracts.gd")
 const ExpConsumableContracts = preload("res://ExpeditionSystem/Scripts/ExpeditionConsumableContracts.gd")
+const CombatUILayoutType = preload("res://ExpeditionSystem/BattleSystem/Scripts/CombatUILayout.gd")
 const QUICK_SLOT_ACTIONS: Array[StringName] = [
 	&"combat_quick_slot_1", &"combat_quick_slot_2", &"combat_quick_slot_3", &"combat_quick_slot_4"
 ]
@@ -36,6 +37,7 @@ signal enemy_hit_blocked(target_id: String, execution_id: int, effect_id: int)
 signal enemy_attack_started(source_id: String, execution_id: int, effect_id: int)
 signal health_damage_applied(target_id: String, source_id: String, amount: float, execution_id: int, effect_id: int)
 signal action_presentation_cancelled(execution_id: int)
+signal hand_layout_metrics_changed(metrics: Dictionary)
 #endregion
 
 # 内部状态
@@ -144,11 +146,75 @@ func _apply_initialization_failure_state() -> void:
 		card_manager.set_input_locked(true)
 
 
+# 汇总 HUD 与手牌原始布局基准，供修改器初始化默认值；失败返回 null。
+func get_debug_layout_defaults() -> CombatUILayoutType:
+	if not OS.is_debug_build() or not is_inside_tree():
+		return null
+	if not is_instance_valid(combat_hud) or not is_instance_valid(card_manager):
+		return null
+	var hud_defaults := combat_hud.get_layout_defaults()
+	if hud_defaults == null:
+		return null
+	var hand_defaults := card_manager.get_hand_layout_defaults()
+	if hand_defaults == null:
+		return null
+	hud_defaults.copy_hand_from(hand_defaults)
+	return hud_defaults
+
+
+# 布局组件与基准是否已就绪；未就绪时候选值可由上层挂起等待生命周期应用。
+func is_debug_layout_ready() -> bool:
+	if not OS.is_debug_build() or not is_node_ready() or not _dependencies_ready or not is_inside_tree():
+		return false
+	return is_instance_valid(combat_hud) and combat_hud.is_layout_baseline_ready() and card_manager.get_hand_layout_defaults() != null
+
+
+# 校验调试布局入口、快照参数、HUD 状态及手牌组件是否可安全应用。
+func can_apply_debug_layout(layout: CombatUILayoutType) -> bool:
+	if not OS.is_debug_build() or layout == null or not layout.is_valid():
+		return false
+	if not _dependencies_ready or not is_inside_tree() or is_queued_for_deletion():
+		return false
+	if not is_instance_valid(combat_hud) or not is_instance_valid(card_manager):
+		return false
+	return combat_hud.can_apply_layout(layout) and card_manager.can_apply_hand_layout(layout)
+
+
+# 协调 HUD 与手牌原子应用；任一步失败回滚到上一次成功布局，不触碰战斗逻辑。
+func apply_debug_layout(layout: CombatUILayoutType) -> bool:
+	if not can_apply_debug_layout(layout):
+		return false
+	var prev_hud := combat_hud.get_applied_layout()
+	var prev_hand := card_manager.player_hand_deck.get_current_hand_layout()
+	var hud_ok := combat_hud.apply_layout(layout)
+	var hand_ok := false
+	if hud_ok:
+		hand_ok = card_manager.apply_hand_layout(layout)
+	if hud_ok and hand_ok:
+		return true
+	combat_hud.apply_layout(prev_hud)
+	card_manager.apply_hand_layout(prev_hand)
+	push_warning("[BattleManager] 调试布局应用失败，已回滚到上一次成功布局。")
+	return false
+
+
+func get_debug_hand_layout_metrics() -> Dictionary:
+	if not OS.is_debug_build() or not is_instance_valid(card_manager):
+		return {}
+	return card_manager.get_hand_layout_metrics()
+
+
+func _on_hand_layout_metrics_changed(metrics: Dictionary) -> void:
+	hand_layout_metrics_changed.emit(metrics.duplicate())
+
+
 # 连接 Card、Timeline 与 Entity 子系统信号。
 func _setup_connections() -> void:
 	# 1. 监听 CardManager 信号
 	card_manager.card_play_requested.connect(_on_card_play_requested)
 	card_manager.card_play_presentation_completed.connect(_on_card_play_presentation_completed)
+	if not card_manager.hand_layout_metrics_changed.is_connected(_on_hand_layout_metrics_changed):
+		card_manager.hand_layout_metrics_changed.connect(_on_hand_layout_metrics_changed)
 	combat_hud.draw_requested.connect(_on_hud_draw_requested)
 	combat_hud.discard_mode_toggle_requested.connect(_on_hud_discard_toggle_requested)
 	combat_hud.advance_requested.connect(_on_hud_advance_requested)

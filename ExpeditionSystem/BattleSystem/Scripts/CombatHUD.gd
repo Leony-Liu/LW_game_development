@@ -4,6 +4,7 @@ class_name CombatHUD
 extends Control
 
 const QUICK_SLOT_COUNT := 4
+const CombatUILayoutType = preload("res://ExpeditionSystem/BattleSystem/Scripts/CombatUILayout.gd")
 
 @export_group("Player Status")
 @export var player_hp_bar: ProgressBar
@@ -29,6 +30,10 @@ const QUICK_SLOT_COUNT := 4
 @export var quick_slot_bar: Control
 @export var slot_tooltip: PanelContainer
 @export var slot_tooltip_label: Label
+@export_group("Layout")
+@export var player_information: Control
+@export var health_panel: Control
+@export var enemy_health_group: Control
 
 signal draw_requested
 signal discard_mode_toggle_requested
@@ -46,6 +51,9 @@ var _slot_styles: Dictionary = {}
 var _slot_flash_tweens: Dictionary = {}
 var _slot_tooltip_texts: Array[String] = ["", "", "", ""]
 var _hovered_slot_index: int = -1
+var _layout_baseline: Dictionary = {}
+var _applied_layout: CombatUILayoutType = null
+var _layout_baseline_ready: bool = false
 
 @onready var _enemy_hp_fill: TextureRect = get_node_or_null("%EnemyHealthFill")
 
@@ -69,6 +77,17 @@ func _ready() -> void:
 		if not slot_button.mouse_exited.is_connected(_on_quick_slot_hover.bind(i, false)):
 			slot_button.mouse_exited.connect(_on_quick_slot_hover.bind(i, false))
 	intent_tooltip.resized.connect(_position_intent_tooltip)
+	if slot_tooltip != null and not slot_tooltip.resized.is_connected(_position_slot_tooltip):
+		slot_tooltip.resized.connect(_position_slot_tooltip)
+	_capture_layout_baseline()
+	if _layout_baseline_ready:
+		_applied_layout = get_layout_defaults()
+		_sync_button_wrappers()
+		for button: Button in [draw_button, discard_button, advance_button]:
+			if not button.minimum_size_changed.is_connected(_sync_button_wrappers):
+				button.minimum_size_changed.connect(_sync_button_wrappers)
+		if not resized.is_connected(_on_layout_resized):
+			resized.connect(_on_layout_resized)
 	visibility_changed.connect(_on_hud_visibility_changed)
 	set_process(false)
 	_update_buttons()
@@ -103,6 +122,256 @@ func validate_configuration() -> bool:
 		push_error("[CombatHUD] 战斗快捷栏提示框引用缺失。")
 		return false
 	return true
+
+
+# 在初始化后捕获一次原始布局基准；已捕获后绝不覆盖，避免把调整结果当默认值。
+func _capture_layout_baseline() -> bool:
+	if _layout_baseline_ready:
+		return true
+	_layout_baseline.clear()
+	if not _has_layout_nodes():
+		return false
+	var controls := {
+		"player_information": player_information,
+		"health_panel": health_panel,
+		"player_hp_text": player_hp_label,
+		"enemy_health_group": enemy_health_group,
+		"enemy_hp_text": enemy_hp_label,
+		"stamina_pips": stamina_pips,
+		"mana_pips": mana_pips,
+		"intent_row": intent_row,
+		"intent_template": intent_template,
+		"quickbar": quick_slot_bar,
+		"draw_button": draw_button,
+		"discard_button": discard_button,
+		"advance_button": advance_button,
+		"intent_tooltip": intent_tooltip,
+		"intent_tooltip_label": intent_tooltip_label,
+		"slot_tooltip": slot_tooltip,
+		"slot_tooltip_label": slot_tooltip_label,
+	}
+	for key: String in controls:
+		_layout_baseline[key] = _capture_node_baseline(controls[key])
+	for pair in [["stamina_pips", stamina_pips], ["mana_pips", mana_pips]]:
+		var mins: Array[Vector2] = []
+		for child in (pair[1] as Control).get_children():
+			if child is Control:
+				mins.append((child as Control).custom_minimum_size)
+		_layout_baseline[pair[0] + "_pip_mins"] = mins
+	for pair in [["stamina_sep", stamina_pips], ["mana_sep", mana_pips], ["intent_sep", intent_row], ["quickbar_sep", quick_slot_bar]]:
+		var c: Control = pair[1]
+		_layout_baseline[pair[0]] = {
+			"has_override": c.has_theme_constant_override("separation"),
+			"value": c.get_theme_constant("separation"),
+		}
+	_layout_baseline_ready = true
+	return true
+
+
+func _capture_node_baseline(node: Control) -> Dictionary:
+	return {
+		"anchor_left": node.anchor_left, "anchor_top": node.anchor_top,
+		"anchor_right": node.anchor_right, "anchor_bottom": node.anchor_bottom,
+		"offset_left": node.offset_left, "offset_top": node.offset_top,
+		"offset_right": node.offset_right, "offset_bottom": node.offset_bottom,
+		"position": node.position, "size": node.size,
+		"scale": node.scale, "pivot": node.pivot_offset,
+		"min_size": node.custom_minimum_size,
+	}
+
+
+func _has_layout_nodes() -> bool:
+	if not is_inside_tree():
+		return false
+	for node: Control in [
+		player_information, health_panel, player_hp_label, enemy_health_group, enemy_hp_label,
+		stamina_pips, mana_pips, intent_row, intent_template, quick_slot_bar,
+		draw_button, discard_button, advance_button,
+		intent_tooltip, intent_tooltip_label, slot_tooltip, slot_tooltip_label,
+	]:
+		if not is_instance_valid(node):
+			return false
+	return quick_slot_bar.get_child_count() == QUICK_SLOT_COUNT
+
+
+# 返回 HUD 负责的原始默认布局参数（不含手牌字段，由 BattleManager 合并）。
+func get_layout_defaults() -> CombatUILayoutType:
+	if not _layout_baseline_ready:
+		return null
+	var layout := CombatUILayoutType.new()
+	layout.stamina_gap = float(_layout_baseline.stamina_sep.value)
+	layout.mana_gap = float(_layout_baseline.mana_sep.value)
+	layout.intent_gap = float(_layout_baseline.intent_sep.value)
+	layout.quickbar_gap = float(_layout_baseline.quickbar_sep.value)
+	layout.intent_tip_width = float(_layout_baseline.intent_tooltip.min_size.x)
+	layout.slot_tip_width = float(_layout_baseline.slot_tooltip.min_size.x)
+	return layout
+
+
+# 返回当前已应用的 HUD 布局独立副本，供失败回滚与重放使用。
+func get_applied_layout() -> CombatUILayoutType:
+	if _applied_layout != null:
+		return _applied_layout.duplicate_layout()
+	return get_layout_defaults()
+
+
+func is_layout_baseline_ready() -> bool:
+	return _layout_baseline_ready
+
+
+# 静默校验布局快照、调试构建、HUD 目标节点与组件状态。
+func can_apply_layout(layout: CombatUILayoutType) -> bool:
+	if not OS.is_debug_build() or layout == null or not layout.is_valid():
+		return false
+	if not _layout_baseline_ready or not _has_layout_nodes():
+		return false
+	return true
+
+
+# 全量校验通过后按固定分组应用 HUD 布局；始终基于原始基准计算不累加。
+func apply_layout(layout: CombatUILayoutType) -> bool:
+	if not can_apply_layout(layout):
+		return false
+	_apply_player_layout(layout)
+	_apply_resource_layout(layout)
+	_apply_enemy_layout(layout)
+	_apply_intent_layout(layout)
+	_apply_action_layout(layout)
+	_apply_quickbar_layout(layout)
+	_apply_tooltip_layout(layout)
+	_applied_layout = layout.duplicate_layout()
+	return true
+
+
+# 对自由布局 Control 恢复基准锚点并写入基准偏移+偏移量、基准缩放×倍率与稳定缩放中心。
+func _apply_control_layout(control: Control, baseline: Dictionary, offset: Vector2, mult: float, pivot_mode: String = "center") -> void:
+	if control == null or baseline.is_empty():
+		return
+	control.anchor_left = float(baseline.anchor_left)
+	control.anchor_top = float(baseline.anchor_top)
+	control.anchor_right = float(baseline.anchor_right)
+	control.anchor_bottom = float(baseline.anchor_bottom)
+	control.offset_left = float(baseline.offset_left) + offset.x
+	control.offset_right = float(baseline.offset_right) + offset.x
+	control.offset_top = float(baseline.offset_top) + offset.y
+	control.offset_bottom = float(baseline.offset_bottom) + offset.y
+	control.scale = (baseline.scale as Vector2) * mult
+	var current_size := control.size
+	if current_size == Vector2.ZERO:
+		current_size = baseline.size
+	if pivot_mode == "bottom_center":
+		control.pivot_offset = Vector2(current_size.x * 0.5, current_size.y)
+	else:
+		control.pivot_offset = current_size * 0.5
+
+
+func _apply_player_layout(layout: CombatUILayoutType) -> void:
+	_apply_control_layout(player_information, _layout_baseline.player_information, Vector2(layout.player_group_x, layout.player_group_y), layout.player_group_scale, "bottom_center")
+	_apply_control_layout(health_panel, _layout_baseline.health_panel, Vector2(layout.player_hp_x, layout.player_hp_y), layout.player_hp_scale, "center")
+	_apply_control_layout(player_hp_label, _layout_baseline.player_hp_text, Vector2(layout.player_hp_text_x, layout.player_hp_text_y), 1.0, "center")
+
+
+func _apply_resource_layout(layout: CombatUILayoutType) -> void:
+	_apply_control_layout(stamina_pips, _layout_baseline.stamina_pips, Vector2(layout.stamina_x, layout.stamina_y), 1.0, "center")
+	_apply_control_layout(mana_pips, _layout_baseline.mana_pips, Vector2(layout.mana_x, layout.mana_y), 1.0, "center")
+	_apply_pip_sizes(stamina_pips, _layout_baseline["stamina_pips_pip_mins"], layout.stamina_scale)
+	_apply_pip_sizes(mana_pips, _layout_baseline["mana_pips_pip_mins"], layout.mana_scale)
+	_apply_separation(stamina_pips, _layout_baseline.stamina_sep, layout.stamina_gap)
+	_apply_separation(mana_pips, _layout_baseline.mana_sep, layout.mana_gap)
+
+
+func _apply_pip_sizes(group: Control, base_mins: Array, icon_scale: float) -> void:
+	if not is_instance_valid(group):
+		return
+	var index := 0
+	for child in group.get_children():
+		if child is Control and index < base_mins.size():
+			(child as Control).custom_minimum_size = (base_mins[index] as Vector2) * icon_scale
+			index += 1
+
+
+func _apply_separation(control: Control, sep_baseline: Dictionary, gap_value: float) -> void:
+	if not is_instance_valid(control) or sep_baseline.is_empty():
+		return
+	var default_gap := float(sep_baseline.value)
+	if is_equal_approx(gap_value, default_gap):
+		if bool(sep_baseline.has_override):
+			control.add_theme_constant_override("separation", int(default_gap))
+		else:
+			control.remove_theme_constant_override("separation")
+	else:
+		control.add_theme_constant_override("separation", int(roundf(gap_value)))
+
+
+func _apply_enemy_layout(layout: CombatUILayoutType) -> void:
+	_apply_control_layout(enemy_health_group, _layout_baseline.enemy_health_group, Vector2(layout.enemy_hp_x, layout.enemy_hp_y), layout.enemy_hp_scale, "center")
+	_apply_control_layout(enemy_hp_label, _layout_baseline.enemy_hp_text, Vector2(layout.enemy_hp_text_x, layout.enemy_hp_text_y), 1.0, "center")
+
+
+func _apply_intent_layout(layout: CombatUILayoutType) -> void:
+	_apply_control_layout(intent_row, _layout_baseline.intent_row, Vector2(layout.intent_x, layout.intent_y), 1.0, "center")
+	_apply_separation(intent_row, _layout_baseline.intent_sep, layout.intent_gap)
+	var template_min: Vector2 = (_layout_baseline.intent_template.min_size as Vector2) * layout.intent_scale
+	intent_template.custom_minimum_size = template_min
+	_apply_intent_icons_size(layout.intent_scale)
+	intent_template.pivot_offset = template_min * 0.5
+
+
+func _apply_intent_icons_size(icon_scale: float) -> void:
+	if not is_instance_valid(intent_row) or not _layout_baseline_ready:
+		return
+	var base_min: Vector2 = _layout_baseline.intent_template.min_size
+	for child in intent_row.get_children():
+		if child is Control:
+			var icon := child as Control
+			icon.custom_minimum_size = base_min * icon_scale
+			icon.pivot_offset = icon.custom_minimum_size * 0.5
+
+
+func _apply_action_layout(layout: CombatUILayoutType) -> void:
+	_sync_button_wrappers()
+	_apply_control_layout(draw_button, _layout_baseline.draw_button, Vector2(layout.draw_x, layout.draw_y), layout.draw_scale, "center")
+	_apply_control_layout(discard_button, _layout_baseline.discard_button, Vector2(layout.discard_x, layout.discard_y), layout.discard_scale, "center")
+	_apply_control_layout(advance_button, _layout_baseline.advance_button, Vector2(layout.advance_x, layout.advance_y), layout.advance_scale, "center")
+
+
+# 让包装节点承担按钮真实最小尺寸占位，防止按钮最小尺寸变化时被挤压或裁切。
+func _sync_button_wrappers() -> void:
+	for button: Button in [draw_button, discard_button, advance_button]:
+		if is_instance_valid(button):
+			var wrapper := button.get_parent() as Control
+			if wrapper != null:
+				wrapper.custom_minimum_size = button.get_combined_minimum_size()
+
+
+func _apply_quickbar_layout(layout: CombatUILayoutType) -> void:
+	_apply_control_layout(quick_slot_bar, _layout_baseline.quickbar, Vector2(layout.quickbar_x, layout.quickbar_y), layout.quickbar_scale, "center")
+	_apply_separation(quick_slot_bar, _layout_baseline.quickbar_sep, layout.quickbar_gap)
+
+
+func _apply_tooltip_layout(layout: CombatUILayoutType) -> void:
+	_apply_tooltip_width(intent_tooltip, intent_tooltip_label, _layout_baseline.intent_tooltip, _layout_baseline.intent_tooltip_label, layout.intent_tip_width)
+	_apply_tooltip_width(slot_tooltip, slot_tooltip_label, _layout_baseline.slot_tooltip, _layout_baseline.slot_tooltip_label, layout.slot_tip_width)
+	if intent_tooltip.visible:
+		_position_intent_tooltip()
+	if slot_tooltip.visible:
+		_position_slot_tooltip()
+
+
+# 同步调整外层 PanelContainer、内部 Label 可用宽度并触发布局与换行高度重算。
+func _apply_tooltip_width(panel: PanelContainer, label: Label, panel_base: Dictionary, label_base: Dictionary, width: float) -> void:
+	if panel == null or label == null:
+		return
+	panel.custom_minimum_size = Vector2(width, (panel_base.min_size as Vector2).y)
+	var label_width := maxf(1.0, (label_base.min_size as Vector2).x + (width - (panel_base.min_size as Vector2).x))
+	label.custom_minimum_size = Vector2(label_width, (label_base.min_size as Vector2).y)
+	if panel.visible:
+		panel.reset_size()
+
+
+func _on_layout_resized() -> void:
+	if _layout_baseline_ready and _applied_layout != null:
+		apply_layout(_applied_layout)
 
 
 # 读取快照显示值，仅在行动图标节点保留对应的显示字段。
@@ -203,6 +472,7 @@ func _refresh_intents(future_actions: Array, enemies: Array) -> void:
 		icon.set_meta("action_display", action.duplicate())
 		intent_row.move_child(icon, index)
 		existing.erase(identity)
+	_apply_intent_icons_size(_applied_layout.intent_scale if _applied_layout != null else 1.0)
 	for icon in existing.values():
 		_stop_intent_scale_tween(icon)
 		if icon == _hovered_intent:
@@ -319,6 +589,8 @@ func _position_intent_tooltip() -> void:
 		target.x = mouse_local.x - offset.x - tip_size.x
 	if target.y + tip_size.y > right_bottom.y:
 		target.y = mouse_local.y - offset.y - tip_size.y
+	if _applied_layout != null:
+		target += Vector2(_applied_layout.intent_tip_x, _applied_layout.intent_tip_y)
 	target.x = clampf(target.x, left_top.x, maxf(left_top.x, right_bottom.x - tip_size.x))
 	target.y = clampf(target.y, left_top.y, maxf(left_top.y, right_bottom.y - tip_size.y))
 	intent_tooltip.position = target
@@ -587,8 +859,13 @@ func _position_slot_tooltip() -> void:
 	var inverse := get_global_transform_with_canvas().affine_inverse()
 	var bar_origin_local := inverse * quick_slot_bar.get_global_rect().position
 	var target := Vector2(bar_origin_local.x, bar_origin_local.y - slot_tooltip.size.y - 10.0)
+	if _applied_layout != null:
+		target += Vector2(_applied_layout.slot_tip_x, _applied_layout.slot_tip_y)
 	target.x = maxf(0.0, target.x)
 	target.y = maxf(0.0, target.y)
+	var bounds_local := inverse * get_viewport().get_visible_rect()
+	target.x = minf(target.x, maxf(0.0, bounds_local.end.x - slot_tooltip.size.x))
+	target.y = minf(target.y, maxf(0.0, bounds_local.end.y - slot_tooltip.size.y))
 	slot_tooltip.position = target
 
 

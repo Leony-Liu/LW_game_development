@@ -3,8 +3,10 @@
 extends VBoxContainer
 
 signal value_changed(id: String, value: Variant)
+signal reset_requested(id: String)
 
 var _id: String
+var _reset_button: Button
 @onready var _number: SpinBox = $Header/Number
 @onready var _slider: HSlider = $Slider
 @onready var _switch: CheckButton = $Header/Switch
@@ -37,6 +39,23 @@ func set_value_silent(value: Variant) -> void:
 	else:
 		_number.set_value_no_signal(value)
 		_slider.set_value_no_signal(value)
+
+# 为需要的数值行动态追加单项恢复按钮；已有调用方不启用则完全不变。
+func enable_reset_button() -> void:
+	if is_instance_valid(_reset_button):
+		return
+	_reset_button = Button.new()
+	_reset_button.name = "ResetOne"
+	_reset_button.text = "↺"
+	_reset_button.tooltip_text = "恢复此项默认值"
+	_reset_button.custom_minimum_size = Vector2(34, 34)
+	_reset_button.focus_mode = Control.FOCUS_NONE
+	$Header.add_child(_reset_button)
+	_reset_button.pressed.connect(func() -> void: reset_requested.emit(_id))
+
+func set_reset_enabled(enabled: bool) -> void:
+	if is_instance_valid(_reset_button):
+		_reset_button.disabled = not enabled
 
 # 数值统一从两个输入源同步到同一参数。
 func _on_control_changed(value: Variant) -> void:

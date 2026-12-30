@@ -108,6 +108,7 @@ theme_override_font_sizes/font_size = 30
 [node name="Category" type="TabBar" parent="Blocker/Frame/Body"]
 layout_mode = 2
 tab_alignment = 1
+clip_tabs = true
 theme_override_colors/font_selected_color = Color(0.45, 0.9, 0.83, 1)
 
 [node name="Hands" type="TabContainer" parent="Blocker/Frame/Body"]
@@ -121,6 +122,13 @@ visible = false
 layout_mode = 2
 size_flags_vertical = 3
 tab_alignment = 1
+
+[node name="CombatUI" type="TabContainer" parent="Blocker/Frame/Body"]
+visible = false
+layout_mode = 2
+size_flags_vertical = 3
+tab_alignment = 1
+clip_tabs = true
 
 [node name="Tabs" type="TabContainer" parent="Blocker/Frame/Body"]
 layout_mode = 2

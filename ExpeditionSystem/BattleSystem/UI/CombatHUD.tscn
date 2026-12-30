@@ -125,7 +125,7 @@ bg_color = Color(0.18, 0.17, 0.15, 0.7)
 [sub_resource type="StyleBoxFlat" id="SlotCdFill"]
 bg_color = Color(0.95, 0.9, 0.72, 1)
 
-[node name="CombatHUD" type="Control" unique_id=1223785805 node_paths=PackedStringArray("player_hp_bar", "player_hp_label", "resource_values_label", "stamina_pips", "mana_pips", "enemy_hp_bar", "enemy_hp_label", "intent_row", "intent_template", "draw_button", "discard_button", "advance_button", "intent_tooltip", "intent_tooltip_label", "quick_slot_bar", "slot_tooltip", "slot_tooltip_label")]
+[node name="CombatHUD" type="Control" unique_id=1223785805 node_paths=PackedStringArray("player_hp_bar", "player_hp_label", "resource_values_label", "stamina_pips", "mana_pips", "enemy_hp_bar", "enemy_hp_label", "intent_row", "intent_template", "draw_button", "discard_button", "advance_button", "intent_tooltip", "intent_tooltip_label", "quick_slot_bar", "slot_tooltip", "slot_tooltip_label", "player_information", "health_panel", "enemy_health_group")]
 layout_mode = 3
 anchors_preset = 15
 anchor_right = 1.0
@@ -139,18 +139,21 @@ player_hp_label = NodePath("PlayerInformation/HealthPanel/HPValue")
 resource_values_label = NodePath("PlayerInformation/HealthPanel/ResourceValues")
 stamina_pips = NodePath("PlayerInformation/StaminaPips")
 mana_pips = NodePath("PlayerInformation/ManaPips")
-enemy_hp_bar = NodePath("EnemyStatus/HealthBar")
-enemy_hp_label = NodePath("EnemyStatus/HealthValue")
+enemy_hp_bar = NodePath("EnemyStatus/EnemyHealthGroup/HealthBar")
+enemy_hp_label = NodePath("EnemyStatus/EnemyHealthGroup/HealthValue")
 intent_row = NodePath("EnemyStatus/IntentPlaceholders")
 intent_template = NodePath("EnemyStatus/IntentTemplate")
-draw_button = NodePath("ActionButtons/DrawButton")
-discard_button = NodePath("ActionButtons/DiscardButton")
-advance_button = NodePath("ActionButtons/AdvanceButton")
+draw_button = NodePath("ActionButtons/DrawLayout/DrawButton")
+discard_button = NodePath("ActionButtons/DiscardLayout/DiscardButton")
+advance_button = NodePath("ActionButtons/AdvanceLayout/AdvanceButton")
 intent_tooltip = NodePath("IntentTooltip")
 intent_tooltip_label = NodePath("IntentTooltip/TooltipMargin/TooltipText")
 quick_slot_bar = NodePath("BattleQuickBar")
 slot_tooltip = NodePath("SlotTooltip")
 slot_tooltip_label = NodePath("SlotTooltip/TooltipMargin/TooltipText")
+player_information = NodePath("PlayerInformation")
+health_panel = NodePath("PlayerInformation/HealthPanel")
+enemy_health_group = NodePath("EnemyStatus/EnemyHealthGroup")
 
 [node name="EnemyStatus" type="Control" parent="." unique_id=1338513157]
 layout_mode = 1
@@ -161,7 +164,16 @@ anchor_bottom = 0.17
 grow_horizontal = 2
 mouse_filter = 2
 
-[node name="PanelArt" type="TextureRect" parent="EnemyStatus" unique_id=942007600]
+[node name="EnemyHealthGroup" type="Control" parent="EnemyStatus"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="PanelArt" type="TextureRect" parent="EnemyStatus/EnemyHealthGroup" unique_id=942007600]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -171,7 +183,7 @@ grow_vertical = 2
 mouse_filter = 2
 expand_mode = 1
 
-[node name="HealthBar" type="TextureProgressBar" parent="EnemyStatus" unique_id=404986774]
+[node name="HealthBar" type="TextureProgressBar" parent="EnemyStatus/EnemyHealthGroup" unique_id=404986774]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -184,7 +196,7 @@ value = 100.0
 nine_patch_stretch = true
 texture_under = ExtResource("2_enemy_hp_background")
 
-[node name="EnemyHealthFill" type="TextureRect" parent="EnemyStatus/HealthBar" unique_id=1450540443]
+[node name="EnemyHealthFill" type="TextureRect" parent="EnemyStatus/EnemyHealthGroup/HealthBar" unique_id=1450540443]
 unique_name_in_owner = true
 material = SubResource("EnemyHealthFillMaterial")
 layout_mode = 1
@@ -197,7 +209,7 @@ mouse_filter = 2
 texture = ExtResource("3_enemy_hp_fill")
 expand_mode = 1
 
-[node name="FrameArt" type="TextureRect" parent="EnemyStatus/HealthBar" unique_id=2032881169]
+[node name="FrameArt" type="TextureRect" parent="EnemyStatus/EnemyHealthGroup/HealthBar" unique_id=2032881169]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -209,6 +221,21 @@ grow_vertical = 2
 mouse_filter = 2
 texture = ExtResource("4_enemy_hp_frame")
 expand_mode = 1
+
+[node name="HealthValue" type="Label" parent="EnemyStatus/EnemyHealthGroup" unique_id=176486571]
+layout_mode = 1
+anchors_preset = -1
+anchor_left = 0.7
+anchor_right = 1.0
+anchor_bottom = 0.24
+theme_override_colors/font_color = Color(0.99, 0.97, 0.91, 1)
+theme_override_colors/font_shadow_color = Color(0.08, 0.07, 0.06, 0.95)
+theme_override_constants/shadow_offset_x = 2
+theme_override_constants/shadow_offset_y = 2
+theme_override_font_sizes/font_size = 26
+text = "100/100"
+horizontal_alignment = 2
+vertical_alignment = 1
 
 [node name="IntentPlaceholders" type="HBoxContainer" parent="EnemyStatus" unique_id=1526042151]
 layout_mode = 1
@@ -247,21 +274,6 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 expand_mode = 1
-
-[node name="HealthValue" type="Label" parent="EnemyStatus" unique_id=176486571]
-layout_mode = 1
-anchors_preset = -1
-anchor_left = 0.7
-anchor_right = 1.0
-anchor_bottom = 0.24
-theme_override_colors/font_color = Color(0.99, 0.97, 0.91, 1)
-theme_override_colors/font_shadow_color = Color(0.08, 0.07, 0.06, 0.95)
-theme_override_constants/shadow_offset_x = 2
-theme_override_constants/shadow_offset_y = 2
-theme_override_font_sizes/font_size = 26
-text = "100/100"
-horizontal_alignment = 2
-vertical_alignment = 1
 
 [node name="PlayerInformation" type="Control" parent="." unique_id=803194324]
 layout_mode = 1
@@ -442,14 +454,24 @@ mouse_filter = 2
 theme_override_constants/separation = 16
 alignment = 2
 
-[node name="DrawButton" type="Button" parent="ActionButtons" unique_id=394324740]
+[node name="DrawLayout" type="Control" parent="ActionButtons"]
 custom_minimum_size = Vector2(196, 72)
 layout_mode = 2
+mouse_filter = 2
+
+[node name="DrawButton" type="Button" parent="ActionButtons/DrawLayout" unique_id=394324740]
+custom_minimum_size = Vector2(196, 72)
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
 focus_mode = 0
 theme_override_font_sizes/font_size = 28
 text = "抽牌"
 
-[node name="FrameArt" type="TextureRect" parent="ActionButtons/DrawButton" unique_id=1924623383]
+[node name="FrameArt" type="TextureRect" parent="ActionButtons/DrawLayout/DrawButton" unique_id=1924623383]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -459,14 +481,24 @@ grow_vertical = 2
 mouse_filter = 2
 expand_mode = 1
 
-[node name="DiscardButton" type="Button" parent="ActionButtons" unique_id=2100553945]
+[node name="DiscardLayout" type="Control" parent="ActionButtons"]
 custom_minimum_size = Vector2(196, 72)
 layout_mode = 2
+mouse_filter = 2
+
+[node name="DiscardButton" type="Button" parent="ActionButtons/DiscardLayout" unique_id=2100553945]
+custom_minimum_size = Vector2(196, 72)
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
 focus_mode = 0
 theme_override_font_sizes/font_size = 28
 text = "弃牌"
 
-[node name="FrameArt" type="TextureRect" parent="ActionButtons/DiscardButton" unique_id=1391100191]
+[node name="FrameArt" type="TextureRect" parent="ActionButtons/DiscardLayout/DiscardButton" unique_id=1391100191]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -476,14 +508,24 @@ grow_vertical = 2
 mouse_filter = 2
 expand_mode = 1
 
-[node name="AdvanceButton" type="Button" parent="ActionButtons" unique_id=524231246]
+[node name="AdvanceLayout" type="Control" parent="ActionButtons"]
 custom_minimum_size = Vector2(196, 72)
 layout_mode = 2
+mouse_filter = 2
+
+[node name="AdvanceButton" type="Button" parent="ActionButtons/AdvanceLayout" unique_id=524231246]
+custom_minimum_size = Vector2(196, 72)
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
 focus_mode = 0
 theme_override_font_sizes/font_size = 28
 text = "推进"
 
-[node name="FrameArt" type="TextureRect" parent="ActionButtons/AdvanceButton" unique_id=1329942909]
+[node name="FrameArt" type="TextureRect" parent="ActionButtons/AdvanceLayout/AdvanceButton" unique_id=1329942909]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0

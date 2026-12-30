@@ -3,6 +3,8 @@
 class_name CardManager
 extends Control
 
+const CombatUILayoutType = preload("res://ExpeditionSystem/BattleSystem/Scripts/CombatUILayout.gd")
+
 # 绑定手牌展示节点
 @export var player_hand_deck: PlayerHandDeck
 # 手牌上限
@@ -19,6 +21,7 @@ signal discard_shuffled_into_draw(shuffled_amount: int)
 signal hand_pile_cleared()
 signal discard_empty_area_clicked
 signal card_hover_changed(runtime_card: RuntimeCard)
+signal hand_layout_metrics_changed(metrics: Dictionary)
 #endregion
 
 var draw_pile: Array[RuntimeCard] = []
@@ -33,6 +36,37 @@ func _ready() -> void:
 	player_hand_deck.card_play_exit_finished.connect(_on_card_play_exit_finished)
 	player_hand_deck.card_discard_requested.connect(discard_card)
 	player_hand_deck.card_hover_changed.connect(card_hover_changed.emit)
+	if not player_hand_deck.hand_layout_metrics_changed.is_connected(_on_hand_layout_metrics_changed):
+		player_hand_deck.hand_layout_metrics_changed.connect(_on_hand_layout_metrics_changed)
+
+
+# 以下调试手牌布局方法只转发给手牌组件，不改动牌堆或卡牌逻辑。
+func get_hand_layout_defaults() -> CombatUILayoutType:
+	if not OS.is_debug_build() or not is_instance_valid(player_hand_deck):
+		return null
+	return player_hand_deck.get_hand_layout_defaults()
+
+
+func can_apply_hand_layout(layout: CombatUILayoutType) -> bool:
+	if not OS.is_debug_build() or not is_instance_valid(player_hand_deck):
+		return false
+	return player_hand_deck.can_apply_hand_layout(layout)
+
+
+func apply_hand_layout(layout: CombatUILayoutType) -> bool:
+	if not OS.is_debug_build() or not is_instance_valid(player_hand_deck):
+		return false
+	return player_hand_deck.apply_hand_layout(layout)
+
+
+func get_hand_layout_metrics() -> Dictionary:
+	if not is_instance_valid(player_hand_deck):
+		return {}
+	return player_hand_deck.get_hand_layout_metrics()
+
+
+func _on_hand_layout_metrics_changed(metrics: Dictionary) -> void:
+	hand_layout_metrics_changed.emit(metrics.duplicate())
 
 
 # 仅将下方手牌区的空白左键点击上报给战斗协调器。
