@@ -4,11 +4,22 @@
 
 [resource]
 script = ExtResource("1_5icub")
-base_room_count = 15
-count_variance = 0.2
+use_legacy_room_count = false
+min_room_count = 25
+max_room_count = 35
+min_total_cells = 40
+max_total_cells = 55
+single_cell_ratio = 0.6
+double_cell_ratio = 0.25
+triple_cell_ratio = 0.1
+quad_cell_ratio = 0.05
+extra_connection_chance = 0.25
+corridor_bias = 0.1
 boss_count = 0
 enemy_spawn_chance = 0.7
 elite_chance = 0.25
+encounter_trigger_radius = 7.5
+encounter_warning_radius = 9.0
 room_type_weights = {
 1: 100
 }

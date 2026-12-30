@@ -19,6 +19,7 @@ signal cinematic_approach_finished(approach_id: int, succeeded: bool)
 var gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 var is_active: bool = true
 var _approach_active: bool = false
+var _approach_allow_movement: bool = true
 var _approach_id: int = -1
 var _approach_target: Node3D = null
 var _approach_head: HeadController = null
@@ -122,7 +123,8 @@ func start_cinematic_approach(
 	stop_distance: float,
 	turn_speed: float,
 	settle_time: float,
-	max_duration: float
+	max_duration: float,
+	allow_movement: bool = true
 ) -> bool:
 	if _approach_active or not is_instance_valid(target) or not target.is_inside_tree():
 		return false
@@ -134,6 +136,7 @@ func start_cinematic_approach(
 	is_active = false
 	velocity = Vector3.ZERO
 	_approach_active = true
+	_approach_allow_movement = allow_movement
 	_approach_id = approach_id
 	_approach_target = target
 	_approach_head = view_head
@@ -173,7 +176,8 @@ func _process_cinematic_approach(delta: float) -> void:
 		APPROACH_FACING_TOLERANCE
 	)
 
-	var reached_distance := distance_to_target <= (
+	# 禁止位移时视为已在停距内，仅原地转身与俯仰对齐目标。
+	var reached_distance := true if not _approach_allow_movement else distance_to_target <= (
 		_approach_stop_distance + APPROACH_DISTANCE_TOLERANCE
 	)
 	if reached_distance:
@@ -238,6 +242,7 @@ func cancel_cinematic_approach(approach_id: int = -1) -> bool:
 # 清空自动接近的临时引用和速度。
 func _clear_cinematic_approach() -> void:
 	_approach_active = false
+	_approach_allow_movement = true
 	_approach_id = -1
 	_approach_target = null
 	_approach_head = null

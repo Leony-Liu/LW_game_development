@@ -7,7 +7,7 @@ size = Vector3(15.2, 0.2, 15.2)
 
 [node name="Ceiling" type="Node3D"]
 
-[node name="Model" parent="." instance=ExtResource("Model")]
+[node name="Model" parent="." instance=ExtResource("Model") groups=["tuner_geometry"]]
 
 [node name="Body" type="StaticBody3D" parent="."]
 

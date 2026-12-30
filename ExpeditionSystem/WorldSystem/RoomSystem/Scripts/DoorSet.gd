@@ -1,11 +1,16 @@
+## 根据地图门连接数据装配唯一 Door 实例，并向 World 中继门打开通知。
+## 本层只负责门节点生命周期与位置/朝向，不决定战斗遭遇。
 class_name DoorSet
 extends Node3D
 
 signal door_opened_relay(door: Node3D)
 
+const MapContracts = preload("res://ExpeditionSystem/Scripts/WorldMapContracts.gd")
+
 @export_group("场景预制体")
 @export var door_scene: PackedScene
 var _interaction_player_ref: WeakRef
+
 
 # 由 World 注入真实玩家，新建门只使用共享派发入口。
 func configure_interaction_player(player: CharacterBody3D) -> bool:
@@ -15,7 +20,8 @@ func configure_interaction_player(player: CharacterBody3D) -> bool:
 	_interaction_player_ref = weakref(player)
 	return true
 
-# 查询现有门节点，不维护第二份交互注册表。
+
+# 查询现有门节点中可对指定玩家交互的候选，不维护第二份注册表。
 func get_interaction_candidates(player: CharacterBody3D) -> Array[Door]:
 	var candidates: Array[Door] = []
 	for child in get_children():
@@ -24,7 +30,7 @@ func get_interaction_candidates(player: CharacterBody3D) -> Array[Door]:
 	return candidates
 
 
-## 接收地图数据；任一必需门失败时清除本批实例并返回失败。
+# 接收地图门字典（Vector2 世界位置 → DoorLinkData）并装配门；任一失败撤回本批。
 func build_doors(blueprint: Dictionary) -> bool:
 	clear_doors()
 	var doors_value: Variant = blueprint.get("doors")
@@ -36,9 +42,12 @@ func build_doors(blueprint: Dictionary) -> bool:
 		push_error("DoorSet ： 门组装失败：缺少 door_scene。")
 		return false
 	print("DoorSet ： 开始组装门，数量：%d。" % doors.size())
-	for door_pos in doors.keys():
-		if not door_pos is Vector2 or doors[door_pos] not in ["horizontal", "vertical"]:
-			return _fail_build("门坐标或朝向无效。")
+	for door_key: Variant in doors.keys():
+		if not (door_key is Vector2):
+			return _fail_build("门字典键不是 Vector2 世界位置。")
+		var link := doors[door_key] as MapContracts.DoorLinkData
+		if link == null or not link.is_valid() or link.world_position != door_key:
+			return _fail_build("门连接 DoorLinkData 无效或与键坐标不一致。")
 		var candidate := door_scene.instantiate()
 		var door_instance: Door = candidate as Door
 		if door_instance == null:
@@ -51,10 +60,8 @@ func build_doors(blueprint: Dictionary) -> bool:
 		add_child(door_instance)
 		if _interaction_player_ref != null:
 			door_instance.configure_interaction_dispatch(_interaction_player_ref.get_ref())
-		door_instance.position = Vector3(door_pos.x, 0.0, door_pos.y)
-		var is_horizontal: bool = (doors[door_pos] == "horizontal")
-		door_instance.rotation.y = deg_to_rad(90.0) if is_horizontal else 0.0
-		# Door 类型保证门事件存在，中继给 WorldManager。
+		door_instance.position = Vector3(link.world_position.x, 0.0, link.world_position.y)
+		door_instance.rotation.y = deg_to_rad(90.0) if link.orientation == "horizontal" else 0.0
 		door_instance.door_opened.connect(func(d): door_opened_relay.emit(d))
 	print("DoorSet ： 门组装完成，数量：%d。" % get_child_count())
 	return true
@@ -62,10 +69,12 @@ func build_doors(blueprint: Dictionary) -> bool:
 
 # 报告失败并撤下本批全部门。
 func _fail_build(reason: String) -> bool:
-	push_error("DoorSet ： 门组装失败：%s" % reason)
+	push_error("DoorSet ： 门组装失败：" + reason)
 	clear_doors()
 	return false
 
+
+# 清空全部已装配门（立即移出树，排队释放）。
 func clear_doors() -> void:
 	for child in get_children():
 		remove_child(child)

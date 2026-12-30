@@ -8,6 +8,10 @@
 [ext_resource type="Script" uid="uid://dkhmmqk0icjg7" path="res://ExpeditionSystem/WorldSystem/PlayerVisual/Scripts/PlayerDamageFeedback.gd" id="6_damage"]
 [ext_resource type="PackedScene" uid="uid://c7fak83tt1s2d" path="res://ExpeditionSystem/WorldSystem/PlayerVisual/Lantern/Lantern.tscn" id="7_lantern"]
 
+[ext_resource type="PackedScene" path="res://ExpeditionSystem/WorldSystem/PlayerVisual/FirstPersonHands.tscn" id="hands"]
+
+[ext_resource type="Script" path="res://ExpeditionSystem/WorldSystem/PlayerVisual/Scripts/PlayerAttackFeedback.gd" id="attack"]
+
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_1qcaa"]
 
 [node name="PlayerVisual" type="Node3D" unique_id=849454307 node_paths=PackedStringArray("player", "head", "bob_mount", "player_camera", "lantern_controller", "debug_free_camera", "damage_feedback")]
@@ -15,8 +19,8 @@ script = ExtResource("1_1qcaa")
 player = NodePath("Player")
 head = NodePath("Player/Head")
 bob_mount = NodePath("Player/Head/CameraBobMount")
-player_camera = NodePath("Player/Head/CameraBobMount/DamageShakePivot/PlayerCamera")
-lantern_controller = NodePath("Player/Head/CameraBobMount/DamageShakePivot/PlayerCamera/Lantern")
+player_camera = NodePath("Player/Head/CameraBobMount/AttackMotionPivot/DamageShakePivot/PlayerCamera")
+lantern_controller = NodePath("Player/Head/CameraBobMount/AttackMotionPivot/DamageShakePivot/PlayerCamera/Lantern")
 debug_free_camera = NodePath("DebugFreeCamera")
 damage_feedback = NodePath("PlayerDamageFeedback")
 
@@ -37,12 +41,14 @@ script = ExtResource("3_qmmr6")
 [node name="CameraBobMount" type="Node3D" parent="Player/Head" unique_id=1167770451]
 script = ExtResource("4_cbkoi")
 
-[node name="DamageShakePivot" type="Node3D" parent="Player/Head/CameraBobMount" unique_id=595016912]
+[node name="AttackMotionPivot" type="Node3D" parent="Player/Head/CameraBobMount"]
 
-[node name="PlayerCamera" type="Camera3D" parent="Player/Head/CameraBobMount/DamageShakePivot" unique_id=1184564789]
+[node name="DamageShakePivot" type="Node3D" parent="Player/Head/CameraBobMount/AttackMotionPivot" unique_id=595016912]
+
+[node name="PlayerCamera" type="Camera3D" parent="Player/Head/CameraBobMount/AttackMotionPivot/DamageShakePivot" unique_id=1184564789]
 current = true
 
-[node name="Lantern" parent="Player/Head/CameraBobMount/DamageShakePivot/PlayerCamera" unique_id=1946386604 instance=ExtResource("7_lantern")]
+[node name="Lantern" parent="Player/Head/CameraBobMount/AttackMotionPivot/DamageShakePivot/PlayerCamera" unique_id=1946386604 instance=ExtResource("7_lantern")]
 
 [node name="DebugFreeCamera" type="Camera3D" parent="." unique_id=348396201]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.45, 0)
@@ -51,7 +57,7 @@ script = ExtResource("5_2vbnf")
 
 [node name="PlayerDamageFeedback" type="Node" parent="." unique_id=1343746092 node_paths=PackedStringArray("shake_pivot", "flash_rect")]
 script = ExtResource("6_damage")
-shake_pivot = NodePath("../Player/Head/CameraBobMount/DamageShakePivot")
+shake_pivot = NodePath("../Player/Head/CameraBobMount/AttackMotionPivot/DamageShakePivot")
 flash_rect = NodePath("../DamageOverlay/Flash")
 
 [node name="DamageOverlay" type="CanvasLayer" parent="." unique_id=735261041]
@@ -64,3 +70,26 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 color = Color(0.85, 0.04, 0.04, 0)
+
+[node name="FirstPersonHands" parent="." instance=ExtResource("hands")]
+
+[node name="PlayerAttackFeedback" type="Node" parent="." node_paths=PackedStringArray("pivot", "hands")]
+script = ExtResource("attack")
+pivot = NodePath("../Player/Head/CameraBobMount/AttackMotionPivot")
+hands = NodePath("../FirstPersonHands")
+
+[node name="SwingAudio" type="AudioStreamPlayer" parent="PlayerAttackFeedback"]
+volume_db = -5.0
+
+[node name="ImpactAudio" type="AudioStreamPlayer" parent="PlayerAttackFeedback"]
+volume_db = -4.0
+max_polyphony = 2
+
+[node name="AttackEffects" type="CanvasLayer" parent="PlayerAttackFeedback"]
+layer = 0
+
+[node name="Slash" type="Sprite2D" parent="PlayerAttackFeedback/AttackEffects"]
+visible = false
+
+[node name="Impact" type="Sprite2D" parent="PlayerAttackFeedback/AttackEffects"]
+visible = false

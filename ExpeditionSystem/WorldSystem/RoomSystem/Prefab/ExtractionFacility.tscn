@@ -22,9 +22,9 @@ conversion_storage = NodePath("ConversionStorageFacility")
 
 [node name="Visuals" type="Node3D" parent="." unique_id=720776627]
 
-[node name="Lift" parent="Visuals" instance=ExtResource("Model")]
+[node name="Lift" parent="Visuals" instance=ExtResource("Model") groups=["tuner_geometry"]]
 
-[node name="ShaftLight" type="SpotLight3D" parent="Visuals"]
+[node name="ShaftLight" type="SpotLight3D" parent="Visuals" groups=["tuner_shaft"]]
 position = Vector3(2.2, 6.8, 2.8)
 rotation = Vector3(-1.0518326, 0.7419473, 0)
 light_color = Color(0.69019608, 0.8509804, 1, 1)

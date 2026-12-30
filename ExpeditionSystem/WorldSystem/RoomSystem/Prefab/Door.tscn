@@ -180,7 +180,7 @@ interaction_area = NodePath("InteractionArea")
 
 [node name="DoorBody" type="StaticBody3D" parent="." unique_id=491058860]
 
-[node name="Model" parent="DoorBody" unique_id=1160244657 instance=ExtResource("Model")]
+[node name="Model" parent="DoorBody" unique_id=1160244657 instance=ExtResource("Model") groups=["tuner_geometry"]]
 transform = Transform3D(1.05, 0, 0, 0, 1.05, 0, 0, 0, 1.05, 0, 0, 0)
 
 [node name="LeftCollision" type="CollisionShape3D" parent="DoorBody" unique_id=168768831]

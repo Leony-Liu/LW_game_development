@@ -10,7 +10,7 @@ size = Vector3(2.4, 5.9, 0.72)
 
 [node name="DoorWall" type="Node3D"]
 
-[node name="Model" parent="." instance=ExtResource("Model")]
+[node name="Model" parent="." instance=ExtResource("Model") groups=["tuner_geometry"]]
 
 [node name="Body" type="StaticBody3D" parent="."]
 

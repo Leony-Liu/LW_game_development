@@ -30,6 +30,9 @@ signal battle_started
 signal battle_ended(event: BattleEndedEvent)
 signal input_lock_changed(is_locked: bool)
 signal visual_effect_requested(visual_type: String, data: Dictionary)
+signal player_attack_started(execution_id: int, effect_id: int, wait_recovery: bool)
+signal player_card_committed
+signal enemy_hit_blocked(target_id: String, execution_id: int, effect_id: int)
 signal enemy_attack_started(source_id: String, execution_id: int, effect_id: int)
 signal health_damage_applied(target_id: String, source_id: String, amount: float, execution_id: int, effect_id: int)
 signal action_presentation_cancelled(execution_id: int)
@@ -62,6 +65,14 @@ var _cooldown_ready_at: Dictionary = {}
 var _cooldown_total_by_group: Dictionary = {}
 var _consumable_snapshot_query: Callable = Callable()
 var _consumable_slot_consume: Callable = Callable()
+
+
+# 远征调试开关只交给已初始化的实体系统，不改战斗配置。
+func set_debug_modifiers(flags: Dictionary[String, bool]) -> bool:
+	if not OS.is_debug_build() or not _dependencies_ready or not is_instance_valid(entity_manager):
+		return false
+	entity_manager.set_debug_modifiers(flags)
+	return true
 
 
 # 连接各个子系统的中介信号
@@ -158,6 +169,7 @@ func _setup_connections() -> void:
 	entity_manager.enemy_action_generated.connect(_on_enemy_action_generated)
 	entity_manager.visual_effect_generated.connect(_on_visual_effect_generated)
 	entity_manager.entity_died.connect(_on_entity_died)
+	entity_manager.enemy_hit_blocked.connect(_on_enemy_hit_blocked)
 	entity_manager.health_damage_applied.connect(_on_health_damage_applied)
 
 
@@ -301,6 +313,16 @@ func _secure_failed_startup_state() -> void:
 	_apply_effective_input_lock()
 
 
+# 仅中止已启动但尚未向玩家开放表现/输入的战斗：清锁与消耗品桥、不发 battle_ended、不结算奖励或 HP。
+func abort_pending_battle() -> bool:
+	if not is_battle_active or _presentation_input_ready:
+		return false
+	_secure_failed_startup_state()
+	if is_instance_valid(entity_manager):
+		entity_manager.clear_active_encounter()
+	return true
+
+
 # 将 CardInstance 数组转译为战斗内专用的 RuntimeCard 数组
 func _convert_deck_to_runtime(deck: Array[CardInstance]) -> Array[RuntimeCard]:
 	var runtime_deck: Array[RuntimeCard] = []
@@ -412,6 +434,7 @@ func _on_card_play_requested(runtime_card: RuntimeCard) -> void:
 	# 2. 仲裁通过：扣除资源并让手牌确认离手进弃牌堆
 	_set_internal_input_locked(true)
 	entity_manager.consume_player_resource(cost, resource_type)
+	player_card_committed.emit()
 	var card_exit_started := card_manager.confirm_play_card(runtime_card)
 	_pending_card_exit = runtime_card if card_exit_started else null
 	_card_exit_execution_id = 0
@@ -718,7 +741,11 @@ func _on_timeline_action_triggered(action: CombatAction) -> void:
 	_presentation_dispatch_open = true
 	if action.is_player and _pending_card_exit != null:
 		_card_exit_execution_id = _active_execution_id
-		_card_exit_effect_id = _register_presentation_effect()
+		if timeline.has_enemy_action_in_current_advance():
+			_card_exit_effect_id = _register_presentation_effect()
+		else:
+			# 飞牌可继续播放，不占用下一张牌的操作窗口。
+			_reset_card_exit_tracking()
 	elif not action.is_player and _pending_card_exit != null:
 		_card_exit_execution_id = _active_execution_id
 		_card_exit_effect_id = 0
@@ -730,6 +757,8 @@ func _on_timeline_action_triggered(action: CombatAction) -> void:
 func _dispatch_action(action: CombatAction, execution_id: int) -> void:
 	if not _is_action_presentation_current(action, execution_id):
 		return
+	if action.is_player and action.is_player_attack and player_attack_started.has_connections():
+		player_attack_started.emit(execution_id, _register_presentation_effect(), timeline.has_enemy_action_in_current_advance())
 	if not action.is_player and action.action_type == "attack":
 		var effect_id := _register_presentation_effect() if enemy_attack_started.has_connections() else 0
 		enemy_attack_started.emit(action.source_id, execution_id, effect_id)
@@ -793,6 +822,25 @@ func notify_visual_completed(execution_id: int, effect_id: int) -> bool:
 	return true
 
 
+# 调试面板仅能在调试版修改本次远征表现间隔。
+func set_debug_action_delay(seconds: float) -> bool:
+	if not OS.is_debug_build() or not is_finite(seconds) or seconds < 0.0 or seconds > 1.0:
+		return false
+	action_transition_delay = snappedf(seconds, 0.01)
+	return true
+
+
+# 每帧读取间隔，调整时扣除已等待时间，暂停期间不累计。
+func _wait_transition(execution_id: int) -> void:
+	var elapsed := 0.0
+	while _transition_wait_execution_id == execution_id and (get_tree().paused or elapsed < action_transition_delay):
+		await get_tree().process_frame
+		if not is_inside_tree() or _transition_wait_execution_id != execution_id:
+			return
+		if not get_tree().paused:
+			elapsed += get_process_delta_time()
+
+
 # 飞牌结束后等待统一行动间隔；等待令牌或行动失效时安全退出，不重复派发。
 func _wait_before_enemy_action(action: CombatAction, execution_id: int) -> void:
 	if not _is_action_presentation_current(action, execution_id) or not _presentation_dispatch_open:
@@ -801,7 +849,7 @@ func _wait_before_enemy_action(action: CombatAction, execution_id: int) -> void:
 		if _transition_wait_execution_id == execution_id:
 			return
 		_transition_wait_execution_id = execution_id
-		await get_tree().create_timer(action_transition_delay, false).timeout
+		await _wait_transition(execution_id)
 		if _transition_wait_execution_id != execution_id:
 			return
 		_transition_wait_execution_id = 0
@@ -812,7 +860,7 @@ func _wait_before_enemy_action(action: CombatAction, execution_id: int) -> void:
 	_dispatch_action(action, execution_id)
 
 
-# 全部表现结束后等待可配置间隙，再补充敌方排期并释放 Timeline 门闩。
+# 先补排敌方，再判断本次推进是否还有下一行动需要间隔。
 func _try_finish_action_presentation() -> void:
 	if _presentation_dispatch_open or not _pending_presentation_effects.is_empty():
 		return
@@ -822,7 +870,16 @@ func _try_finish_action_presentation() -> void:
 	if not _is_action_presentation_current(action, _active_execution_id):
 		_clear_action_presentation(true)
 		return
-	if action_transition_delay > 0.0:
+	if not action.is_player and action != _last_replenished_enemy_action:
+		_enemy_action_schedule_succeeded = false
+		if entity_manager.plan_next_enemy_action(timeline.current_time, action.source_id):
+			if _enemy_action_schedule_succeeded:
+				_last_replenished_enemy_action = action
+			else:
+				push_error("BattleManager ： Enemy action replenishment failed: Timeline rejected the action")
+		else:
+			push_error("BattleManager ： Enemy action replenishment failed: actor is unavailable or planning failed")
+	if timeline.has_next_action_in_current_advance() and action_transition_delay > 0.0:
 		var execution_id := _active_execution_id
 		if _transition_wait_execution_id == execution_id:
 			return
@@ -834,7 +891,7 @@ func _try_finish_action_presentation() -> void:
 
 # 等待期间用执行身份令牌隔离已取消或已替换的行动。
 func _wait_for_action_transition_delay(action: CombatAction, execution_id: int) -> void:
-	await get_tree().create_timer(action_transition_delay, false).timeout
+	await _wait_transition(execution_id)
 	if _transition_wait_execution_id != execution_id:
 		return
 	_transition_wait_execution_id = 0
@@ -845,7 +902,7 @@ func _wait_for_action_transition_delay(action: CombatAction, execution_id: int) 
 	_complete_action_presentation(action, execution_id)
 
 
-# 仅在等待结束且原行动仍有效时补排敌人并确认完成。
+# 仅在等待结束且原行动仍有效时确认完成。
 func _complete_action_presentation(action: CombatAction, execution_id: int) -> void:
 	if _presentation_dispatch_open or not _pending_presentation_effects.is_empty():
 		return
@@ -853,15 +910,6 @@ func _complete_action_presentation(action: CombatAction, execution_id: int) -> v
 		if _active_action == action and _active_execution_id == execution_id:
 			_clear_action_presentation(true)
 		return
-	if not action.is_player and action != _last_replenished_enemy_action:
-		_enemy_action_schedule_succeeded = false
-		if entity_manager.plan_next_enemy_action(timeline.current_time, action.source_id):
-			if _enemy_action_schedule_succeeded:
-				_last_replenished_enemy_action = action
-			else:
-				push_error("BattleManager ： Enemy action replenishment failed: Timeline rejected the action")
-		else:
-			push_error("BattleManager ： Enemy action replenishment failed: actor is unavailable or planning failed")
 	_clear_action_presentation()
 	timeline.notify_action_finished(action)
 
@@ -938,9 +986,22 @@ func _on_visual_effect_generated(visual_type: String, data: Dictionary) -> void:
 	visual_effect_requested.emit(visual_type, data)
 
 
+# 玩家最后一个行动的受击余波独立播放，敌方仍有排期时等待完整反馈。
+func _hit_effect_id() -> int:
+	if _active_action != null and _active_action.is_player and not timeline.has_enemy_action_in_current_advance():
+		return 0
+	return _register_presentation_effect()
+
+
+# 无敌接触不伪造生命损失事件。
+func _on_enemy_hit_blocked(target_id: String) -> void:
+	if enemy_hit_blocked.has_connections():
+		enemy_hit_blocked.emit(target_id, _active_execution_id, _hit_effect_id())
+
+
 # 将已经发生的生命损失向远征层报告，不让实体依赖世界表现节点。
 func _on_health_damage_applied(target_id: String, source_id: String, amount: float) -> void:
-	var effect_id := _register_presentation_effect() if health_damage_applied.has_connections() else 0
+	var effect_id := _hit_effect_id() if health_damage_applied.has_connections() else 0
 	health_damage_applied.emit(target_id, source_id, amount, _active_execution_id, effect_id)
 
 

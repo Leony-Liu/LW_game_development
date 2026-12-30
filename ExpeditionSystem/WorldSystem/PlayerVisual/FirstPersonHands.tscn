@@ -1,0 +1,32 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ExpeditionSystem/WorldSystem/PlayerVisual/Scripts/FirstPersonHands.gd" id="hands"]
+[ext_resource type="Shader" path="res://Arts/Shader/Toon/FirstPersonHand.gdshader" id="shader"]
+
+[sub_resource type="ShaderMaterial" id="hand"]
+resource_local_to_scene = true
+shader = ExtResource("shader")
+
+[node name="FirstPersonHands" type="CanvasLayer" groups=["tuner_hands"]]
+layer = 0
+visible = false
+script = ExtResource("hands")
+
+[node name="Motion" type="Node2D" parent="."]
+texture_filter = 2
+
+[node name="Hand" type="Sprite2D" parent="Motion"]
+material = SubResource("hand")
+centered = false
+
+[node name="Flame" type="Sprite2D" parent="Motion"]
+centered = false
+offset = Vector2(-506, -1474)
+position = Vector2(722, 1150)
+scale = Vector2(0.14, 0.14)
+
+[node name="RightMotion" type="Node2D" parent="."]
+
+[node name="WeaponHand" type="Sprite2D" parent="RightMotion"]
+centered = false
+texture_filter = 2

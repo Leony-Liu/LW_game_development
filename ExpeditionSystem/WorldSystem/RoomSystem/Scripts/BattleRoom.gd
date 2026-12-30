@@ -1,191 +1,330 @@
-## 按 RoomData 组装单个房间的结构与敌人表现。
-## 上报真实玩家入室，并提供当前敌人的场景接近锚点。
+## 按一个逻辑房间的占格与四向边状态装配多格建筑结构，并镜像该房敌人实例的表现。
+## 纯表现装配层：存活与生死权威在 RoomData/EnemyInstanceData，本节点只按模型创建或移除视图。
 class_name BattleRoom
 extends Node3D
 
 signal extraction_requested(room: RoomData, facility: Node3D)
 signal workbench_requested(room: RoomData, facility: Node3D)
-signal player_entered(room: RoomData)
-
-## 房间数据变化时对外发送的信号
 signal room_data_changed(updated_data: RoomData)
 
+const Grid = preload("res://ExpeditionSystem/WorldSystem/Scripts/DungeonGrid.gd")
+
+# 保留原 14.9 米内部检测盒半宽作为格内内容合法边界
+const CELL_CONTENT_HALF_EXTENT: float = 7.45
+const _APPROACH_ANCHOR_Y: float = 1.3
+const WARNING_LABEL_LOCAL_Y: float = 2.55
+const _WARN_MIN_ENERGY: float = 0.5
+const _WARN_MAX_ENERGY: float = 1.2
+const _WARN_MIN_ALPHA: float = 0.28
+const _WARN_MAX_ALPHA: float = 1.0
+const _WARN_TINT: Color = Color(1.0, 0.62, 0.15)
+
 @export_group("挂载节点绑定")
-@export var north_wall: Node3D
-@export var east_wall: Node3D
-@export var south_wall: Node3D
-@export var west_wall: Node3D
-@export var floor_root: Node3D
-@export var ceiling_root: Node3D
+@export var cells_root: Node3D
 @export var enemy_root: Node3D
-@export var encounter_approach_anchor: Node3D
-@export var room_entry_area: Area3D
-@export var room_entry_shape: CollisionShape3D
+@export var extraction_facility_mount: Node3D
+@export var workbench_facility_mount: Node3D
 
 @export_group("场景预制体")
-## 实心墙体场景
 @export var wall_scene: PackedScene
-## 带门洞的墙体场景
 @export var door_wall_scene: PackedScene
-## 地面场景
 @export var floor_scene: PackedScene
-## 天花板场景
 @export var ceiling_scene: PackedScene
+@export var cell_structure_scene: PackedScene
+@export var enemy_visual_scene: PackedScene
 
 @export_group("初始房设施")
-@export var extraction_facility_mount: Node3D
 @export var extraction_facility_scene: PackedScene
 
-var _extraction_facility: Node3D
 @export_group("工作台设施")
-@export var workbench_facility_mount: Node3D
 @export var workbench_facility_scene: PackedScene
-var _workbench_facility: Node3D
-var _entry_player: CharacterBody3D
-var _player_inside_entry := false
 
-
-# 本房间当前分配的敌人 ID (-1 表示无敌人)
-var enemy_id: int = -1
 var is_assembled: bool = false
-
-# 纯代码变量（由 RoomSet 动态赋值，不暴露在检查器中）
 var room_data: RoomData:
 	set = set_room_data
 
+var _extraction_facility: Node3D
+var _workbench_facility: Node3D
+
+
+# 入树时构建已赋值的房间数据；占用检测统一由 WorldManager 按网格计算。
 func _ready() -> void:
 	set_physics_process(false)
-	if is_instance_valid(room_entry_area):
-		room_entry_area.body_entered.connect(_on_entry_body_entered)
-		room_entry_area.body_exited.connect(_on_entry_body_exited)
-	# 若 RoomSet 在 add_child 之前已赋值 room_data，进入节点树时立即构建
-	if room_data:
+	if room_data != null:
 		build_room()
 
-# 接收拥有者绑定的唯一玩家物理体，不通过名字或任意 CharacterBody 判定。
-func configure_entry_player(player_body: CharacterBody3D) -> void:
-	_entry_player = player_body
-	_player_inside_entry = false
-	set_physics_process(false)
 
-# 面积重叠后仍检查玩家原点，避免胶囊边缘提前揭示邻室。
-func is_player_inside_entry() -> bool:
-	if not is_assembled or not is_instance_valid(_entry_player) or not room_entry_area.overlaps_body(_entry_player):
-		return false
-	var local_player := room_entry_shape.to_local(_entry_player.global_position)
-	var half_size: Vector3 = (room_entry_shape.shape as BoxShape3D).size * 0.5
-	return absf(local_player.x) < half_size.x and absf(local_player.z) < half_size.z
-
-# 供首次物理同步后补查，已在室内时不重复通知。
-func refresh_player_room_occupancy() -> void:
-	if not is_assembled or not is_instance_valid(_entry_player):
-		return
-	set_physics_process(room_entry_area.overlaps_body(_entry_player))
-	var inside := is_player_inside_entry()
-	if inside and not _player_inside_entry:
-		_player_inside_entry = true
-		player_entered.emit(room_data)
-	else:
-		_player_inside_entry = inside
-
-# 只在玩家与触发器重叠期间跟踪是否真正跨过房间内侧边界。
-func _physics_process(_delta: float) -> void:
-	refresh_player_room_occupancy()
-
-# 其他物理体不会启动检测或产生探索记录。
-func _on_entry_body_entered(body: Node3D) -> void:
-	if body == _entry_player:
-		refresh_player_room_occupancy()
-
-# 离开后允许下次真实重入再次通知当前位置。
-func _on_entry_body_exited(body: Node3D) -> void:
-	if body == _entry_player:
-		_player_inside_entry = false
-		set_physics_process(false)
-
-## 接收 RoomSet 传递数据的入口
+# 接收逻辑房数据并在节点就绪后重建表现。
 func set_room_data(new_data: RoomData) -> void:
 	room_data = new_data
-	# 若节点已进入场景树，赋值时立即触发重新构建
-	if is_node_ready() and room_data:
+	if is_node_ready() and room_data != null:
 		build_room()
 
 
-# 验证本房间实际需要的结构和敌人接近节点。
-func _validate_assembly() -> bool:
-	if room_data == null:
-		push_error("BattleRoom ： 房间组装失败：缺少 RoomData。")
-		return false
-	if not is_instance_valid(room_entry_area) or not is_instance_valid(room_entry_shape) or not room_entry_shape.shape is BoxShape3D:
-		push_error("[BattleRoom] 房间组装失败：缺少有效的入室检测区域或 BoxShape3D。")
-		return false
-	if not is_instance_valid(north_wall) or not is_instance_valid(east_wall) or not is_instance_valid(south_wall) or not is_instance_valid(west_wall):
-		push_error("BattleRoom ： 房间组装失败：缺少墙体挂载节点。")
-		return false
-	if not is_instance_valid(floor_root) or not is_instance_valid(ceiling_root) or floor_scene == null or ceiling_scene == null:
-		push_error("BattleRoom ： 房间组装失败：缺少必需的地板或天花板节点/场景。")
-		return false
-	for direction in [RoomData.Direction.NORTH, RoomData.Direction.EAST, RoomData.Direction.SOUTH, RoomData.Direction.WEST]:
-		if direction in room_data.connected_doors and door_wall_scene == null:
-			push_error("BattleRoom ： 房间组装失败：门洞墙体场景缺失。")
-			return false
-		if direction not in room_data.connected_doors and wall_scene == null:
-			push_error("BattleRoom ： 房间组装失败：实心墙体场景缺失。")
-			return false
-	return true
-
-
-## 根据 room_data 数据组装房间场景，并保存可供 RoomSet 检查的结果。
+# 构建单格/多格结构、存活敌人实例视图与初始房设施；任一必需项失败撤回本批。
 func build_room() -> bool:
 	is_assembled = false
-	_player_inside_entry = false
+	_clear_partial_assembly()
 	if not _validate_assembly():
+		return false
+	if not _setup_cell_structures() or not _setup_enemy_views() or not _setup_extraction_facility():
 		_clear_partial_assembly()
 		return false
-	if not _setup_walls() or not _setup_floor_and_ceiling():
-		_clear_partial_assembly()
-		return false
-	_setup_enemies()
-	if not _setup_extraction_facility():
-		_clear_partial_assembly()
-		return false
+	workbench_facility_mount.position = Vector3(0.0, 0.05, 0.0)
+	extraction_facility_mount.position = Vector3.ZERO
 	is_assembled = true
 	return true
 
 
-# 每次重建先撤下旧设施，只按权威 INITIAL 标记创建一次。
-func _setup_extraction_facility() -> bool:
-	_clear_extraction_facility()
-	if room_data.room_type != RoomData.RoomType.INITIAL:
-		return true
-	if not is_instance_valid(extraction_facility_mount) or extraction_facility_scene == null:
-		push_error("[BattleRoom] 初始房组装失败：缺少撤离设施挂载点或场景。")
+# 校验必需挂载点、边状态完整性与预制体引用。
+func _validate_assembly() -> bool:
+	if room_data == null:
+		push_error("[BattleRoom] 房间组装失败：缺少 RoomData。")
 		return false
-	var candidate := extraction_facility_scene.instantiate()
-	if not candidate is Node3D or candidate.get_script() != preload("res://ExpeditionSystem/WorldSystem/RoomSystem/Scripts/ExtractionFacility.gd") or not candidate.validate_configuration():
-		if candidate != null:
-			candidate.free()
-		push_error("[BattleRoom] 初始房组装失败：撤离设施场景或交互配置无效。")
+	if room_data.get_occupied_cells().is_empty() or not room_data.has_cell(room_data.anchor_cell):
+		push_error("[BattleRoom] 房间组装失败：RoomData 占格为空或锚点不属于占格。")
 		return false
-	_extraction_facility = candidate
-	extraction_facility_mount.add_child(candidate)
-	candidate.interaction_requested.connect(_on_extraction_requested.bind(candidate))
+	if not room_data.is_edge_map_complete():
+		push_error("[BattleRoom] 房间组装失败：RoomData 格边状态不完整。")
+		return false
+	if not is_instance_valid(cells_root) or not is_instance_valid(enemy_root):
+		push_error("[BattleRoom] 房间组装失败：缺少单元结构或敌人挂载根节点。")
+		return false
+	if not is_instance_valid(extraction_facility_mount) or not is_instance_valid(workbench_facility_mount):
+		push_error("[BattleRoom] 房间组装失败：缺少设施挂载节点。")
+		return false
+	if wall_scene == null or door_wall_scene == null or floor_scene == null or ceiling_scene == null:
+		push_error("[BattleRoom] 房间组装失败：缺少墙、门墙、地板或天花预制体。")
+		return false
+	if cell_structure_scene == null or enemy_visual_scene == null:
+		push_error("[BattleRoom] 房间组装失败：缺少单元结构模板或敌人视觉场景。")
+		return false
+	if room_data.room_type == RoomData.RoomType.INITIAL and extraction_facility_scene == null:
+		push_error("[BattleRoom] 初始房组装失败：缺少撤离设施场景。")
+		return false
 	return true
 
-# 依据生成数据与装配状态判定，不读取敌人节点显隐。
+
+# 为每个占格实例化单元模板，并按 INTERNAL_OPEN/DOOR_WALL/SOLID_WALL 三态装配四条边。
+func _setup_cell_structures() -> bool:
+	_clear_children(cells_root)
+	var cells := room_data.get_occupied_cells()
+	for cell in cells:
+		var raw: Node = cell_structure_scene.instantiate()
+		if not (raw is Node3D):
+			if raw != null:
+				raw.free()
+			push_error("[BattleRoom] 单元结构模板根节点不是 Node3D。")
+			return false
+		var cell_node: Node3D = raw
+		cell_node.name = "Cell_%d_%d" % [cell.x, cell.y]
+		cell_node.position = Grid.cell_to_room_local_origin(cell, room_data.anchor_cell)
+		cells_root.add_child(cell_node)
+
+		for dir in [RoomData.Direction.NORTH, RoomData.Direction.EAST, RoomData.Direction.SOUTH, RoomData.Direction.WEST]:
+			var mount_node := cell_node.get_node_or_null(_wall_mount_name(dir)) as Node3D
+			if not is_instance_valid(mount_node):
+				push_error("[BattleRoom] 单元模板缺少墙体挂载节点：%s。" % _wall_mount_name(dir))
+				return false
+			var edge := room_data.get_edge_type(cell, dir)
+			if edge == int(RoomData.EdgeType.INTERNAL_OPEN):
+				# 同房内部开放边：两侧均不挂任何墙/门墙，不生成碰撞与门
+				if mount_node.get_child_count() != 0:
+					return false
+			elif edge == int(RoomData.EdgeType.DOOR_WALL):
+				if not _mount_scene(mount_node, door_wall_scene, "门墙"):
+					return false
+			elif edge == int(RoomData.EdgeType.SOLID_WALL):
+				if not _mount_scene(mount_node, wall_scene, "实心墙"):
+					return false
+			else:
+				push_error("[BattleRoom] 非法边类型 %d。" % edge)
+				return false
+
+		var floor_mount := cell_node.get_node_or_null("FloorRoot") as Node3D
+		var ceiling_mount := cell_node.get_node_or_null("CeilingRoot") as Node3D
+		if not is_instance_valid(floor_mount) or not is_instance_valid(ceiling_mount):
+			return false
+		if not _mount_scene(floor_mount, floor_scene, "地板") or not _mount_scene(ceiling_mount, ceiling_scene, "天花板"):
+			return false
+	return true
+
+
+# 为当前仍存活的敌人实例创建独立表现节点、接近锚点与头顶预警标签。
+func _setup_enemy_views() -> bool:
+	_clear_children(enemy_root)
+	enemy_root.visible = true
+	for instance in room_data.get_enemy_instances():
+		if not instance.is_alive():
+			continue
+		var node := Node3D.new()
+		node.name = _enemy_node_name(instance.instance_id)
+		node.position = Grid.cell_to_room_local_origin(instance.cell, room_data.anchor_cell)
+		enemy_root.add_child(node)
+
+		var vis_raw := enemy_visual_scene.instantiate()
+		if not (vis_raw is EnemyVisual):
+			if vis_raw != null:
+				vis_raw.free()
+			push_error("[BattleRoom] enemy_visual_scene 根节点不是 EnemyVisual。")
+			return false
+		var vis: EnemyVisual = vis_raw
+		vis.name = "EnemyVisual"
+		node.add_child(vis)
+
+		var anchor := Marker3D.new()
+		anchor.name = "ApproachAnchor"
+		anchor.position = Vector3(0.0, _APPROACH_ANCHOR_Y, 0.0)
+		node.add_child(anchor)
+
+		var label := _create_warning_label()
+		label.position = Vector3(0.0, WARNING_LABEL_LOCAL_Y, 0.0)
+		node.add_child(label)
+	return true
+
+
+# 创建独立于 F 交互提示的 3D 感叹号预警标签（默认隐藏，开启深度测试与面向相机）。
+func _create_warning_label() -> Label3D:
+	var label := Label3D.new()
+	label.name = "WarningLabel"
+	label.text = "!"
+	label.font_size = 96
+	label.pixel_size = 0.011
+	label.outline_size = 20
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.shaded = false
+	label.no_depth_test = false
+	label.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	label.modulate = Color(_WARN_TINT.r, _WARN_TINT.g, _WARN_TINT.b, 0.0)
+	label.outline_modulate = Color(0.03, 0.03, 0.04, 0.0)
+	label.visible = false
+	return label
+
+
+# 按 World 计算的预警等级表更新本房各实例标签（缺项或死亡实例一律隐藏，不改模型状态）。
+func apply_warning_levels(levels: Dictionary) -> void:
+	if room_data == null or not is_instance_valid(enemy_root):
+		return
+	for instance in room_data.get_enemy_instances():
+		var node := enemy_root.get_node_or_null(_enemy_node_name(instance.instance_id))
+		if node == null:
+			continue
+		var label := node.get_node_or_null("WarningLabel") as Label3D
+		if not is_instance_valid(label):
+			continue
+		var id := instance.instance_id
+		if not instance.is_alive() or not levels.has(id):
+			label.visible = false
+			continue
+		var raw_value: Variant = levels[id]
+		if not (raw_value is float or raw_value is int):
+			label.visible = false
+			continue
+		var t := clampf(float(raw_value), 0.0, 1.0)
+		var energy := lerpf(_WARN_MIN_ENERGY, _WARN_MAX_ENERGY, t)
+		var alpha := lerpf(_WARN_MIN_ALPHA, _WARN_MAX_ALPHA, t)
+		label.modulate = Color(_WARN_TINT.r * energy, _WARN_TINT.g * energy, _WARN_TINT.b * energy, alpha)
+		label.outline_modulate = Color(0.06, 0.02, 0.01, alpha * 0.95)
+		label.visible = true
+
+
+# 立即隐藏本房全部头顶预警标签。
+func hide_all_enemy_warnings() -> void:
+	if not is_instance_valid(enemy_root):
+		return
+	for child in enemy_root.get_children():
+		var label := child.get_node_or_null("WarningLabel") as Label3D
+		if is_instance_valid(label):
+			label.visible = false
+
+
+# 只移除指定敌人实例的表现节点（先停反馈 Tween 再立即脱离场景树），幂等返回成功。
+func remove_enemy_instance_view(instance_id: int) -> bool:
+	if not is_instance_valid(enemy_root):
+		return false
+	var node := enemy_root.get_node_or_null(_enemy_node_name(instance_id)) as Node3D
+	if node != null:
+		var vis := node.get_node_or_null("EnemyVisual") as EnemyVisual
+		if is_instance_valid(vis):
+			vis.cancel_feedback()
+		node.visible = false
+		enemy_root.remove_child(node)
+		node.queue_free()
+	return true
+
+
+# 返回仍存活指定实例的接近运镜锚点（锚点在该实例格心 XZ 上方）。
+func get_encounter_approach_target(instance_id: int) -> Node3D:
+	if not is_assembled or room_data == null or not is_instance_valid(enemy_root):
+		return null
+	var instance := room_data.get_enemy_instance(instance_id)
+	if instance == null or not instance.is_alive():
+		return null
+	var node := enemy_root.get_node_or_null(_enemy_node_name(instance_id))
+	if node == null:
+		return null
+	var target := node.get_node_or_null("ApproachAnchor") as Node3D
+	return target if is_instance_valid(target) and target.is_inside_tree() else null
+
+
+# 返回仍存活指定实例的 EnemyVisual 表现组件（不存在或已死亡返回 null）。
+func get_enemy_visual(instance_id: int) -> EnemyVisual:
+	if not is_assembled or room_data == null or not is_instance_valid(enemy_root):
+		return null
+	var instance := room_data.get_enemy_instance(instance_id)
+	if instance == null or not instance.is_alive():
+		return null
+	var node := enemy_root.get_node_or_null(_enemy_node_name(instance_id))
+	if node == null:
+		return null
+	return node.get_node_or_null("EnemyVisual") as EnemyVisual
+
+
+# 计算指定格相对于本房锚点的局部原点 + 格内偏移（格不属于本房返回 Vector3.INF）。
+func cell_local_position(cell: Vector2i, offset_in_cell: Vector3 = Vector3.ZERO) -> Vector3:
+	if room_data == null or not room_data.has_cell(cell):
+		return Vector3.INF
+	return Grid.cell_to_room_local_origin(cell, room_data.anchor_cell) + offset_in_cell
+
+
+# 判断房间局部坐标是否落在本房任一占格的合法内容边界内（供摆放与放置校验）。
+func is_local_position_in_room_cells(local_position: Vector3) -> bool:
+	if room_data == null or not local_position.is_finite() or not is_inside_tree():
+		return false
+	var world_point := to_global(local_position)
+	var cell := Grid.world_to_cell(world_point)
+	if not room_data.has_cell(cell):
+		return false
+	var cell_local_origin := Grid.cell_to_room_local_origin(cell, room_data.anchor_cell)
+	var rel := local_position - cell_local_origin
+	return (
+		absf(rel.x) <= CELL_CONTENT_HALF_EXTENT
+		and absf(rel.z) <= CELL_CONTENT_HALF_EXTENT
+		and local_position.y >= 0.0
+		and local_position.y <= 4.0
+	)
+
+
+# 依据生成数据与工作台单格、安全约束判定能否放置工作台（不看模型显隐）。
 func can_host_workbench() -> bool:
-	if not is_assembled or room_data == null or room_data.room_type != RoomData.RoomType.NORMAL or room_data.has_enemies or room_data.enemy_id > 0:
+	if not is_assembled or room_data == null or room_data.room_type != RoomData.RoomType.NORMAL:
+		return false
+	if room_data.get_configured_enemy_count() != 0 or room_data.get_cell_count() != 1:
 		return false
 	if not is_instance_valid(workbench_facility_mount) or not is_ancestor_of(workbench_facility_mount) or workbench_facility_scene == null:
 		return false
 	if not workbench_facility_mount.global_position.is_finite() or not workbench_facility_mount.global_basis.is_finite():
 		return false
-	# 沿实际入室内侧盒检查挂载点，预留原设施 1.5 米范围，远离墙面门位。
-	var local_mount := room_entry_shape.to_local(workbench_facility_mount.global_position)
-	var half_size: Vector3 = (room_entry_shape.shape as BoxShape3D).size * 0.5
-	return absf(local_mount.x) + 1.5 < half_size.x and absf(local_mount.z) + 1.5 < half_size.z
+	if is_zero_approx(workbench_facility_mount.global_basis.determinant()):
+		return false
+	var local_mount := to_local(workbench_facility_mount.global_position)
+	return (
+		absf(local_mount.x) + 1.5 < CELL_CONTENT_HALF_EXTENT
+		and absf(local_mount.z) + 1.5 < CELL_CONTENT_HALF_EXTENT
+	)
 
-# 房间拥有设施；坐标来自已有中央挂载点，真实玩家由 RoomSet 注入。
+
+# 在中央挂载点创建一次工作台设施并绑定真实玩家；失败完整回滚。
 func place_workbench_facility(player: CharacterBody3D) -> bool:
 	if not can_host_workbench() or is_instance_valid(_workbench_facility) or not is_instance_valid(player):
 		push_error("[BattleRoom] 工作台放置失败：房间不符合条件、已有设施或缺少玩家。")
@@ -205,103 +344,100 @@ func place_workbench_facility(player: CharacterBody3D) -> bool:
 	candidate.interaction_requested.connect(_on_workbench_requested.bind(candidate))
 	return true
 
-# 只上报本房间当前拥有的设施，旧节点不能沿链路继续通知。
+
+# 只中继仍属于本房且当前装配有效的工作台请求。
 func _on_workbench_requested(facility: Node3D) -> void:
 	if facility == get_workbench_facility() and is_assembled:
 		workbench_requested.emit(room_data, facility)
 
-# 提供本房间实际拥有的设施，不重新生成或随机选择。
+
+# 返回当前拥有的工作台实例，无则 null。
 func get_workbench_facility() -> Node3D:
 	return _workbench_facility if is_instance_valid(_workbench_facility) else null
 
-# 失败回滚时立即移出物理世界，生命周期最终由房间收尾。
+
+# 立即脱离树并延迟释放工作台节点，供失败回滚使用。
 func clear_workbench_facility() -> void:
 	if is_instance_valid(_workbench_facility):
-		_workbench_facility.get_parent().remove_child(_workbench_facility)
+		var parent := _workbench_facility.get_parent()
+		if parent != null:
+			parent.remove_child(_workbench_facility)
 		_workbench_facility.queue_free()
 	_workbench_facility = null
 
 
-# 本房间只上报属于自己当前实例的设施意图。
+# 仅 INITIAL 房创建一次撤离升降梯设施；其余房型清理后返回成功。
+func _setup_extraction_facility() -> bool:
+	_clear_extraction_facility()
+	if room_data.room_type != RoomData.RoomType.INITIAL:
+		return true
+	if not is_instance_valid(extraction_facility_mount) or extraction_facility_scene == null:
+		push_error("[BattleRoom] 初始房组装失败：缺少撤离设施挂载点或场景。")
+		return false
+	var candidate := extraction_facility_scene.instantiate()
+	if not candidate is Node3D or candidate.get_script() != preload("res://ExpeditionSystem/WorldSystem/RoomSystem/Scripts/ExtractionFacility.gd") or not candidate.validate_configuration():
+		if candidate != null:
+			candidate.free()
+		push_error("[BattleRoom] 初始房组装失败：撤离设施场景或交互配置无效。")
+		return false
+	_extraction_facility = candidate
+	extraction_facility_mount.add_child(candidate)
+	candidate.interaction_requested.connect(_on_extraction_requested.bind(candidate))
+	return true
+
+
+# 本房只上报自己当前拥有的撤离设施意图。
 func _on_extraction_requested(facility: Node3D) -> void:
 	if is_instance_valid(facility) and get_extraction_facility() == facility:
 		extraction_requested.emit(room_data, facility)
 
 
-# 按本房间的类型和装配结果查询设施，不从坐标推断初始房。
+# 查询当前 INITIAL 房拥有的有效撤离设施，非初始或未就绪返回 null。
 func get_extraction_facility() -> Node3D:
 	if not is_assembled or room_data == null or room_data.room_type != RoomData.RoomType.INITIAL:
 		return null
 	return _extraction_facility if is_instance_valid(_extraction_facility) else null
 
 
-# 撤下时立即断开旧实例，延迟释放不留下可交互副本。
+# 立即脱离树并释放撤离设施节点。
 func _clear_extraction_facility() -> void:
 	if is_instance_valid(_extraction_facility):
-		_extraction_facility.get_parent().remove_child(_extraction_facility)
+		var parent := _extraction_facility.get_parent()
+		if parent != null:
+			parent.remove_child(_extraction_facility)
 		_extraction_facility.queue_free()
 	_extraction_facility = null
 
-## 1. 组装四面墙体
-func _setup_walls() -> bool:
-	var doors: Array[RoomData.Direction] = room_data.connected_doors
-	return (
-		_mount_scene(north_wall, door_wall_scene if RoomData.Direction.NORTH in doors else wall_scene, "北墙")
-		and _mount_scene(east_wall, door_wall_scene if RoomData.Direction.EAST in doors else wall_scene, "东墙")
-		and _mount_scene(south_wall, door_wall_scene if RoomData.Direction.SOUTH in doors else wall_scene, "南墙")
-		and _mount_scene(west_wall, door_wall_scene if RoomData.Direction.WEST in doors else wall_scene, "西墙")
-	)
 
-## 2. 组装地面与天花板
-func _setup_floor_and_ceiling() -> bool:
-	return _mount_scene(floor_root, floor_scene, "地板") and _mount_scene(ceiling_root, ceiling_scene, "天花板")
-
-## 3. 组装敌人（仅记录敌人 ID 并控制子节点显隐）
-func _setup_enemies() -> void:
-	if room_data and room_data.has_enemies:
-		enemy_id = room_data.enemy_id
-	else:
-		enemy_id = -1
-
-	if enemy_root:
-		# 无敌人时隐藏根节点，有敌人时激活显示
-		enemy_root.visible = room_data.has_enemies and AllEnemyData.get_all_enemy_data().has(enemy_id)
-		
-		# 预留透传：如果子节点挂载了脚本且包含 enemy_id 属性，直接向下同步
-		for child in enemy_root.get_children():
-			if "enemy_id" in child:
-				child.enemy_id = enemy_id
-
-## 挂载实例到指定父节点下
+# 实例化预制体到挂载点（先清空旧挂载子节点），失败返回 false 由上层回滚。
 func _mount_scene(parent_node: Node3D, scene_to_instantiate: PackedScene, component_name: String) -> bool:
 	if not is_instance_valid(parent_node) or scene_to_instantiate == null:
-		push_error("BattleRoom ： %s组装失败：必需节点或场景缺失。" % component_name)
+		push_error("[BattleRoom] %s组装失败：必需节点或场景缺失。" % component_name)
 		return false
 	var instance := scene_to_instantiate.instantiate()
 	if not instance is Node3D:
 		if instance != null:
 			instance.free()
-		push_error("BattleRoom ： %s组装失败：场景根节点不是 Node3D。" % component_name)
+		push_error("[BattleRoom] %s组装失败：场景根节点不是 Node3D。" % component_name)
 		return false
 	_clear_children(parent_node)
 	parent_node.add_child(instance)
 	return true
 
 
-# 装配中途失败时移除已挂载的结构，不保留半成品。
+# 失败回滚：清理设施、结构与敌视图节点，复位装配状态。
 func _clear_partial_assembly() -> void:
 	clear_workbench_facility()
-	set_physics_process(false)
-	_player_inside_entry = false
 	_clear_extraction_facility()
-	for mount in [north_wall, east_wall, south_wall, west_wall, floor_root, ceiling_root]:
-		if is_instance_valid(mount):
-			_clear_children(mount)
-	enemy_id = -1
+	if is_instance_valid(cells_root):
+		_clear_children(cells_root)
 	if is_instance_valid(enemy_root):
-		enemy_root.visible = false
+		_clear_children(enemy_root)
+		enemy_root.visible = true
+	is_assembled = false
 
-## 清理节点下原有子节点
+
+# 立即把子节点移出场景树并排队释放，避免半帧残留碰撞或显示。
 func _clear_children(parent_node: Node3D) -> void:
 	if not is_instance_valid(parent_node):
 		return
@@ -309,60 +445,21 @@ func _clear_children(parent_node: Node3D) -> void:
 		parent_node.remove_child(child)
 		child.queue_free()
 
-#region 状态更新与信号汇报
 
-## 玩家进出房间状态同步
-func set_player_inside(inside: bool) -> void:
-	if not room_data or room_data.is_player_inside == inside:
-		return
-	room_data.is_player_inside = inside
-	room_data_changed.emit(room_data)
-
-
-## 玩家是否在附近状态同步
-func set_player_nearby(nearby: bool) -> void:
-	if not room_data or room_data.is_player_nearby == nearby:
-		return
-	room_data.is_player_nearby = nearby
-	room_data_changed.emit(room_data)
+# 方向枚举映射到单元结构模板的墙挂载节点名。
+func _wall_mount_name(dir: int) -> String:
+	match dir:
+		RoomData.Direction.NORTH:
+			return "NorthWall"
+		RoomData.Direction.EAST:
+			return "EastWall"
+		RoomData.Direction.SOUTH:
+			return "SouthWall"
+		RoomData.Direction.WEST:
+			return "WestWall"
+	return ""
 
 
-## 房间敌人全部被消灭时调用
-func clear_enemies() -> void:
-	if not room_data or not room_data.has_enemies:
-		return
-	room_data.has_enemies = false
-	room_data.enemy_id = -1
-	enemy_id = -1
-	
-	if enemy_root:
-		enemy_root.visible = false
-		# 保留接近锚点，移除本场战斗的敌人表现实例。
-		for child in enemy_root.get_children():
-			if child != encounter_approach_anchor:
-				child.queue_free()
-
-	room_data_changed.emit(room_data)
-
-
-# 返回本房间当前敌人的场景配置观察锚点。
-func get_encounter_approach_target() -> Node3D:
-	if room_data == null or not room_data.has_enemies:
-		return null
-	if enemy_id < 0 or enemy_id != room_data.enemy_id:
-		return null
-	if not is_instance_valid(enemy_root) or not enemy_root.visible:
-		return null
-	if not is_instance_valid(encounter_approach_anchor):
-		return null
-	if not encounter_approach_anchor.is_inside_tree():
-		return null
-	return encounter_approach_anchor
-
-
-# 仅返回本房间当前敌人的可选表现节点，不暴露敌人定位根节点。
-func get_enemy_visual() -> EnemyVisual:
-	if enemy_id < 0 or not is_instance_valid(enemy_root) or not enemy_root.visible:
-		return null
-	return enemy_root.get_node_or_null("EnemyVisual") as EnemyVisual
-#endregion
+# 实例节点稳定命名（含唯一 instance_id）。
+static func _enemy_node_name(instance_id: int) -> String:
+	return "EnemyInstance_%d" % instance_id

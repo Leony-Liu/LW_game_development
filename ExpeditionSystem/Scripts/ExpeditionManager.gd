@@ -15,6 +15,7 @@ const Contracts = preload("res://ExpeditionSystem/Scripts/ExpeditionLootContract
 const ConsumableContracts = preload("res://PlayerLoadoutSystem/consumable_contracts.gd")
 const ConsumableCalc = preload("res://PlayerLoadoutSystem/consumable_calculator.gd")
 const ExpeditionConsumableContracts = preload("res://ExpeditionSystem/Scripts/ExpeditionConsumableContracts.gd")
+const MapContracts = preload("res://ExpeditionSystem/Scripts/WorldMapContracts.gd")
 const TEST_LOOT_PLACED_META: StringName = &"_expedition_test_loot_placed"
 const TEST_LOOT_Y: float = 0.1
 const TEST_LOOT_TOP_Z: float = 2.6
@@ -45,6 +46,11 @@ var _next_terminal_operation_id := 0
 @export var expedition_map: Control
 @export var card_workbench: Control
 @export var enable_test_loot_layout: bool = false
+@export var runtime_tuner: CanvasLayer
+
+var _debug_flags: Dictionary[String, bool] = {
+	"enemy_invincible": false, "invincible": false, "lethal": false, "stamina": false, "mana": false,
+}
 
 @export_category("玩家战斗属性")
 @export var player_attributes_configured: bool = false
@@ -78,6 +84,7 @@ var _encounter_accepted := false
 var _encounter_reward_active := false
 var _encounter_soul_reward: int = 0
 var _encounter_reward_claimed := false
+var _accepted_encounter_request: MapContracts.EncounterRequest = null
 var _preview_message := ""
 var _preview_pickup: LootPickup
 var _preview_cargo_version: int = -1
@@ -479,7 +486,7 @@ func _close_expedition_map(manual: bool) -> void:
 		world_manager.end_expedition_map(restore_controls)
 
 # 显示层只接收 World 提供的发现快照，不自行重建探索状态。
-func _on_expedition_map_updated(snapshot: Dictionary) -> void:
+func _on_expedition_map_updated(snapshot: MapContracts.ExpeditionMapSnapshot) -> void:
 	if is_instance_valid(expedition_map):
 		expedition_map.display_map(snapshot)
 
@@ -928,8 +935,7 @@ func _try_place_test_loot_layout() -> void:
 		or not is_instance_valid(world_manager.player_visual)
 	):
 		return
-	var rooms: Dictionary = world_manager.mapdata.get("rooms", {})
-	var initial_room: RoomData = rooms.get(world_manager.initial_room_coords)
+	var initial_room: RoomData = world_manager.get_initial_room()
 	if initial_room == null:
 		return
 	var room_instance := world_manager.room_set.get_room_instance(initial_room)
@@ -997,6 +1003,13 @@ func _build_test_loot_layout() -> Array[Contracts.ExpeditionLootPlacementRequest
 
 # 清理仅释放本次远征数据，不写入持久武器或存档。
 func clear_player_data() -> void:
+	if OS.is_debug_build():
+		if is_instance_valid(world_manager):
+			world_manager.reset_debug_encounter_radii()
+		for key in _debug_flags:
+			_debug_flags[key] = false
+		if is_instance_valid(battle_manager):
+			battle_manager.set_debug_modifiers(_debug_flags)
 	if is_instance_valid(world_manager):
 		world_manager.update_interaction_targets(false)
 	close_workbench(false)
@@ -1025,6 +1038,99 @@ func abort_failed_initialization() -> void:
 	clear_player_data()
 	if is_instance_valid(world_manager) and is_instance_valid(world_manager.player_visual):
 		world_manager.player_visual.suspend_after_world_initialization_failure()
+
+
+# 只接收当前远征浮窗的意图，终局和切场期间拒绝修改。
+func _can_debug_player() -> bool:
+	return (
+		OS.is_debug_build() and is_inside_tree() and is_instance_valid(runtime_tuner)
+		and runtime_tuner.visible and owner != null and get_tree().current_scene == owner
+		and _deck_initialized and _expedition_player_data != null and is_instance_valid(battle_manager)
+		and _terminal_state == TerminalState.ACTIVE and not _result_pending
+		and not GameManager.is_scene_transition_pending()
+	)
+
+
+# 战斗有独立生命值，数值编辑仅开放给空闲探索。
+func _can_debug_values() -> bool:
+	return _can_debug_player() and not _player_menu_open and _can_operate_exploration_consumables()
+
+
+# 传递只读展示副本，战斗期间不展示上一次探索生命。
+func _refresh_debug_panel(message: String = "") -> void:
+	if not OS.is_debug_build() or not is_instance_valid(runtime_tuner):
+		return
+	var editable := _can_debug_values()
+	runtime_tuner.refresh_player_debug({
+		"enabled": _can_debug_player(), "editable": editable, "flags": _debug_flags.duplicate(),
+		"delay": battle_manager.action_transition_delay if is_instance_valid(battle_manager) else 0.5,
+		"hp": _expedition_player_data.get_current_hp() if editable else 0.0,
+		"max_hp": _expedition_player_data.get_max_hp() if editable else 0.0,
+		"soul": get_soul_balance(), "message": message,
+		"encounter": world_manager.get_debug_encounter_snapshot() if is_instance_valid(world_manager) else {},
+	})
+
+
+# 复核输入后逐项提交，余额用整数差额更新以保留原钱包通知。
+func _on_debug_value_requested(id: String, raw: String) -> void:
+	if id == "action_delay":
+		var accepted := _can_debug_player() and raw.is_valid_float() and battle_manager.set_debug_action_delay(raw.to_float())
+		_refresh_debug_panel("" if accepted else "动作间隔未应用")
+		return
+	if not _can_debug_values():
+		_refresh_debug_panel("仅空闲探索时可修改数值")
+		return
+	var value := raw.strip_edges()
+	var ok := false
+	match id:
+		"warning", "trigger", "reset_encounter":
+			if id == "reset_encounter":
+				world_manager.reset_debug_encounter_radii()
+				_refresh_debug_panel("已恢复当前地图默认距离")
+				return
+			if value.is_valid_float():
+				var warning := value.to_float() if id == "warning" else world_manager.get_encounter_warning_radius()
+				var trigger := value.to_float() if id == "trigger" else world_manager.get_encounter_trigger_radius()
+				ok = world_manager.set_debug_encounter_radii(warning, trigger)
+			_refresh_debug_panel("" if ok else "预警距离须大于或等于触发距离")
+			return
+		"heal":
+			ok = _expedition_player_data.debug_set_current_hp(_expedition_player_data.get_max_hp())
+		"hp":
+			if value.is_valid_float():
+				ok = _expedition_player_data.debug_set_current_hp(value.to_float())
+		"soul", "add":
+			if value.is_valid_int() and str(value.to_int()) == value and value.to_int() >= 0:
+				var amount := value.to_int()
+				if id == "add":
+					ok = amount in [100, 1000, 10000] and add_soul(amount)
+				else:
+					var delta := amount - get_soul_balance()
+					ok = delta == 0 or (add_soul(delta) if delta > 0 else try_spend_soul(-delta))
+	_refresh_debug_panel("已应用到本次远征" if ok else "输入无效或超出范围，已恢复当前值")
+
+
+# 先下发副本，战斗模块不可用时保持原有开关。
+func _on_debug_toggle_requested(id: String, enabled: bool) -> void:
+	if not _can_debug_player():
+		_refresh_debug_panel("当前阶段不可修改")
+		return
+	var next := _debug_flags.duplicate()
+	if id == "clear" and not enabled:
+		for key in next:
+			next[key] = false
+	elif next.has(id):
+		next[id] = enabled
+		if enabled and id in ["lethal", "enemy_invincible"]:
+			next["lethal" if id == "enemy_invincible" else "enemy_invincible"] = false
+	else:
+		_refresh_debug_panel("未知战斗开关")
+		return
+	if not battle_manager.set_debug_modifiers(next):
+		_refresh_debug_panel("战斗模块未就绪，请稍后重试")
+		return
+	_debug_flags = next
+	_refresh_debug_panel()
 
 
 # 未初始化时只返回安全默认值，不创建钱包。
@@ -1109,6 +1215,10 @@ func _create_player_data() -> EntityData:
 
 # 校验依赖并接收 World 的遭遇请求。
 func _ready() -> void:
+	if OS.is_debug_build() and is_instance_valid(runtime_tuner):
+		runtime_tuner.debug_refresh_requested.connect(_refresh_debug_panel)
+		runtime_tuner.debug_value_requested.connect(_on_debug_value_requested)
+		runtime_tuner.debug_toggle_requested.connect(_on_debug_toggle_requested)
 	if not is_instance_valid(interaction_prompt):
 		push_error("[ExpeditionManager] 缺少交互提示，停用探索交互。")
 	if is_instance_valid(card_workbench):
@@ -1139,6 +1249,8 @@ func _ready() -> void:
 		push_error("[ExpeditionManager] 转化储物箱不可用：缺少 ConversionStoragePanel 引用。")
 	if not world_manager.encounter_requested.is_connected(_on_world_encounter_requested):
 		world_manager.encounter_requested.connect(_on_world_encounter_requested)
+	if not world_manager.encounter_preparation_failed.is_connected(_on_encounter_preparation_failed):
+		world_manager.encounter_preparation_failed.connect(_on_encounter_preparation_failed)
 	if not world_manager.world_state_changed.is_connected(_on_world_state_changed):
 		world_manager.world_state_changed.connect(_on_world_state_changed)
 	world_manager.extraction_requested.connect(request_extraction)
@@ -1147,6 +1259,9 @@ func _ready() -> void:
 	world_manager.conversion_storage_requested.connect(_on_conversion_storage_requested)
 	if not battle_manager.battle_ended.is_connected(_on_battle_ended):
 		battle_manager.battle_ended.connect(_on_battle_ended)
+	battle_manager.player_card_committed.connect(world_manager.interrupt_attack_recovery)
+	battle_manager.player_attack_started.connect(_on_player_attack_started)
+	battle_manager.enemy_hit_blocked.connect(_on_enemy_hit_blocked)
 	battle_manager.enemy_attack_started.connect(_on_enemy_attack_started)
 	battle_manager.health_damage_applied.connect(_on_health_damage_applied)
 	battle_manager.action_presentation_cancelled.connect(_on_action_presentation_cancelled)
@@ -1159,56 +1274,69 @@ func _ready() -> void:
 	_try_place_test_loot_layout()
 
 
-# 接收有效遭遇事实，并在启动成功后接受原请求。
-func _on_world_encounter_requested(room_data: RoomData, enemy_id: int) -> void:
-	var interrupted_viewer := _player_menu_open or _map_open or _workbench_open or _storage_panel_open
-	close_workbench(false)
-	_close_expedition_map(false)
-	_close_player_menu(false)
-	_close_storage_panel(false)
+# 校验当前是否允许接受新的探索遭遇（终局、结果、战斗、模态与切场门闩全集）。
+func _can_accept_encounter_now() -> bool:
+	return (
+		is_inside_tree() and owner != null and get_tree().current_scene == owner
+		and _deck_initialized and _expedition_player_data != null
+		and _terminal_state == TerminalState.ACTIVE
+		and not _result_pending and not _is_starting_battle and not _encounter_accepted
+		and not _map_open and not _player_menu_open and not _workbench_open and not _storage_panel_open
+		and not GameManager.is_scene_transition_pending()
+		and is_instance_valid(battle_manager)
+		and not battle_manager.is_battle_active and not battle_manager.is_starting_battle()
+	)
+
+
+# 接收 World 的具体敌人实例遭遇请求；任何失败路径释放匹配的 pending，不遗留卡死状态。
+func _on_world_encounter_requested(request: MapContracts.EncounterRequest) -> void:
+	if not is_instance_valid(world_manager) or not world_manager.is_encounter_pending(request):
+		return
 	if _terminal_state != TerminalState.ACTIVE:
-		_reject_encounter(room_data, "远征正在撤离或已进入死亡终局。")
+		_reject_encounter(request, "远征正在撤离或已进入死亡终局。")
 		return
 	if _result_pending:
-		_reject_encounter(room_data, "战斗结果尚未确认。")
+		_reject_encounter(request, "战斗结果尚未确认。")
 		return
-	if _is_starting_battle:
-		push_warning("ExpeditionManager: 已有 Battle 启动正在处理，拒绝重入调用。")
+	if _is_starting_battle or _encounter_accepted:
+		_reject_encounter(request, "已有遭遇请求或战斗正在处理，拒绝重入。")
 		return
-	if battle_manager.is_battle_active:
-		_reject_encounter(room_data, "Battle 已处于激活状态。")
+	if not _can_accept_encounter_now():
+		_reject_encounter(request, "当前存在菜单、切场或战斗门闩，不接受遭遇。")
 		return
-	if not _is_encounter_context_valid(room_data, enemy_id):
-		_reject_encounter(room_data, "遭遇上下文已失效。", interrupted_viewer)
-		return
-	if not _deck_initialized:
-		_reject_encounter(room_data, "尚未初始化远征玩家数据；请通过 GameManager.start_expedition() 启动。", interrupted_viewer)
+	if not _is_encounter_context_valid(request):
+		_reject_encounter(request, "遭遇上下文已失效。")
 		return
 
 	_is_starting_battle = true
 	var player_data := _create_player_data()
 	var player_deck := get_player_deck()
 	if not _are_battle_inputs_valid(player_data, player_deck):
-		_reject_encounter(room_data, "未生成有效的玩家属性或远征牌组输入。", interrupted_viewer)
+		_reject_encounter(request, "未生成有效的玩家属性或远征牌组输入。")
 		return
-	if not _is_encounter_context_valid(room_data, enemy_id):
-		_reject_encounter(room_data, "构造 Battle 输入后遭遇上下文已失效。", interrupted_viewer)
+	if not _is_encounter_context_valid(request):
+		_reject_encounter(request, "构造 Battle 输入后遭遇上下文已失效。")
 		return
 
-	# 与 EntityManager 使用同一敌人索引，启动前截取数值而非保留房间引用。
+	# 模板 ID 来自绑定实例并通过校验，启动前截取奖励快照。
+	var enemy_id := request.enemy_id
 	var enemy_data := AllEnemyData.get_enemy(enemy_id)
 	var reward := enemy_data.soul_reward if enemy_data != null else -1
 	_clear_encounter_state()
 	if not battle_manager.start_battle(player_deck, player_data, enemy_id):
-		_reject_encounter(room_data, "BattleManager 拒绝或未完成启动。", interrupted_viewer)
+		_reject_encounter(request, "BattleManager 拒绝或未完成启动。")
 		return
 
 	_is_starting_battle = false
-	if not world_manager.resolve_encounter_request(room_data, true):
+	if not world_manager.resolve_encounter_request(request, true):
+		# World 内部已发射准备失败通知清理；此处为幂等兜底保护。
+		if is_instance_valid(battle_manager) and battle_manager.is_battle_active and not battle_manager.is_presentation_ready():
+			battle_manager.abort_pending_battle()
 		_clear_encounter_state()
-		push_error("ExpeditionManager: Battle 已启动，但原 encounter request 接受失败。")
+		push_error("[ExpeditionManager] Battle 已启动，但原 encounter request 接受失败。")
 		return
 	_encounter_accepted = true
+	_accepted_encounter_request = request
 	# 遭遇被 World 接受后再绑定本场消耗品桥；桥只引用远征 RefCounted 模型。
 	if _expedition_player_data != null:
 		battle_manager.set_battle_consumable_bridge(
@@ -1221,27 +1349,31 @@ func _on_world_encounter_requested(room_data: RoomData, enemy_id: int) -> void:
 		_encounter_soul_reward = reward
 		_encounter_reward_active = true
 	print(
-		"[ExpeditionManager] Battle 启动交接完成：房间 %s，敌人 ID %d。"
-		% [room_data.room_position, enemy_id]
+		"[ExpeditionManager] 实例遭遇交接完成：逻辑房 %d，实例 %d，模板 %d。"
+		% [request.room_id, request.enemy_instance_id, enemy_id]
 	)
 
 
-# 校验请求仍指向 World 当前持有的原房间与敌人。
-func _is_encounter_context_valid(room_data: RoomData, enemy_id: int) -> bool:
-	if room_data == null or not room_data.has_enemies:
-		return false
-	if not world_manager.is_encounter_pending(room_data):
-		return false
-	if room_data.enemy_id != enemy_id:
-		return false
-	if world_manager.current_state != WorldManager.WorldState.EXPLORE:
-		return false
-	var current_room: RoomData = world_manager.mapdata.get("rooms", {}).get(
-		world_manager.current_room_coords
+# 校验请求仍指向 World 当前持有的唯一 pending 请求与有效同房敌人实例。
+func _is_encounter_context_valid(request: MapContracts.EncounterRequest) -> bool:
+	return (
+		request != null and request.is_valid()
+		and is_instance_valid(world_manager)
+		and world_manager.is_encounter_pending(request)
+		and world_manager.current_state == WorldManager.WorldState.EXPLORE
+		and world_manager.is_encounter_request_valid(request)
+		and world_manager.has_valid_encounter_approach(request)
 	)
-	if current_room != room_data:
-		return false
-	return world_manager.has_valid_encounter_approach(room_data, enemy_id)
+
+
+# World 在未开放战斗的准备阶段失败时先发出本通知：中止未开放 Battle 并清理消耗品桥与遭遇门闩。
+func _on_encounter_preparation_failed(request: MapContracts.EncounterRequest) -> void:
+	if request != null and _accepted_encounter_request != null and request.request_id != _accepted_encounter_request.request_id:
+		return
+	_is_starting_battle = false
+	if is_instance_valid(battle_manager) and battle_manager.is_battle_active and not battle_manager.is_presentation_ready():
+		battle_manager.abort_pending_battle()
+	_clear_encounter_state()
 
 
 # 玩家属性是必需输入；缺失卡牌模板由 Battle 转换时跳过。
@@ -1337,6 +1469,7 @@ func settle_active_encounter_reward() -> bool:
 
 # 初始化失败、场景清理或新战斗启动时失效旧上下文。
 func _clear_encounter_state() -> void:
+	_accepted_encounter_request = null
 	_encounter_accepted = false
 	_encounter_reward_active = false
 	_encounter_soul_reward = 0
@@ -1350,6 +1483,20 @@ func _on_enemy_attack_started(source_id: String, execution_id: int, effect_id: i
 	var completion := _on_presentation_effect_completed.bind(execution_id, effect_id)
 	if not world_manager.show_enemy_attack_feedback(source_id, completion):
 		_on_presentation_effect_completed(execution_id, effect_id)
+
+
+# 只在本次推进内还有敌方行动时要求完整收剑。
+func _on_player_attack_started(execution_id: int, effect_id: int, wait_recovery: bool) -> void:
+	var completion := _on_presentation_effect_completed.bind(execution_id, effect_id)
+	if not world_manager.show_player_attack_feedback(execution_id, wait_recovery, completion):
+		completion.call()
+
+
+# 无敌仍有模型受击，不触发扣血或奖励。
+func _on_enemy_hit_blocked(target_id: String, execution_id: int, effect_id: int) -> void:
+	var completion := _on_presentation_effect_completed.bind(execution_id, effect_id)
+	if not world_manager.show_enemy_hit_feedback(target_id, completion):
+		completion.call()
 
 
 # 只将实际生命损失映射为对应阵营的表现请求。
@@ -1404,15 +1551,18 @@ func _on_restart_requested() -> void:
 	death_confirmed.emit()
 
 
-# 释放失败请求并恢复启动门闩，使 World 可以安全重试。
-func _reject_encounter(room_data: RoomData, reason: String, interrupted_viewer: bool = false) -> void:
+# 释放失败请求并恢复启动门闩与桥清理，使 World 可以在出圈重入后安全再试。
+func _reject_encounter(request: MapContracts.EncounterRequest, reason: String, interrupted_viewer: bool = false) -> void:
 	_is_starting_battle = false
 	push_warning("ExpeditionManager: %s" % reason)
-	if not world_manager.is_encounter_pending(room_data):
+	if not is_instance_valid(world_manager):
 		return
-	if not world_manager.resolve_encounter_request(room_data, false):
+	if not world_manager.is_encounter_pending(request):
+		return
+	if not world_manager.resolve_encounter_request(request, false):
 		push_error("ExpeditionManager: 无法释放对应的 encounter request。")
 		return
-	# 遭遇失败后由 World 重新进入有效探索，不能遗留已关闭窗口的控制锁。
+	_clear_encounter_state()
+	# 仅在确实关闭过模态的防御场景恢复探索，不覆盖仍打开菜单的控制锁。
 	if interrupted_viewer and _terminal_state == TerminalState.ACTIVE and not _result_pending and not battle_manager.is_battle_active and world_manager.current_state == WorldManager.WorldState.EXPLORE:
 		world_manager.enter_explore_mode()

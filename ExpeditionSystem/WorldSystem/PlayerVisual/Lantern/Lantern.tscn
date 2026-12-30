@@ -92,7 +92,7 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.076, 0)
 material_override = SubResource("StandardMaterial3D_flame_halo")
 mesh = SubResource("SphereMesh_flame_halo")
 
-[node name="LanternLight" type="OmniLight3D" parent="." unique_id=1590428343]
+[node name="LanternLight" type="OmniLight3D" parent="." unique_id=1590428343 groups=["tuner_lantern"]]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.15, -0.16, 0)
 light_cull_mask = 4294964223
 light_color = Color(1, 0.768627, 0.486275, 1)

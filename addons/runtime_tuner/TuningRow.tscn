@@ -1,0 +1,32 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://addons/runtime_tuner/TuningRow.gd" id="1"]
+
+[node name="Row" type="VBoxContainer"]
+theme_override_constants/separation = 2
+script = ExtResource("1")
+
+[node name="Header" type="HBoxContainer" parent="."]
+layout_mode = 2
+
+[node name="Caption" type="Label" parent="Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="Number" type="SpinBox" parent="Header"]
+custom_minimum_size = Vector2(112, 38)
+layout_mode = 2
+alignment = 2
+
+[node name="Switch" type="CheckButton" parent="Header"]
+layout_mode = 2
+
+[node name="Color" type="ColorPickerButton" parent="Header"]
+custom_minimum_size = Vector2(112, 36)
+layout_mode = 2
+edit_alpha = false
+
+[node name="Slider" type="HSlider" parent="."]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 27)
+scrollable = false

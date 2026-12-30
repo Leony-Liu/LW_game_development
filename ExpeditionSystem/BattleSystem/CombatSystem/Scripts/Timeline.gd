@@ -22,8 +22,26 @@ var current_time: int = 0
 var action_line: Array[CombatAction] = []
 # 是否处于推进与结算状态
 var is_advancing: bool = false
+var _advance_target: int = 0
 var _pending_action: CombatAction = null
 var _advancement_cancelled: bool = false
+
+
+# 仅检查本次推进会执行的队首，未来行动不占用这一轮的等待时间。
+func has_next_action_in_current_advance() -> bool:
+	return is_advancing and not _advancement_cancelled and not action_line.is_empty() and action_line[0].trigger_time <= _advance_target
+
+
+# 玩家行动派发后，判断是否必须播完后摇再交给敌人。
+func has_enemy_action_in_current_advance() -> bool:
+	if not has_next_action_in_current_advance():
+		return false
+	for action in action_line:
+		if action.trigger_time > _advance_target:
+			break
+		if not action.is_player:
+			return true
+	return false
 
 
 #region 接收输入与排期
@@ -81,6 +99,7 @@ func receive_card(runtime_card: RuntimeCard, source_id: String = "player", targe
 func advance_timeline_to(target_time: int) -> void:
 	if is_advancing:
 		return
+	_advance_target = target_time
 	is_advancing = true
 	_advancement_cancelled = false
 

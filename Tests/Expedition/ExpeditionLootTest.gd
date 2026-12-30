@@ -330,17 +330,17 @@ func _wait_expedition_ready(exp, max_physics_frames: int = 900) -> bool:
 	if not ok:
 		return false
 	var world = exp._expedition_manager.world_manager
-	if world.player_room_coords != Vector2.ZERO:
-		world.register_player_entered_room(Vector2.ZERO)
-		await process_frame
-	return world.player_room_coords == Vector2.ZERO and exp._expedition_manager._can_begin_terminal_operation()
+	if world.get_player_room() != world.get_initial_room():
+		await physics_frame
+	var current_room = world.get_player_room()
+	return current_room != null and current_room == world.get_initial_room() and exp._expedition_manager._can_begin_terminal_operation()
 
 
 # 当前初始房 RoomData。
 func _initial_room(em):
 	if not is_instance_valid(em) or em.world_manager == null:
 		return null
-	return em.world_manager.mapdata.get("rooms", {}).get(em.world_manager.initial_room_coords)
+	return em.world_manager.get_initial_room()
 
 
 # 初始房中的真实 LootPickup 子节点。
@@ -2451,37 +2451,48 @@ func _find_enemy_room(exclude_positions: Array) -> RoomData:
 	if not is_instance_valid(_exp_manager) or _exp_manager.world_manager == null:
 		return null
 	var enemy_db = root.get_node("AllEnemyData")
-	var rooms: Dictionary = _exp_manager.world_manager.mapdata.get("rooms", {})
-	for key in rooms:
-		var room: RoomData = rooms[key]
-		if room == null or not room.has_enemies or room.enemy_id <= 0 or room.room_position == Vector2.ZERO:
+	var rooms: Array = _exp_manager.world_manager.get_logical_rooms()
+	for room_value in rooms:
+		var room: RoomData = room_value
+		if room == null or room.room_type == RoomData.RoomType.INITIAL or room.get_alive_enemy_count() <= 0:
 			continue
 		if exclude_positions.has(room.room_position):
 			continue
-		if enemy_db.get_enemy(room.enemy_id) != null:
-			return room
+		for instance in room.get_alive_enemy_instances():
+			if instance.enemy_id > 0 and enemy_db.get_enemy(instance.enemy_id) != null:
+				return room
 	return null
 
 
-# 触发真实遭遇上报，核对 PREPARING_BATTLE 拒绝后等待进入真实 BATTLE。
+# 将玩家放入目标房存活敌人同格的触发距离内，由真实距离自动遇敌进入 BATTLE 并核对准备期门闩。
 func _enter_real_battle(room: RoomData) -> bool:
 	var em = _exp_manager
 	var world = em.world_manager
 	if em._player_menu_open:
 		em._close_player_menu(true)
 		await process_frame
-	var target: Node3D = world.room_set.get_encounter_approach_target(room)
+	var chosen_instance = null
+	for inst in room.get_alive_enemy_instances():
+		if inst.enemy_id > 0 and root.get_node("AllEnemyData").get_enemy(inst.enemy_id) != null:
+			chosen_instance = inst
+			break
+	if chosen_instance == null:
+		_check(false, "目标房间存在可战斗的存活敌人实例")
+		return false
 	var player: CharacterBody3D = world.player_visual.player
-	if target != null:
-		var tp := target.global_position
-		player.global_position = Vector3(tp.x + 1.0, player.global_position.y, tp.z)
-	player.velocity = Vector3.ZERO
-	world.current_room_coords = room.room_position
-	for i in 2:
-		await physics_frame
-	world.current_room_coords = room.room_position
-	if not world.report_encounter(room):
-		_check(false, "真实 report_encounter 上报被接受")
+	var offsets: Array[Vector2] = [Vector2(2.5, 0.0), Vector2(-2.5, 0.0), Vector2(0.0, 2.5), Vector2(0.0, -2.5)]
+	var triggered := false
+	for off in offsets:
+		var center_xz := Vector2(float(chosen_instance.cell.x) * 15.2, float(chosen_instance.cell.y) * 15.2)
+		player.global_position = Vector3(center_xz.x + off.x, player.global_position.y, center_xz.y + off.y)
+		player.velocity = Vector3.ZERO
+		for i in 2:
+			await physics_frame
+		if world.current_state == _world_preparing or world.current_state == _world_battle:
+			triggered = true
+			break
+	_check(triggered, "同房近敌由真实距离判定自动触发 PREPARING/BATTLE")
+	if not triggered:
 		return false
 	if world.current_state == _world_preparing:
 		_check_exp_ops_blocked("战斗准备 PREPARING_BATTLE")
@@ -2569,14 +2580,12 @@ func _reset_player_to_initial_room() -> void:
 	if not is_instance_valid(_exp_manager) or _exp_manager.world_manager == null:
 		return
 	var world = _exp_manager.world_manager
-	world.current_room_coords = Vector2.ZERO
 	var player: CharacterBody3D = world.player_visual.player
 	player.global_position = Vector3(0.0, player.global_position.y, 2.2)
 	player.velocity = Vector3.ZERO
 	for i in 12:
 		await physics_frame
 	player.velocity = Vector3.ZERO
-	world.current_room_coords = Vector2.ZERO
 	world.update_interaction_targets(_exp_manager._can_begin_terminal_operation())
 	await process_frame
 	await process_frame
@@ -2885,6 +2894,27 @@ func _scenario_battle_consumable_direct() -> bool:
 	# 出牌推进冷却：出牌提交瞬间与推进全过程窗口关闭，完成后冷却按逻辑时间减少。
 	var play_ctx := _spawn_direct_battle([MEDIUM_C, SMALL_C, &"", &""], 20.0, {}, 1001, [1004, 1004, 1004, 1004, 1004])
 	var pbm = play_ctx["bm"]
+	# 直接战斗也接入真实双帧组件，观察命中放行与下一张打断。
+	var visual: PlayerVisualManager = load("res://ExpeditionSystem/WorldSystem/PlayerVisual/PlayerVisual.tscn").instantiate()
+	visual.use_hand_overlay = true
+	root.add_child(visual)
+	visual.change_mode("battle")
+	var feedback = visual.get_node("PlayerAttackFeedback")
+	var impacts: Array[int] = []
+	var blocked: Array[String] = []
+	feedback.impact_reached.connect(func(id: int) -> void: impacts.append(id))
+	pbm.enemy_hit_blocked.connect(func(target: String, id: int, effect: int) -> void:
+		blocked.append(target)
+		if effect > 0:
+			pbm.notify_visual_completed(id, effect))
+	pbm.player_card_committed.connect(visual.cancel_attack_feedback)
+	pbm.player_attack_started.connect(func(id: int, effect: int, wait: bool) -> void:
+		var done: Callable = pbm.notify_visual_completed.bind(id, effect)
+		if not visual.show_attack_feedback(id, wait, done):
+			done.call())
+	var flags: Dictionary[String, bool] = {"enemy_invincible": true, "stamina": true}
+	var enemy_hp: float = pbm.entity_manager.enemy_entity.attribute_set.get_value("hp")
+	_check(pbm.set_debug_modifiers(flags) and pbm.set_debug_action_delay(0.85) and not pbm.set_debug_action_delay(-1.0), "双帧测试启用敌人无敌、拒绝越界间隔")
 	pbm.timeline.action_line.clear()
 	pbm.request_battle_consumable_use(_battle_use_req(0))
 	var p_cd_end: int = pbm._cooldown_ready_at[&"healing"]
@@ -2901,9 +2931,47 @@ func _scenario_battle_consumable_direct() -> bool:
 		and pbm.timeline.current_time == t_play0 + rc_time_cost
 		and pbm.get_battle_cooldown_remaining(&"healing") == maxi(0, p_cd_end - pbm.timeline.current_time)
 		and pbm.card_manager.discard_pile.size() == 1 and pbm.card_manager.hand_pile.size() == 4,
-		"D3 出牌提交即拒绝用药，推进与 0.5s 表现间隔全程锁闭，完成后冷却按逻辑时间减少且仅 1 张牌入弃牌堆"
+		"D3 出牌提交即拒绝用药，核心命中前锁闭，完成后冷却按逻辑时间减少且仅 1 张牌入弃牌堆"
 	)
-	_free_direct_battle(play_ctx)
+	_check(impacts.size() == 1 and feedback.is_processing() and feedback._elapsed < 0.15 and blocked.size() == 1, "无敌命中一次，放行时仍处于后摇且未等动作间隔")
+	var second = pbm.card_manager.hand_pile.back()
+	_check(_click_runtime_card(pbm, second, MOUSE_BUTTON_LEFT) and pbm.is_battle_input_locked(), "后摇中第二次真实点击被受理")
+	await _await_battle_idle(pbm)
+	_check(impacts.size() == 2 and blocked.size() == 2 and pbm.card_manager.discard_pile.size() == 2 and pbm.timeline.current_time == t_play0 + 2 * rc_time_cost and is_equal_approx(pbm.entity_manager.enemy_entity.attribute_set.get_value("hp"), enemy_hp), "连续两次快砍无重复扣血、出牌或推进")
+	_check(await _wait_until(func() -> bool: return not feedback.is_processing(), 120, true) and feedback.pivot.position == Vector3.ZERO, "完整后摇结束镜头归零")
+	# 预先安排一名敌人，验证优先级零的牌先打，收剑后才进入可调间隔。
+	var counter := CombatAction.new()
+	counter.action_type = "attack"
+	counter.source_id = pbm.entity_manager.enemy_entity.entity_id
+	counter.target_id = "player"
+	counter.is_player = false
+	counter.trigger_time = pbm.timeline.current_time + 1
+	counter.add_attribute_impact("hp", -14.0)  # 穿过夹具的 12 点护盾。
+	var prior_hp := _combat_hp(pbm)
+	var quick = pbm.card_manager.hand_pile[0]
+	quick.card_data["priority"] = 0
+	_check(pbm.timeline.add_action(counter) and quick.get_priority() == 0, "装配玩家先手与敌人反击")
+	_click_runtime_card(pbm, quick, MOUSE_BUTTON_LEFT)
+	var waiting := await _wait_until(func() -> bool: return pbm._transition_wait_execution_id != 0, 120, true)
+	_check(waiting and not feedback.is_processing() and impacts.size() == 3 and _combat_hp(pbm) == prior_hp and pbm.is_battle_input_locked(), "完整收剑后仍锁定，反击未提前结算")
+	paused = true
+	pbm.set_debug_action_delay(0.0)
+	await process_frame
+	await process_frame
+	_check(_combat_hp(pbm) == prior_hp, "暂停调整间隔不会提前派发敌方攻击")
+	paused = false
+	_check(await _wait_until(func() -> bool: return not pbm.timeline.is_advancing, 10, true) and _combat_hp(pbm) == prior_hp - 2.0, "缩短当前间隔为零后立即完成敌人反击")
+	pbm.timeline.action_line.clear()
+	flags.enemy_invincible = false
+	pbm.set_debug_modifiers(flags)
+	pbm.set_debug_action_delay(0.0)
+	_click_runtime_card(pbm, pbm.card_manager.hand_pile[0], MOUSE_BUTTON_LEFT)
+	await _await_battle_idle(pbm)
+	_check(pbm.entity_manager.enemy_entity.attribute_set.get_value("hp") < enemy_hp, "关闭敌人无敌后恢复实际伤害")
+	visual.change_mode("explore")
+	_check(not feedback.is_processing() and feedback.pivot.position == Vector3.ZERO, "离开战斗清理后摇")
+	visual.queue_free()
+	await _free_direct_battle(play_ctx)
 
 	# D4：敌人连续/同刻行动、0.5s 间隔、无 pending 瞬间、冷却已归零但锁未解均拒绝；解锁后恢复可用。
 	var d4 := _spawn_direct_battle([SMALL_C, SMALL_C, SMALL_C, SMALL_C], 60.0, {}, 1001, [1005, 1005, 1005, 1005, 1005])
@@ -3110,6 +3178,23 @@ func _scenario_battle_consumables_e2e() -> bool:
 	_check(room1 != null and await _enter_real_battle(room1), "05B-2 第一场真实战斗进入 BATTLE")
 	if not is_instance_valid(bm) or not bm.is_battle_active:
 		return false
+	# 使用真实远征面板验证开关互斥、实时调节及清空，不影响后续场景。
+	var tuner = _exp_manager.runtime_tuner
+	tuner._set_panel_open(true)
+	tuner._category.current_tab = 2
+	tuner._player.current_tab = 2
+	tuner._switches.lethal.button_pressed = true
+	tuner._switches.enemy_invincible.button_pressed = true
+	tuner._delay_row.get_node("Slider").value = 0.25
+	_check(is_equal_approx(bm.action_transition_delay, 0.25), "动作间隔滑块更新到 0.25 秒")
+	tuner._delay_row.get_node("Header/Number").value = 0.23
+	_check(_exp_manager._debug_flags.enemy_invincible and not _exp_manager._debug_flags.lethal and is_equal_approx(bm.action_transition_delay, 0.23), "战斗面板敌人无敌覆盖秒杀，数字输入实时生效")
+	tuner._switches.lethal.button_pressed = true
+	_check(not _exp_manager._debug_flags.enemy_invincible and _exp_manager._debug_flags.lethal, "秒杀反向覆盖敌人无敌")
+	tuner._clear.pressed.emit()
+	tuner._delay_reset.pressed.emit()
+	tuner._set_panel_open(false)
+	_check(not _exp_manager._debug_flags.values().has(true) and is_equal_approx(bm.action_transition_delay, 0.5), "一键清空战斗开关并恢复默认间隔")
 	_check(bar.is_visible_in_tree() and hud.is_visible_in_tree() and bm.battle_ui.visible, "BATTLE 中战斗快捷栏随战斗 HUD 正确显示")
 	var key_labels_ok := true
 	var placeholder_ok := true

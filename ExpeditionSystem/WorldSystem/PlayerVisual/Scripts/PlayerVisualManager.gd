@@ -27,6 +27,12 @@ signal encounter_approach_finished(transition_id: int, succeeded: bool)
 @export_range(1.0, 30.0, 0.5) var approach_max_duration: float = 8.0
 
 var current_mode: String = "explore"
+@export var use_hand_overlay := false
+const HandOverlay = preload("res://ExpeditionSystem/WorldSystem/PlayerVisual/Scripts/FirstPersonHands.gd")
+const AttackFeedback = preload("res://ExpeditionSystem/WorldSystem/PlayerVisual/Scripts/PlayerAttackFeedback.gd")
+@onready var _attack := get_node_or_null("PlayerAttackFeedback") as AttackFeedback
+var _hands: HandOverlay
+var _last_view := Vector2.ZERO
 var _active_approach_id: int = -1
 var _exploration_input_suspended := false
 
@@ -56,11 +62,22 @@ func is_exploration_input_suspended() -> bool:
 func _process(_delta: float) -> void:
 	if is_instance_valid(head) and is_instance_valid(lantern_controller):
 		lantern_controller.set_head_pitch(head.rotation.x)
+		if _hands:
+			var view := Vector2(player.rotation.y, head.rotation.x)
+			_hands.update_view(angle_difference(_last_view.x, view.x), view.y - _last_view.y)
+			_last_view = view
+			var state := lantern_controller.get_light_visual_state()
+			_hands.set_lantern_state(state.lit, state.intensity)
 
 # 初始化运动中继并进入探索表现模式。
 func _ready() -> void:
 	if not _validate_required_dependencies():
 		return
+	if use_hand_overlay:
+		_hands = get_node_or_null("FirstPersonHands")
+		if not _hands or not _hands.setup(lantern_controller):
+			_hands = null
+			push_warning("[PlayerVisualManager] 二维前景不可用，沿用三维提灯")
 	# 监听 Player 的运动信号
 	player.movement_state_changed.connect(_on_player_movement_changed)
 	if not player.cinematic_approach_finished.is_connected(
@@ -126,9 +143,32 @@ func change_mode(mode: String) -> bool:
 			push_error("PlayerVisualManager: 未知控制模式 '%s'。" % mode)
 			return false
 
+	if next_mode != "battle":
+		cancel_attack_feedback()
 	current_mode = next_mode
+	if _hands:
+		_hands.set_mode(current_mode)
 	_exploration_input_suspended = false
 	return true
+
+
+# 转发攻击动作，缺少可选表现时由调用方立即完成。
+func show_attack_feedback(execution_id: int, wait_recovery: bool, completion: Callable) -> bool:
+	if current_mode != "battle" or not is_instance_valid(_attack) or not _hands:
+		return false
+	return _attack.play_attack(execution_id, wait_recovery, completion)
+
+
+# 快速连打只收回姿势，不截断仍在衰减的命中声。
+func interrupt_attack_recovery() -> void:
+	if is_instance_valid(_attack):
+		_attack.interrupt_recovery()
+
+
+# 离开战斗时复位攻击镜头并停声。
+func cancel_attack_feedback() -> void:
+	if is_instance_valid(_attack):
+		_attack.cancel_feedback()
 
 
 # 战斗事件只调用表现接口，不修改玩家运动或属性。
@@ -172,7 +212,7 @@ func can_start_encounter_approach(target: Node3D) -> bool:
 
 
 # 用真实玩家与当前第一人称相机启动一次带身份的自动接近。
-func start_encounter_approach(target: Node3D, transition_id: int) -> bool:
+func start_encounter_approach(target: Node3D, transition_id: int, allow_movement: bool = true) -> bool:
 	if current_mode != "preparing_battle":
 		return false
 	if not can_start_encounter_approach(target) or not player_camera.current:
@@ -185,7 +225,8 @@ func start_encounter_approach(target: Node3D, transition_id: int) -> bool:
 		approach_stop_distance,
 		approach_turn_speed,
 		approach_settle_time,
-		approach_max_duration
+		approach_max_duration,
+		allow_movement
 	):
 		return false
 	_active_approach_id = transition_id
@@ -227,6 +268,8 @@ func _on_player_movement_changed(delta: float, speed: float, is_on_floor: bool, 
 		bob_mount.apply_bob(delta, speed, is_on_floor, is_sprinting)
 	if is_instance_valid(lantern_controller):
 		lantern_controller.update_movement(delta, speed, is_on_floor, is_sprinting)
+	if _hands:
+		_hands.update_movement(speed, is_on_floor, is_sprinting)
 
 
 # 只中继当前运镜的完成结果，旧身份不会推进 World。

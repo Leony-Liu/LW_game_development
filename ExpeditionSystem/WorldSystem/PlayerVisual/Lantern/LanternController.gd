@@ -112,6 +112,33 @@ func set_lit(enabled: bool) -> bool:
 	return true
 
 
+# 调试时同步闪烁基准与当前目标，不切换点灭状态。
+func set_debug_light_baseline(energy: float, radius: float) -> bool:
+	if not OS.is_debug_build() or not _baseline_captured or not is_instance_valid(lantern_light):
+		return false
+	if not is_finite(energy) or not is_finite(radius) or energy < 0.0 or radius <= 0.0:
+		return false
+	_base_energy = energy
+	_base_range = radius
+	_target_energy = energy
+	_target_range = radius
+	lantern_light.light_energy = energy
+	lantern_light.omni_range = radius
+	return true
+
+
+# 切换模型与局部补光，不干涉相机旁独立的世界光源。
+func set_model_visible(active: bool) -> bool:
+	if not is_instance_valid(motion_pivot):
+		return false
+	motion_pivot.visible = active
+	return true
+
+# 返回只读表现快照，绝对零亮度也隐藏火焰。
+func get_light_visual_state() -> Dictionary:
+	var ratio := lantern_light.light_energy / maxf(_base_energy, 0.0001) if _lit else 0.0
+	return {"lit": _lit, "intensity": ratio}
+
 # 设置有界的反向俯仰目标，由弹簧逐帧追随。
 func set_head_pitch(head_pitch: float) -> void:
 	var max_angle := deg_to_rad(pitch_counter_max_degrees)

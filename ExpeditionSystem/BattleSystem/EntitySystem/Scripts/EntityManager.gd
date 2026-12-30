@@ -9,6 +9,7 @@ signal visual_effect_generated(visual_type: String, data: Dictionary)
 signal enemy_action_generated(action: CombatAction)
 # 某方实体阵亡报告
 signal entity_died(entity: CombatEntity)
+signal enemy_hit_blocked(target_id: String)
 signal health_damage_applied(target_id: String, source_id: String, amount: float)
 
 @export var player_entity: CombatEntity
@@ -16,6 +17,7 @@ signal health_damage_applied(target_id: String, source_id: String, amount: float
 @export var enemy_ai: EnemyAI
 
 var _player_resource_regen_progress: Dictionary = {}
+var _debug_flags: Dictionary[String, bool] = {}
 var has_active_enemy: bool = false
 var has_enemy_actions: bool = false
 
@@ -70,6 +72,8 @@ func initialize(player_data: EntityData, enemy_id: int) -> bool:
 
 	var enemy_res: EnemyData = AllEnemyData.get_enemy(enemy_id)
 	_player_resource_regen_progress.clear()
+	player_entity.attribute_set.clear_attributes()
+	enemy_entity.attribute_set.clear_attributes()
 
 	# 1. 玩家数据装载
 	player_entity.initialize_from_data(player_data)
@@ -103,6 +107,17 @@ func initialize(player_data: EntityData, enemy_id: int) -> bool:
 	return enemy_ai.plan_initial_actions()
 
 
+# 中止尚未开放的战斗时清理敌方实体与 AI 排期状态；保留跨战斗 _debug_flags 与玩家实体。
+func clear_active_encounter() -> void:
+	has_active_enemy = false
+	has_enemy_actions = false
+	if is_instance_valid(enemy_entity) and enemy_entity.attribute_set != null:
+		enemy_entity.attribute_set.clear_attributes()
+		enemy_entity.entity_id = ""
+	if is_instance_valid(enemy_ai):
+		enemy_ai.setup_ai([], "")
+
+
 # 仅在当前敌人仍存活时请求下一次行动，规划结果交给 BattleManager 检查。
 func plan_next_enemy_action(current_timeline_time: int, source_id: String) -> bool:
 	if not has_active_enemy or not has_enemy_actions or enemy_entity == null or enemy_entity.entity_id != source_id:
@@ -117,18 +132,29 @@ func plan_next_enemy_action(current_timeline_time: int, source_id: String) -> bo
 
 #region 资源查询与扣除（供 BattleManager 出牌校验调用）
 
+# 开关跨战斗保留，只复制当前远征下发的值。
+func set_debug_modifiers(flags: Dictionary[String, bool]) -> void:
+	if OS.is_debug_build():
+		_debug_flags = flags.duplicate()
+
+
+# 只放行现有体力与法力支付，不影响其他属性。
+func _is_free_resource(resource_name: String) -> bool:
+	return resource_name in ["stamina", "mana"] and _debug_flags.get(resource_name, false)
+
+
 # 查询玩家资源是否充足（stamina / mana）
 func can_player_afford(cost: int, resource_name: String = "stamina") -> bool:
 	if not player_entity or not player_entity.attribute_set:
 		return false
 	var res_attr = player_entity.attribute_set.get_attribute(resource_name)
 	if res_attr:
-		return res_attr.get_value() >= cost
+		return _is_free_resource(resource_name) or res_attr.get_value() >= cost
 	return false
 
 # 扣除玩家资源
 func consume_player_resource(cost: int, resource_name: String = "stamina") -> void:
-	if not player_entity or not player_entity.attribute_set:
+	if not player_entity or not player_entity.attribute_set or _is_free_resource(resource_name):
 		return
 	var res_attr = player_entity.attribute_set.get_attribute(resource_name)
 	if res_attr:
@@ -218,7 +244,7 @@ func get_enemy_entities() -> Array[CombatEntity]:
 
 # 执行到达时间刻度的 CombatAction，根据目标 ID 精准更新属性
 func execute_action(action: CombatAction) -> void:
-	var target_entity = _get_entity_by_id(action.target_id)
+	var target_entity := _get_entity_by_id(action.target_id)
 	if not target_entity:
 		push_warning("EntityManager: 未找到目标实体 ID -> %s" % action.target_id)
 		return
@@ -226,7 +252,19 @@ func execute_action(action: CombatAction) -> void:
 	# 1. 执行对实体属性的直接数值变更（如 HP 扣减、Shield 累加）
 	for impact in action.attribute_impacts:
 		var previous_hp: float = target_entity.attribute_set.get_value("hp") if impact.attribute_name == "hp" else 0.0
-		target_entity.apply_attribute_impact(impact)
+		var applied := impact
+		if impact.attribute_name == "hp" and impact.value < 0.0:
+			if target_entity == player_entity and _debug_flags.get("invincible", false):
+				continue
+			if target_entity == enemy_entity and _debug_flags.get("enemy_invincible", false):
+				if action.is_player and previous_hp > 0.0:
+					enemy_hit_blocked.emit(target_entity.entity_id)
+				continue
+			if action.is_player and target_entity != player_entity and previous_hp > 0.0 and _debug_flags.get("lethal", false):
+				# 用独立冲击穿过护盾，保留原有阵亡、反馈和奖励链。
+				var shield := maxf(0.0, target_entity.attribute_set.get_value("shield"))
+				applied = CombatAction.AttributeImpact.new("hp", -(previous_hp + shield))
+		target_entity.apply_attribute_impact(applied)
 		if impact.attribute_name == "hp":
 			var actual_damage: float = previous_hp - target_entity.attribute_set.get_value("hp")
 			if actual_damage > 0.0:

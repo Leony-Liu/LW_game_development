@@ -101,6 +101,14 @@ func get_current_hp() -> float:
 	return _current_hp
 
 
+# 仅允许调试中的存活玩家设置合法生命，不经由死亡或治疗结算。
+func debug_set_current_hp(value: float) -> bool:
+	if not OS.is_debug_build() or _current_hp <= 0.0 or not is_finite(value) or value <= 0.0 or value > _max_hp:
+		return false
+	_current_hp = value
+	return true
+
+
 # 写入结算后的生命值，死亡记录为零，溢出的恢复量限于远征上限。
 func commit_battle_health(current_hp: float) -> bool:
 	if _max_hp <= 0.0 or not is_finite(current_hp) or current_hp < 0.0:

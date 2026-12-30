@@ -86,7 +86,7 @@ godot_mcp_runtime -> development infrastructure, not gameplay ownership
 
 Task 5C interaction: `WorldManager.update_interaction_targets()` / `get_active_interaction_target()` / `_unhandled_key_input()` query original DoorSet/RoomSet instances; `update_extraction_interaction()` remains a compatibility wrapper. Workbench signal route: CardWorkbenchFacility → BattleRoom.workbench_requested → RoomSet.workbench_requested → WorldManager.workbench_requested → ExpeditionManager._on_workbench_requested → open_workbench(). The selected workbench shows `[F] 使用卡牌工作台` via the shared screen prompt. `DoorSet.configure_interaction_player()` / `Door.configure_interaction_dispatch()` and ExtractionFacility.set_external_interaction_dispatch() remove duplicate input dispatch inside the Expedition. No new global manager or registry.
 
-Task 5B placement: `WorldGenerator.generate()` / `_populate_enemies_and_types()` reserve one non-initial safe room before regular enemy configuration (minimum rooms = boss_count + 2). `WorldManager.init_map()` requires `RoomSet.generate_workbench_facilities(1)` after rooms/doors assemble. `RoomSet.get_eligible_workbench_rooms()` filters authoritative RoomData and registered scene identity; optional RNG and nonreplacement multi-count selection, completed-batch guard. `BattleRoom.tscn/WorkbenchFacilityMount` (central floor-top marker) + `BattleRoom.place_workbench_facility()` / `get_workbench_facility()` own the original facility scene. Placement does not handle input or prompts.
+Task 5B placement (M01 updated): `WorldGenerator.generate()` / `_plan_random_enemies()` assigns per-cell enemies while protecting initial, workbench and reserved single-cell slots. `WorldManager.init_map()` validates data via `WorldGenerator.validate_map_data()` before assembly and requires `RoomSet.generate_workbench_facilities(1, workbench_rng)` to place exactly 1 workbench (local RNG seeded from `map_seed ^ 0x5bd1e995`). `RoomSet.get_eligible_workbench_rooms()` and `BattleRoom.can_host_workbench()` only allow single-cell `NORMAL` rooms with `get_configured_enemy_count() == 0` and registered scene identity; optional RNG and nonreplacement multi-count selection, completed-batch guard. `BattleRoom.tscn/WorkbenchFacilityMount` (anchor cell floor-top marker) + `BattleRoom.place_workbench_facility()` / `get_workbench_facility()` own the original facility scene. Placement does not handle input or prompts.
 
 Task 5A workbench facility: `ExpeditionSystem/WorldSystem/RoomSystem/Prefab/CardWorkbenchFacility.tscn` and `RoomSystem/Scripts/CardWorkbenchFacility.gd`. Independent Node3D, nonblocking primitive table, player-layer Area sphere radius 1.5 (layer 0/mask 1). Endpoint: configure_interaction(player, enabled), is_player_in_range(player), request_interaction() → interaction_requested. Disabled by default; no F listener, room placement, UI creation or save.
 
@@ -114,15 +114,17 @@ Task 2 enemy Soul rewards: `Scripts/Resource/Enemy/R_EnemyData.gd` exports `soul
 | Independent expedition weapon / deep copy | `Scripts/RefCounted/ExpeditionPlayerData.gd` | `Scripts/RefCounted/WeaponInstance.gd`, `Scripts/RefCounted/CardContainer.gd`, `Scripts/RefCounted/CardInstance.gd`, `ExpeditionSystem/Scripts/ExpeditionManager.gd` | initialize_from_weapon / clone / clear; separate weapon, containers and cards; preserve UID/order/capacity/modifiers and static template references; no save or settlement |
 | Persistent player / battle input | `PlayerLoadoutSystem/player_loadout_system.gd` | `Scripts/RefCounted/WeaponInstance.gd`, `Scripts/RefCounted/CardContainer.gd`, `PlayerLoadoutSystem/player_profile_save_module.gd`, `ExpeditionSystem/Scripts/ExpeditionManager.gd` | WeaponInstance owns ordered combat/reserve containers; only combat goes to Battle; ExpeditionManager Inspector supplies current combat attributes |
 | Initial weapon, warehouse limit and starter consumables / authored starting references | `Scripts/NewGame.tres`, `Scripts/Resource/NewGameConfig.gd` | `Scripts/GameManager.gd`, `PlayerLoadoutSystem/player_loadout_manager.gd`, `Scripts/WeaponData/Weapons/testweapon.tres` | initial_weapon_id 3001, initial_warehouse_limit_grams 10000 and initial_warehouse_consumables {core:consumable/small_syringe: 2} (dev test); used only when creating a new profile (limit also for v1 fill), never reset saved capacity or re-grant gift on load/migration |
-| Map generation | `ExpeditionSystem/WorldSystem/Scripts/WorldGenerator.gd` | `Scripts/MapBlueprint.gd`, `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/Resource/RoomData.gd`, `Scripts/EnemyData/AllEnemyData.gd` | `generate()` returns `rooms` and `doors` dictionaries |
-| Discovery map / physical room occupancy | `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/BattleRoom.gd`, `ExpeditionSystem/WorldSystem/Scripts/WorldManager.gd` | `BattleRoom.tscn/RoomEntryArea`, `RoomSet.gd`, `ExpeditionSystem/Scripts/ExpeditionManager.gd`, `ExpeditionSystem/UISystem/ExpeditionMap.tscn`, `ExpeditionSystem/UISystem/Scripts/ExpeditionMap.gd` | Actual player binding and origin-inside check → register_player_entered_room → discovered-only snapshot; player_room_coords is separate from the door/encounter target current_room_coords |
-| World state / current room / encounter pre-flow | `ExpeditionSystem/WorldSystem/Scripts/WorldManager.gd` | `ExpeditionSystem/ExpeditionSystem.tscn`, `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/Resource/RoomData.gd`, `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/DoorSet.gd` | `WorldManager.mapdata` is the current runtime map container |
-| Room data / encounter state | `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/Resource/RoomData.gd` | `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/BattleRoom.gd`, `ExpeditionSystem/WorldSystem/Scripts/WorldManager.gd`, `ExpeditionSystem/WorldSystem/Scripts/WorldGenerator.gd` | Resource fields hold enemy and room state |
-| Room assembly | `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/RoomSet.gd` | `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/BattleRoom.gd`, `ExpeditionSystem/WorldSystem/RoomSystem/BattleRoom.tscn` | Builds room instances from `mapdata` |
-| Door interaction / room transition detection | `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/Door.gd` | `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/DoorSet.gd`, `ExpeditionSystem/WorldSystem/Scripts/WorldManager.gd`, `ExpeditionSystem/WorldSystem/RoomSystem/Prefab/Door.tscn` | Door signals relay upward to `WorldManager` |
+| Map generation | `ExpeditionSystem/WorldSystem/Scripts/WorldGenerator.gd` | `Scripts/MapBlueprint.gd`, `ExpeditionSystem/WorldSystem/Scripts/RoomShapeCatalog.gd`, `ExpeditionSystem/WorldSystem/Scripts/DungeonGrid.gd`, `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/Resource/RoomData.gd`, `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/Resource/EnemyInstanceData.gd`, `ExpeditionSystem/Scripts/WorldMapContracts.gd`, `Scripts/EnemyData/AllEnemyData.gd` | `generate(bp, seed_value=0)` (random M01 double-budget or legacy count) and `generate_from_layout(bp, placements, seed_value=0)` return `{ok, error, seed, rooms: Dictionary[int, RoomData], doors: Dictionary, ...}`; `doors` values are `DoorLinkData`; failures return `ok=false` with empty `rooms`/`doors` and `push_error`; `validate_map_data(mapdata, blueprint=null, check_budgets=true) -> String` checks overlaps, budgets, connectivity, edge consistency and door legality |
+| Discovery map / physical room occupancy | `ExpeditionSystem/WorldSystem/Scripts/WorldManager.gd` | `ExpeditionSystem/WorldSystem/Scripts/DungeonGrid.gd`, `RoomSet.gd`, `ExpeditionSystem/Scripts/ExpeditionManager.gd`, `ExpeditionSystem/UISystem/ExpeditionMap.tscn`, `ExpeditionSystem/UISystem/Scripts/ExpeditionMap.gd` | No `RoomEntryArea`: `_update_player_occupancy()` maps real player position via `DungeonGrid.world_to_cell()` and `_room_id_by_cell` (derived cache rebuilt on `init_map`) to `player_room_id`/`player_cell`; `_discovered_room_ids` is the sole discovery truth (marked only on room change into an occupied room). `ExpeditionMap` draws each discovered room's merged outer boundary loops, gold diamond at `initial_cell` and green dot at actual `player_cell`; `RoomEntryArea` removed |
+| World state / current room / encounter pre-flow | `ExpeditionSystem/WorldSystem/Scripts/WorldManager.gd` | `ExpeditionSystem/ExpeditionSystem.tscn`, `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/Resource/RoomData.gd`, `EnemyInstanceData.gd`, `ExpeditionSystem/Scripts/WorldMapContracts.gd`, `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/DoorSet.gd` | `WorldManager.mapdata` is `{ok, error, seed, rooms, doors}`; `WorldManager._physics_process()` updates occupancy, retrigger blocks, proximity encounter and overhead warnings. `report_encounter(room_data, enemy_instance_id)` re-checks idle EXPLORE, same logical room, ALIVE instance, XZ distance ≤ `encounter_trigger_radius` (7.5 m) or same-room continuous segment distance + chest LOS, and `_encounter_retrigger_blocked`; emits `encounter_requested(EncounterRequest)`. No door-open encounter trigger; opening doors neither triggers combat nor reveals neighbor rooms |
+| Room data / encounter state | `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/Resource/RoomData.gd`, `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/Resource/EnemyInstanceData.gd` | `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/BattleRoom.gd`, `ExpeditionSystem/WorldSystem/Scripts/WorldManager.gd`, `ExpeditionSystem/WorldSystem/Scripts/WorldGenerator.gd` | `RoomData` holds unique `room_id`, `anchor_cell`, `_occupied_cells`/`_cell_set`, four-direction `EdgeType` (`SOLID_WALL=0`, `DOOR_WALL=1`, `INTERNAL_OPEN=2`), `room_type` and `EnemyInstanceData` list (≤1 per cell); `has_enemies` is a computed getter; `enemy_id`/`connected_doors`/`entry_direction` removed. `EnemyInstanceData` (`instance_id`, `room_id`, `cell`, `enemy_id` template ID, `State {ALIVE, ENGAGED, DEAD}`) mutates only via `RoomData.try_engage_enemy` / `release_enemy_engagement` / `mark_enemy_defeated`; `DEAD` records stay for identity audit within the run but `is_alive()`/views filter them out |
+| Room assembly | `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/RoomSet.gd` | `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/BattleRoom.gd`, `ExpeditionSystem/WorldSystem/RoomSystem/BattleRoom.tscn`, `ExpeditionSystem/WorldSystem/RoomSystem/Prefab/RoomCellStructure.tscn` | One `BattleRoom` (`Room_<room_id>`) per logical room at `Grid.cell_to_world_origin(anchor_cell)`; one `RoomCellStructure` per occupied cell holding floor/ceiling/rubble and wall mounts. `INTERNAL_OPEN` edges mount nothing on either side (no wall, DoorWall, Door or collision); `DOOR_WALL` mounts `DoorWall`; `SOLID_WALL` mounts `Wall`. `RoomSet` indexes by `RoomData` and relays facility signals; `DoorSet` builds `Door` instances from `DoorLinkData` |
+| Door interaction (no encounter trigger) | `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/Door.gd` | `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/DoorSet.gd`, `ExpeditionSystem/WorldSystem/Scripts/WorldManager.gd`, `ExpeditionSystem/WorldSystem/RoomSystem/Prefab/Door.tscn` | F interaction uses WorldManager shared nearest-target dispatch to open `Door` (`open` animation); doors auto-close beyond `auto_close_distance` (2.0 m). `DoorSet.door_opened_relay` is still declared for compatibility, but `WorldManager` no longer connects it for encounters; door opening only opens geometry, never triggers battle or discovery |
 | Exploration movement / camera | `ExpeditionSystem/WorldSystem/PlayerVisual/Scripts/PlayerVisualManager.gd` | `ExpeditionSystem/WorldSystem/PlayerVisual/Scripts/PlayerController.gd`, `ExpeditionSystem/WorldSystem/PlayerVisual/Scripts/HeadController.gd`, `ExpeditionSystem/WorldSystem/PlayerVisual/Scripts/CameraBobMount.gd`, `ExpeditionSystem/WorldSystem/PlayerVisual/Scripts/DebugFreeCamera.gd`, `ExpeditionSystem/WorldSystem/PlayerVisual/PlayerVisual.tscn` | Use the `PlayerVisual/` implementation, not the obsolete standalone debug scene |
+| 远征开发修改器 | `ExpeditionSystem/ExpeditionSystem.tscn/RuntimeTuner` → `addons/runtime_tuner/RuntimeTuner.tscn`、`RuntimeTuner.gd` | 同目录 `TuningRow.tscn`、`TuningRow.gd`、`TuningPreset.gd`、`RenderTuning.gd`；`Arts/Shader/Toon/StylizedToon.gdshader` | 调试构建。玩家页由 `ExpeditionSystem/Scripts/ExpeditionManager.gd` 接收意图，探索生命见 `Scripts/RefCounted/ExpeditionPlayerData.gd`，魂见同目录 `ExpeditionWallet.gd`。战斗开关经 `ExpeditionSystem/BattleSystem/Scripts/BattleManager.gd` 下发到 `ExpeditionSystem/BattleSystem/EntitySystem/Scripts/EntityManager.gd` 的行动结算与支付方法。遇敌调整复用 `TuningRow`，经 `ExpeditionManager` 转交 `ExpeditionSystem/WorldSystem/Scripts/WorldManager.gd` 的 `set_debug_encounter_radii()`、`reset_debug_encounter_radii()`，由 `get_debug_encounter_snapshot()` 回读。浮窗目录内 `ComicPostEffect.gd` 配合 `Arts/Shader/Toon/ComicPost.glsl` 在透明物体绘制后处理描边、色阶和色彩。分组 `tuner_geometry`、`tuner_shaft`、`tuner_lantern` 限定目标，提灯亮度与范围经 `LanternController.set_debug_light_baseline()` 更新 |
+| 远征二维左手试装 | `ExpeditionSystem/WorldSystem/PlayerVisual/FirstPersonHands.tscn`、同目录 `Scripts/FirstPersonHands.gd` | `Arts/FirstPerson/`、`Arts/Shader/Toon/FirstPersonHand.gdshader` | PlayerVisualManager 通过 use_hand_overlay 启用，LanternController 提供闪烁状态，tuner_hands 接入浮窗 |
 | First-person lantern presentation | `ExpeditionSystem/WorldSystem/PlayerVisual/Lantern/Lantern.tscn` | `ExpeditionSystem/WorldSystem/PlayerVisual/Lantern/LanternController.gd`, `ExpeditionSystem/WorldSystem/PlayerVisual/Lantern/oil_lantern_001_production.tscn`, `ExpeditionSystem/WorldSystem/PlayerVisual/Scripts/PlayerVisualManager.gd` | PlayerVisual forwards head pitch and movement; gravity and motion pivots move only the model and its local fill. The world light is at `PlayerCamera/Lantern/LanternLight`, while `set_lit(enabled)` controls lighting |
-| Combat feedback / action completion | `ExpeditionSystem/BattleSystem/Scripts/BattleManager.gd` | `ExpeditionSystem/Scripts/ExpeditionManager.gd`, `ExpeditionSystem/BattleSystem/CombatSystem/Scripts/Timeline.gd`, `ExpeditionSystem/BattleSystem/CardSystem/Scripts/PlayerHandDeck.gd`, `ExpeditionSystem/WorldSystem/Scripts/WorldManager.gd`, `ExpeditionSystem/WorldSystem/RoomSystem/EnemyVisual/EnemyVisual.gd`, `ExpeditionSystem/WorldSystem/PlayerVisual/Scripts/PlayerDamageFeedback.gd` | Battle tracks card exit and combat effect receipts, waits `action_transition_delay` (default 0.5 s: script default and standalone BattleSystem.tscn; ExpeditionSystem.tscn sets 0.5) before releasing Timeline and dispatching a deferred enemy action after fly-card exit; dispatch methods are `_dispatch_action`, `_wait_before_enemy_action`, `_try_finish_action_presentation`, `_wait_for_action_transition_delay` |
+| Combat feedback / action completion | `ExpeditionSystem/BattleSystem/Scripts/BattleManager.gd` | `ExpeditionSystem/Scripts/ExpeditionManager.gd`, `ExpeditionSystem/BattleSystem/CombatSystem/Scripts/Timeline.gd`, `ExpeditionSystem/BattleSystem/CardSystem/Scripts/PlayerHandDeck.gd`, `ExpeditionSystem/WorldSystem/Scripts/WorldManager.gd`, `ExpeditionSystem/WorldSystem/RoomSystem/EnemyVisual/EnemyVisual.gd`, `ExpeditionSystem/WorldSystem/PlayerVisual/Scripts/PlayerDamageFeedback.gd`、`ExpeditionSystem/WorldSystem/PlayerVisual/Scripts/PlayerAttackFeedback.gd` | `_dispatch_action` 派发攻击。`Timeline.has_enemy_action_in_current_advance()` 区分命中放行与完整后摇。用 `_try_finish_action_presentation`、`_wait_transition` 查后续排期和实时动作间隔。右手双帧与特效在 `Arts/FirstPerson/`，攻击镜头在 `PlayerVisual.tscn` 的 `AttackMotionPivot` |
 | Battle lifecycle | `ExpeditionSystem/BattleSystem/Scripts/BattleManager.gd` | `ExpeditionSystem/BattleSystem/BattleSystem.tscn`, `ExpeditionSystem/BattleSystem/EntitySystem/Scripts/EntityManager.gd`, `ExpeditionSystem/BattleSystem/CardSystem/Scripts/CardManager.gd`, `ExpeditionSystem/BattleSystem/CombatSystem/Scripts/Timeline.gd` | `start_battle()` is the public start entry; `battle_ended` is the result signal; `BattleSystem.tscn` `UI` CanvasLayer defaults to `visible = false` and `BattleManager._ready()` applies hidden UI and locked input (`set_presentation_ready` is presentation gate only, returns false while `not _dependencies_ready`; `_ready()` dependency failure calls `_apply_initialization_failure_state()`) |
 | Prototype combat HUD | `ExpeditionSystem/BattleSystem/UI/CombatHUD.tscn` | `ExpeditionSystem/BattleSystem/Scripts/CombatHUD.gd`, `ExpeditionSystem/BattleSystem/Scripts/BattleManager.gd`, `ExpeditionSystem/BattleSystem/BattleSystem.tscn` | Edit hierarchy/style in HUD scene; `BattleManager._refresh_hud()` supplies values to `CombatHUD.display_state()`; HUD has no gameplay-system references |
 | Timeline / logical time | `ExpeditionSystem/BattleSystem/CombatSystem/Scripts/Timeline.gd` | `ExpeditionSystem/BattleSystem/Scripts/BattleManager.gd`, `ExpeditionSystem/Scripts/CombatAction.gd` | Owns `current_time`, `action_line`, and advancement state |
@@ -155,7 +157,7 @@ Task 2 enemy Soul rewards: `Scripts/Resource/Enemy/R_EnemyData.gd` exports `soul
 | 新增/修改基础伤害卡 | `Scripts/Resource/Card/R_carddata.gd`、`Scripts/CardData/Cards/`、`ExpeditionSystem/BattleSystem/CardSystem/Scripts/RuntimeCard.gd` | `Scripts/CardData/AllCardData.gd`；WeaponData 的两个 starting 数组 | 当前 7 模板；testweapon 3001 引用 5 Attack、2 Skill；已有存档不因新增模板补牌 |
 | 新卡牌效果 / Buff | `Scripts/Resource/Card/R_cardeffect.gd`、`Scripts/CardData/CardEffect/E_NextAttackDamage.gd`、`ExpeditionSystem/BattleSystem/CardSystem/Scripts/RuntimeCard.gd` | `ExpeditionSystem/Scripts/CombatAction.gd`、`ExpeditionSystem/BattleSystem/Scripts/BattleManager.gd`、`ExpeditionSystem/BattleSystem/CardSystem/Scripts/CardBuff.gd`；单卡 Buff 再看 CardManager | `create_action()` 调用 `CardEffect.append_to_action()`；`next_attack_buffs` 由 BattleManager 在行动结算时授予、消费及清理；牌面和出牌共用运行时费用与资源类型，Attack 支付 stamina（绿色），Skill / Power 支付 mana（蓝色） |
 | 新增/修改敌人及行动 | `Scripts/EnemyData/EnemyDatas/`、`Scripts/Resource/Enemy/R_EnemyData.gd`、`Scripts/Resource/Enemy/R_EnemyAction.gd` | `Scripts/EnemyData/AllEnemyData.gd`、`ExpeditionSystem/BattleSystem/CombatSystem/Scripts/EnemyAI.gd`、`ExpeditionSystem/BattleSystem/EntitySystem/Scripts/EntityManager.gd` | 行动为敌人 .tres 子资源；attack / 自身 shield 可消费，skill 为空；time_cost > 0、cooldown >= 0，人工检查权重/唯一 action_id |
-| 修改地图参数 / 房间 / 遭遇 | `ExpeditionSystem/WorldSystem/Scripts/test_mapblueprint.tres`、`Scripts/MapBlueprint.gd` | `ExpeditionSystem/WorldSystem/Scripts/WorldGenerator.gd`；房间外观从 `ExpeditionSystem/WorldSystem/RoomSystem/BattleRoom.tscn` 与 `Prefab/`；遭遇从 `ExpeditionSystem/WorldSystem/Scripts/WorldManager.gd` 与 RoomData | 当前单一房间场景，只有 INITIAL/NORMAL、单 enemy_id；Boss 配额需 level 2 模板，现无此模板；设施房不是已存在入口 |
+| 修改地图参数 / 房间 / 遭遇 | `ExpeditionSystem/WorldSystem/Scripts/test_mapblueprint.tres`（标准 M01 参数）、`ExpeditionSystem/WorldSystem/Scripts/debug_small_mapblueprint.tres`（8 房旧参数调试小图）、`Scripts/MapBlueprint.gd` | `ExpeditionSystem/WorldSystem/Scripts/WorldGenerator.gd`、`RoomShapeCatalog.gd`、`DungeonGrid.gd`；房间外观从 `ExpeditionSystem/WorldSystem/RoomSystem/BattleRoom.tscn`、`RoomCellStructure.tscn` 与 `Prefab/`；距离遇敌/预警从 `ExpeditionSystem/WorldSystem/Scripts/WorldManager.gd`、`RoomData.gd` 与 `EnemyInstanceData.gd` | M01 多格房型（尺寸 1..4，共 28 个去重朝向）+ 独立 `room_id` 与按格 `EnemyInstanceData`；只有 INITIAL/NORMAL 类型枚举，设施房不是新枚举而是单格 NORMAL/INITIAL 保障；`room_type_weights` 当前仅允许 `NORMAL`；`boss_count > 0` 需 level 2 模板（现无此模板，`validate_config`/生成明确失败）；保留 `use_legacy_room_count` 兼容旧单格小图配置 |
 | 修改伤害结算 / 排期 / 时间 | `ExpeditionSystem/BattleSystem/EntitySystem/Scripts/CombatEntity.gd`、`ExpeditionSystem/BattleSystem/CombatSystem/Scripts/Timeline.gd` | `ExpeditionSystem/BattleSystem/EntitySystem/Scripts/EntityManager.gd`、`ExpeditionSystem/BattleSystem/Scripts/BattleManager.gd`、`ExpeditionSystem/Scripts/CombatAction.gd` | apply_attribute_impact / execute_action / receive_card / notify_action_finished；先核对 GAME_DESIGN 时机，不用 Tween 改逻辑时间 |
 | 添加/替换战斗反馈 | `ExpeditionSystem/WorldSystem/RoomSystem/EnemyVisual/EnemyVisual.tscn` 与 `EnemyVisual.gd`；玩家反馈为 `ExpeditionSystem/WorldSystem/PlayerVisual/Scripts/PlayerDamageFeedback.gd` 与 `ExpeditionSystem/WorldSystem/PlayerVisual/PlayerVisual.tscn` | 新事件才追 `ExpeditionSystem/Scripts/ExpeditionManager.gd`、WorldManager、BattleManager | 保留 bool 启动结果、完成/取消 Callable 与 execution_id/effect_id；保持 EnemyRoot、碰撞与属性不受表现控制 |
 | 修改 HUD / 卡牌表现 | `ExpeditionSystem/BattleSystem/UI/CombatHUD.tscn`、`ExpeditionSystem/BattleSystem/Scripts/CombatHUD.gd`；单卡从 `ExpeditionSystem/BattleSystem/CardSystem/Card.tscn` | 新快照字段再看 BattleManager._refresh_hud；手牌布局看 `ExpeditionSystem/BattleSystem/CardSystem/Scripts/PlayerHandDeck.gd`；交互/动画看 `ExpeditionSystem/BattleSystem/CardSystem/Scripts/card/` | HUD 只收值；卡牌保留 Visuals、导出控件与离场完成通知；行动预览用 action_instance_id |
@@ -213,7 +215,8 @@ Key entry points:
 - `ExpeditionManager` death return lifecycle: `can_commit_death_return()` / `get_death_return_operation_id()` / `confirm_death_return_committed(operation_id)` / `is_death_return_pending(operation_id)` / `show_death_return_failure(reason)` / `show_death_return_retry(operation_id)` and `death_return_retry_requested(operation_id)` (Manager state `_death_return_committed` set on confirm, reset on new defeat/clear); shared `ExtractionRetryPanel` button routed by `_on_extraction_return_retry_pressed()` to extraction vs death retry signal
 - `ExpeditionManager.request_extraction()` / `extraction_requested(operation_id)` / `reject_extraction()` / `build_extraction_settlement()` / `confirm_extraction_committed()`: locks a single terminal operation, builds box loot + final carried consumables candidate, rejects stale callbacks; see GameManager._on_extraction_requested() for atomic commit and _on_extraction_return_retry_requested() for post-save scene retry
 - `BattleManager.is_starting_battle()`: read-only startup gate for Expedition return validation
-- `ExpeditionManager._on_world_encounter_requested()`
+- `ExpeditionManager._on_world_encounter_requested(request: MapContracts.EncounterRequest)` / `_can_accept_encounter_now()` (menu/map/workbench/storage modal, scene-transition and battle latch gates); rejected via `_reject_encounter(request, ...)` which always resolves/releases matching pending
+- `ExpeditionManager._on_encounter_preparation_failed(request: MapContracts.EncounterRequest)` (connected to `world_manager.encounter_preparation_failed`: calls `battle_manager.abort_pending_battle()` while battle active and not presentation-ready, then `_clear_encounter_state()`)
 - `ExpeditionManager._on_world_state_changed()`
 
 ### World
@@ -224,22 +227,23 @@ Primary:
 
 Data / resources:
 - `Scripts/MapBlueprint.gd`
-- `ExpeditionSystem/WorldSystem/Scripts/test_mapblueprint.tres`
+- `ExpeditionSystem/WorldSystem/Scripts/test_mapblueprint.tres` (standard M01), `debug_small_mapblueprint.tres` (legacy 8-room debug blueprint, `use_legacy_room_count=true`)
+- `ExpeditionSystem/WorldSystem/Scripts/DungeonGrid.gd` (`CELL_SIZE=15.2`, `world_to_cell`/`cell_to_world_xz`/`cell_to_world_origin`/`cell_to_room_local_origin`, direction helpers, `door_world_position`/`door_orientation`)
+- `ExpeditionSystem/WorldSystem/Scripts/RoomShapeCatalog.gd` (1/2/3/4-cell base shapes MONO/DOMINO/I3/L3/I/O/T/L/J/S/Z, deduplicated rotations+reflections -> exact 1/2/6/19 orientations per size; `is_supported_shape()`)
 - `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/Resource/RoomData.gd`
+- `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/Resource/EnemyInstanceData.gd`
+- `ExpeditionSystem/Scripts/WorldMapContracts.gd` (`DoorLinkData`, `EncounterRequest`, `RoomPlacementSpec`, `MapRoomSnapshot`, `ExpeditionMapSnapshot`; pure RefCounted data packets, no node/autoload ownership)
 
 Key entry points:
-- `WorldManager.init_map()`
-- `WorldManager.report_encounter()` / `encounter_requested`
-- `report_encounter()` returns notification-dispatched status; acceptance is a separate `resolve_encounter_request()` command
-- `WorldManager.is_encounter_pending()`
-- `WorldManager.world_state_changed`
-- `WorldManager.resolve_encounter_request()`
-- `WorldManager.enter_explore_mode()`
-- `WorldManager.enter_preparing_battle_mode()`
-- `WorldManager.enter_battle_mode()`
-- `WorldManager.has_valid_encounter_approach()`
-- `WorldManager.finish_battle()`
-- `WorldGenerator.generate()`
+- `WorldManager.init_map(blueprint: MapBlueprint = null, placement_override: Array = [], seed_value: int = 0) -> bool` (validates generated map before scene assembly; on failure cleans rooms/doors and calls `suspend_after_world_initialization_failure` while keeping `INIT`)
+- `WorldManager.report_encounter(room_data: RoomData, enemy_instance_id: int) -> bool` / `encounter_requested(request: MapContracts.EncounterRequest)`; `report_encounter()` returns true only when pending registered and signal emitted
+- `WorldManager.resolve_encounter_request(request: EncounterRequest, should_prepare_battle: bool) -> bool` (must match exact `_pending_encounter_request` object; reject releases pending and adds retrigger block, accept marks instance `ENGAGED` and enters preparation)
+- `WorldManager.is_encounter_pending(request)` / `is_encounter_request_valid(request)` / `get_pending_encounter_request()` / `get_active_battle_instance_id()`
+- Signals: `encounter_requested(request)`, `encounter_preparation_failed(request)`, `logical_room_entered(room_id: int, cell: Vector2i)` (only on cross-logical-room change), `world_state_changed`, `expedition_map_updated(snapshot)`
+- Occupancy/discovery getters: `get_room_by_id(room_id)`, `get_room_at_cell(cell)`, `get_room_id_at_cell(cell)`, `get_player_room()`, `get_player_room_id()`, `get_player_cell()`, `get_logical_rooms()`, `get_explored_room_ids()`, `get_expedition_map_snapshot()`, `get_initial_room()`; `player_room_coords` / `initial_room_coords` / `current_room_coords` remain read-only compatibility getters (no longer door-predicted encounter targets)
+- `WorldManager.enter_explore_mode()` / `enter_preparing_battle_mode(target_room, enemy_instance_id)` / `enter_battle_mode(...)` / `has_valid_encounter_approach(request)` / `finish_battle()` (marks only bound `_battle_enemy_instance_id` defeated and removes only its view via `remove_enemy_instance_view`, then returns to `enter_explore_mode()`)
+- `WorldGenerator.generate(blueprint, seed_value=0)` / `generate_from_layout(blueprint, placements, seed_value=0)` / `validate_map_data(mapdata, blueprint=null, check_budgets=true)`
+- `BattleManager.abort_pending_battle() -> bool` (only when `is_battle_active and not _presentation_input_ready`: reuses `_secure_failed_startup_state()` + `EntityManager.clear_active_encounter()`, emits no `battle_ended`, no HP/soul settlement); `EntityManager.clear_active_encounter()` preserves `_debug_flags`; `EntityManager.initialize()` calls `AttributeSet.clear_attributes()` before registering attributes so prior-battle buffs/connections never leak
 
 ### Rooms / Doors
 
@@ -251,21 +255,22 @@ Primary:
 
 Scenes:
 - `ExpeditionSystem/WorldSystem/RoomSystem/BattleRoom.tscn`
+- `ExpeditionSystem/WorldSystem/RoomSystem/Prefab/RoomCellStructure.tscn` (layout-only Node3D template per occupied cell: North/East/South/West wall mounts, FloorRoot, CeilingRoot, `room_rubble.glb` Rubble; no script)
 - `ExpeditionSystem/WorldSystem/RoomSystem/Prefab/Door.tscn`
 - `ExpeditionSystem/WorldSystem/RoomSystem/Prefab/ExtractionFacility.tscn` (editable nonblocking primitive placeholder, SphereShape3D radius and no world-space text; only instantiated for INITIAL)
 - `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/ExtractionFacility.gd` (receives player/enabled state, emits F intent from real Area overlap; no scene or save ownership)
 - `ExpeditionSystem/WorldSystem/RoomSystem/Prefab/`
 
 Key entry points / signals:
-- `RoomSet.build_rooms()`
-- `BattleRoom.set_room_data()` / `room_data_changed`
-- `RoomSet.get_room_instance()` / `get_encounter_approach_target()`
-- `BattleRoom.get_encounter_approach_target()`
-- `BattleRoom.clear_enemies()`
+- `RoomSet.build_rooms(mapdata)` (indexes `_room_instances_by_data` by `RoomData` identity, one `BattleRoom` per logical room) / `clear_rooms()` / `clear_all_warnings()`
+- `BattleRoom.set_room_data()` / `build_room()` / `room_data_changed`
+- `RoomSet.get_room_instance()` / `get_encounter_approach_target(room_data, enemy_instance_id)` (returns that instance's `EnemyInstance_<id>/ApproachAnchor`)
+- `BattleRoom.get_encounter_approach_target(instance_id)` / `get_enemy_visual(instance_id)` / `remove_enemy_instance_view(instance_id)` (idempotent per-instance removal; `clear_enemies()` removed) / `apply_warning_levels(levels)` / `hide_all_enemy_warnings()`
+- `BattleRoom.can_host_workbench()` / `place_workbench_facility(player)`; `RoomSet.get_eligible_workbench_rooms()` / `generate_workbench_facilities(target_count=1, rng=null)`
 - `BattleRoom.get_extraction_facility()` / `RoomSet.get_extraction_facility()` / `extraction_requested(room_data, facility)` (existing RoomData identity index; rebuild removes old instances)
 - `WorldManager.is_extraction_context_valid()` / `update_extraction_interaction()` (current initial room, owned facility and real player proximity; does not settle rewards)
-- `DoorSet.build_doors()` / `door_opened_relay`
-- `Door.open_door()` / `door_opened`
+- `DoorSet.build_doors(mapdata)` (builds one `Door` per `DoorLinkData` in `mapdata.doors`, at `link.world_position` and `link.orientation`) / `door_opened_relay` (compatibility signal only, not used for encounters)
+- `Door.open_door()` / `door_opened` (geometry/interaction only, never triggers encounter or discovery)
 
 ### Player Visual / Exploration
 
@@ -417,8 +422,10 @@ Key entry points / signals:
 
 | Type / database | Definition | Instances / loader |
 | --- | --- | --- |
-| `MapBlueprint` | `Scripts/MapBlueprint.gd` | `ExpeditionSystem/WorldSystem/Scripts/test_mapblueprint.tres` |
-| `RoomData` | `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/Resource/RoomData.gd` | Created by `WorldGenerator.gd` at runtime |
+| `MapBlueprint` | `Scripts/MapBlueprint.gd` (exports `use_legacy_room_count`, `base_room_count`/`count_variance`, `min_room_count`/`max_room_count` 25..35, `min_total_cells`/`max_total_cells` 40..55 (negative disables extra cell clamp), `single/double/triple/quad_cell_ratio` 0.60/0.25/0.10/0.05, `extra_connection_chance` 0.25, `corridor_bias` 0.1, `enemy_spawn_chance` 0.7 per eligible cell, `elite_chance` 0.25, `encounter_trigger_radius` 7.5, `encounter_warning_radius` 9.0, `room_type_weights` NORMAL-only; `validate_config() -> String`) | `ExpeditionSystem/WorldSystem/Scripts/test_mapblueprint.tres` (standard M01), `ExpeditionSystem/WorldSystem/Scripts/debug_small_mapblueprint.tres` (legacy debug small map) |
+| `RoomData` | `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/Resource/RoomData.gd` | Created by `WorldGenerator.gd` at runtime (`room_id` identity, `anchor_cell`, occupied cells, edge types, enemy instance list; `room_position` = anchor cell world XZ center) |
+| `EnemyInstanceData` | `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/Resource/EnemyInstanceData.gd` | RefCounted per-cell enemy runtime record; sequential unique `instance_id`, `room_id`, `cell`, template `enemy_id`, `State {ALIVE, ENGAGED, DEAD}` (`is_alive()`, `is_available_for_encounter()`) |
+| M01 world contracts / tools | `ExpeditionSystem/Scripts/WorldMapContracts.gd`, `ExpeditionSystem/WorldSystem/Scripts/DungeonGrid.gd`, `ExpeditionSystem/WorldSystem/Scripts/RoomShapeCatalog.gd` | `DoorLinkData`, `EncounterRequest` (`request_id`, `room_id`, `enemy_instance_id`, `enemy_id`, `cell`), `RoomPlacementSpec` (`room_type`, `cells`, `anchor_cell`, `enemy_ids_by_cell` `-1` none / positive template / missing key random; fixed initial must be `(0,0)` single cell), `MapRoomSnapshot`, `ExpeditionMapSnapshot` |
 | `CardData` | `Scripts/Resource/Card/R_carddata.gd` | `Scripts/CardData/Cards/`; loaded by `AllCardData.gd` |
 | `WeaponData` | `Scripts/Resource/Weapon/R_weapondata.gd` | `Scripts/WeaponData/Weapons/`; indexed by `AllWeaponData.gd`; testweapon.tres ID 3001, 20 combat / 10 reserve references |
 | `EnemyData` | `Scripts/Resource/Enemy/R_EnemyData.gd` | `Scripts/EnemyData/EnemyDatas/`; loaded by `AllEnemyData.gd` |
@@ -487,7 +494,7 @@ Expedition result UI:
 
 Discovery map UI:
 - `ExpeditionSystem/UISystem/ExpeditionMap.tscn`, `ExpeditionSystem/UISystem/Scripts/ExpeditionMap.gd` (full-screen custom Control drawing, root Map Colors / Map Layout exports, isolated editor preview, runtime-ready hides)
-- `WorldManager.get_expedition_map_snapshot()` / `expedition_map_updated(snapshot)` → `ExpeditionManager` → `ExpeditionMap.display_map(snapshot)`; no undiscovered room data reaches the drawing layer
+- `WorldManager.get_expedition_map_snapshot()` / `expedition_map_updated(snapshot)` → `ExpeditionManager` → `ExpeditionMap.display_map(snapshot)`; snapshot contains only `_discovered_room_ids` rooms (each `MapRoomSnapshot` carries that room's complete `cells`), `player_cell` (actual occupied cell), `initial_cell` and `has_*` flags; undiscovered rooms never reach the drawing layer. `ExpeditionMap` traces per-room outer boundary loops (`_build_outline_loops_cells`, continuous tiling `room_gap` default 0, `preferred_room_size` fit-to-bounds scaling centered on bounds) with no internal edges inside a multi-cell room, gold diamond at `initial_cell` then green dot at `player_cell`
 - `WorldManager.begin_expedition_map()` / `end_expedition_map()` → `PlayerVisualManager.suspend_exploration_input()` / `resume_exploration_input()`; no temporary mode change
 
 Expedition loot UI:
@@ -535,38 +542,39 @@ Validation entry points:
 - `tools/godot_cli.ps1 --headless --path . --script <absolute_probe.gd>` runs a scoped external probe. Avoid preloading typed gameplay dependencies before Autoload names are registered in a SceneTree script; defer business-script loading until initialization. Track the probe PID and confirm its final marker as well as the exit code.
 - Direct gameplay entry: `tools/godot_cli.ps1 --headless --path . res://ExpeditionSystem/ExpeditionSystem.tscn --quit-after 120`; this checks bounded startup, not a complete encounter or visual quality.
 - `Tests/Content/ContentCatalogTest.gd` checks IDs, CSV validation (materials, loot, consumables, base/expedition recipes and logic-time cooldown fields), publication, failure atomicity and lookup isolation. See [README](README.md) for the CLI command.
-- `Tests/Expedition/ExpeditionLootTest.gd` drives real Base ↔ Expedition scenes with an isolated SaveManager/Manager: initial-room layout, preview/F pickup, cargo capacity, single/all deposit, extraction commit/retry/duplicate guards, reload, Base dismantle, overweight, and re-expedition. See [README](README.md) for the CLI command.
+- `Tests/Expedition/ExpeditionLootTest.gd` drives real Base ↔ Expedition scenes with an isolated SaveManager/Manager: initial-room layout, preview/F pickup, cargo capacity, single/all deposit, extraction commit/retry/duplicate guards, reload, Base dismantle, overweight, re-expedition and full consumable loop. Encounter entry uses real same-room distance auto-trigger via `_enter_real_battle` (only 5 internal helper bodies adapted, no assertions removed; verified `EXPEDITION_LOOT_RESULT checks=887 failures=0`). CLI: `.\tools\godot_cli.ps1 --headless --path . --script Tests/Expedition/ExpeditionLootTest.gd --quit-after 90000`.
+- `Tests/Expedition/M01MapEncounterTest.gd` is the persistent M01 regression (`SceneTree`, isolated `SaveManager`/`Manager` slot + PID/time-unique `_slot_id`, default `player_profile.json` SHA-256 guard and cleanup assertions). 8 stages: shape algebra/mirror/rotation dedup (1/2/6/19), 500-seed pure generation + budget/connectedness/door/no-overlap validator checks, invalid config & validator anti-cheat & failed `init_map` recovery, three-state assembly + collision ray + real key walking, map outline & M-key/modal recovery, 7.5/9 m distance/LOS/closed-door/wall-bypass/segment-sweep/latch gates, quad-3-enemy (same template twice) & quad-4-enemy selective clear/leave/revisit/consumable cooldown/HP/soul, preparation failure recovery & attribute reset (`clear_attributes` / `abort_pending_battle`) & `_debug_flags` preservation. CLI: `$env:GODOT_MCP_RUNTIME=0; .\tools\godot_cli.ps1 --headless --path . --script Tests/Expedition/M01MapEncounterTest.gd --quit-after 120000` (`M01_MAP_ENCOUNTER_RESULT checks=77407 failures=0 stages=8`). Setting `GODOT_MCP_RUNTIME=0` keeps runtime MCP port 9877 free while user Editor runs on 9876.
 - Editor plugin: `addons/godot-mcp/plugin.gd` (9876); runtime Autoload: `addons/godot-mcp/runtime_bridge.gd` (9877). Avoid launching a second Editor against the user's session; clean up only task-created processes and verify released ports.
 
 ## 4. Important data lifecycle routes
 
 ```text
-Scripts/MapBlueprint.gd
--> WorldGenerator.generate()
--> WorldManager.mapdata
--> RoomSet.build_rooms() / DoorSet.build_doors()
--> BattleRoom / Door instances
+Scripts/MapBlueprint.gd (validate_config)
+-> WorldGenerator.generate(bp, seed)  (or generate_from_layout for fixed RoomPlacementSpec tests/debug)
+   -> exact-budget composition sampling -> non-overlap frontier placement (internal edge connectivity)
+   -> Kruskal spanning tree over boundary adjacency + extra_connection_chance extra edges (≤1 door per room pair)
+   -> edge states iff derived (INTERNAL_OPEN inside room, DOOR_WALL on selected door boundary, SOLID_WALL elsewhere)
+   -> per-cell enemy instance plan (unique instance_id, template enemy_id) -> validate_map_data()
+-> WorldManager.init_map() re-validates mapdata -> RoomSet.build_rooms() (1 BattleRoom per logical room, RoomCellStructure per cell, 3-state edges)
+-> DoorSet.build_doors() (DoorLinkData -> Door instances) -> RoomSet.generate_workbench_facilities(1, workbench_rng)
+-> WorldManager.enter_explore_mode() -> _update_player_occupancy() -> EXPLORE
 ```
 
 ```text
-Door.open_door()
--> Door.door_opened
--> DoorSet.door_opened_relay
--> WorldManager._on_door_opened()
--> WorldManager.report_encounter(RoomData)
--> encounter_requested(RoomData, enemy_id)
--> ExpeditionManager._on_world_encounter_requested()
--> WorldManager.is_encounter_pending(RoomData)
--> ExpeditionManager._create_player_data() / get_player_deck()
--> latest ExpeditionPlayerData combat snapshot (independent expedition CardInstance objects, no per-encounter persistent card creation)
--> BattleManager.start_battle(...) -> bool (internally checks EntityManager.can_initialize() / CardManager.can_initialize())
--> WorldManager.resolve_encounter_request(RoomData, startup_succeeded)
--> PREPARING_BATTLE resolves RoomData -> BattleRoom -> EncounterApproachAnchor
--> real PlayerController moves and faces target with collision; absent optional target skips approach and enters BATTLE
--> completion validates transition id + RoomData + target identity
--> WorldManager.world_state_changed(..., BATTLE)
--> ExpeditionManager._on_world_state_changed()
--> BattleManager.set_presentation_ready(true)
+WorldManager._physics_process() [EXPLORE idle latches satisfied]
+-> _update_player_occupancy() (Grid.world_to_cell(player pos) -> player_cell/player_room_id; cross-room only -> _discovered_room_ids + logical_room_entered)
+-> _try_trigger_proximity_encounter() (same logical room, ALIVE & unblocked instances; XZ dist <= 7.5 or same-room segment sweep; chest y=1.2 LOS ray excluding areas/player; pick nearest -> (cell.y, cell.x) -> instance_id; at most one)
+-> WorldManager.report_encounter(room, instance_id) -> creates EncounterRequest(request_id, room_id, instance_id, template enemy_id, cell), stores _pending_encounter_request
+-> encounter_requested(request) -> ExpeditionManager._on_world_encounter_requested(request)
+   -> gates: is_encounter_pending, _terminal_state ACTIVE, !_result_pending, !_is_starting_battle/!_encounter_accepted, _can_accept_encounter_now(), is_encounter_request_valid + has_valid_encounter_approach
+   -> _reject_encounter(request, reason) on any reject -> WorldManager.resolve_encounter_request(request, false) (clears pending + adds instance retrigger block until >7.5 m)
+   -> accept: BattleManager.start_battle(deck, player_data, request.enemy_id) (binds template enemy_id; EntityManager.initialize clears old AttributeSet bindings first)
+   -> WorldManager.resolve_encounter_request(request, true) -> room.try_engage_enemy(instance_id) -> _active_encounter_request = matched -> enter_preparing_battle_mode(room, instance_id)（后续 enter_battle_mode 锁定 _battle_room_id/_battle_enemy_instance_id）
+   -> PlayerVisualManager.start_encounter_approach(target=ApproachAnchor, transition_id, allow_movement) (allow_movement=false turns in place when capsule sweep / room-cell check fails)
+   -> completion validates transition_id + room/instance context -> enter_battle_mode -> world_state_changed(..., BATTLE) -> BattleManager.set_presentation_ready(true) -> ExpeditionManager binds 05B-2 consumable bridge (set at request accept time in Manager) and sets _encounter_accepted
+Victory path: BattleManager battle_ended -> ExpeditionManager health write-back (commit_battle_health) + reward -> WorldManager.finish_battle() marks ONLY bound enemy_instance_id DEAD + remove_enemy_instance_view(only that instance) -> enter_explore_mode() -> survivors remain ALIVE and explorable; re-entering logic room later does not respawn dead instances
+Preparation failure path (not presentation-ready): WorldManager._abort_preparation_to_explore_with_context rolls instance ENGAGED -> ALIVE and emits encounter_preparation_failed(request) BEFORE restoring explore -> ExpeditionManager._on_encounter_preparation_failed calls BattleManager.abort_pending_battle() + _clear_encounter_state() (or if safe restore fails, suspends input safely); after presentation-ready BattleManager forbids abort_pending_battle and uses normal death/settlement rules
+Overhead warning path (independent of encounters/HUD): WorldManager._update_enemy_warnings() for ALIVE instances with player XZ distance <= warning_radius (9 m) and clear ray from player_camera to label world pos -> level t = clamp((warning_r - d)/(warning_r - trigger_r), 0, 1) -> BattleRoom.apply_warning_levels(levels) sets Label3D modulate Color(tint.r*energy, tint.g*energy, tint.b*energy, alpha) (energy 0.5->1.2, alpha 0.28->1.0, amber tint), hidden outside range/on dead/engaged/not idle explore/LOS blocked
 ```
 
 ```text
@@ -639,8 +647,11 @@ SaveManager
 | Path | Type / use |
 | --- | --- |
 | `Scripts/MapBlueprint.gd` | `MapBlueprint` resource definition |
-| `ExpeditionSystem/WorldSystem/Scripts/test_mapblueprint.tres` | Current Expedition scene's default map blueprint |
-| `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/Resource/RoomData.gd` | Runtime room/encounter resource type |
+| `ExpeditionSystem/WorldSystem/Scripts/test_mapblueprint.tres` | Current Expedition scene's default standard M01 map blueprint |
+| `ExpeditionSystem/WorldSystem/Scripts/debug_small_mapblueprint.tres` | Small legacy-parameter debug blueprint (`use_legacy_room_count=true`) |
+| `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/Resource/RoomData.gd` | Runtime logical-room data (`room_id`, `anchor_cell`, cells, edge types, enemy instances) |
+| `ExpeditionSystem/WorldSystem/RoomSystem/Scripts/Resource/EnemyInstanceData.gd` | Per-instance enemy runtime record (instance identity separate from template `enemy_id`) |
+| `ExpeditionSystem/Scripts/WorldMapContracts.gd` | M01 pure data contracts (`DoorLinkData`, `EncounterRequest`, `RoomPlacementSpec`, `MapRoomSnapshot`, `ExpeditionMapSnapshot`) |
 | `Scripts/Resource/Card/R_carddata.gd` | `CardData` resource definition |
 | `Scripts/CardData/Cards/` | Card template resources |
 | `Scripts/Resource/Weapon/R_weapondata.gd` | `WeaponData` static metadata and two ordered starting card-template ID arrays |
@@ -674,10 +685,11 @@ ExpeditionSystem.tscn
 -> ExpeditionManager._ready() (connect signals; presentation sync skipped while BattleManager not ready)
 -> WorldManager._ready()
 -> WorldManager.init_map()
--> WorldGenerator.generate()
--> RoomSet.build_rooms()
--> DoorSet.build_doors()
--> WorldManager.enter_explore_mode() -> world_state_changed(INIT, EXPLORE)
+-> WorldGenerator.generate() (or generate_from_layout) -> validate_map_data()
+-> RoomSet.build_rooms() (BattleRoom per logical room + RoomCellStructure per occupied cell)
+-> DoorSet.build_doors() (from DoorLinkData)
+-> RoomSet.generate_workbench_facilities(1, workbench_rng)
+-> WorldManager.enter_explore_mode() -> _update_player_occupancy() -> world_state_changed(INIT, EXPLORE)
 -> CombatHUD._ready() -> BattleManager._ready()
    -> _validate_dependencies() true: _connect_hud_updates -> _setup_connections -> _dependencies_ready=true -> _apply_battle_presentation -> _apply_effective_input_lock -> _refresh_hud
    -> _validate_dependencies() false: _apply_initialization_failure_state (UI hidden, lock=true, input_lock_changed once on false->true, guarded hand lock, no broken-HUD access) -> return
@@ -770,22 +782,25 @@ Extraction -> build_extraction_settlement / commit_extraction uses exact remaini
 Cleanup: _clear_encounter_state, start_battle start, _secure_failed_startup_state, _apply_initialization_failure_state, _on_entity_died, BattleManager._exit_tree all clear bridge & cooldown
 ```
 
-### Door interaction / encounter pre-flow
+### Door interaction / encounter pre-flow（M01：门交互与距离遇敌已解耦）
+
+门 F 交互（只负责开/关几何门扇，不再触发遭遇、不记录发现）：
 
 ```text
-Prefab/Door.tscn + Door.gd
--> DoorSet.gd
--> WorldManager._on_door_opened()
--> RoomData
--> WorldManager.report_encounter()
--> ExpeditionManager
--> BattleManager.start_battle()
--> WorldManager.enter_preparing_battle_mode()
--> PlayerVisualManager.start_encounter_approach()
--> PlayerController / HeadController complete movement and facing
--> WorldManager.enter_battle_mode()
--> ExpeditionManager._on_world_state_changed()
--> BattleManager.set_presentation_ready()
+Prefab/Door.tscn + Door.gd -> DoorSet -> WorldManager 最近 F 目标分发 -> Door.request_interaction -> open_door() 动画
+```
+
+距离遇敌与一对一实例绑定主链（M01）：
+
+```text
+WorldManager._physics_process()（EXPLORE 空闲门闩 + 同房占用）
+-> 收集同房 ALIVE 候选（7.5 m XZ 距离或同房连续线段距离 + y=1.2 LOS）-> 最近/等距坐标/instance_id 稳定选 1
+-> WorldManager.report_encounter(room_data, instance_id) -> encounter_requested(EncounterRequest)
+-> ExpeditionManager._on_world_encounter_requested()（复核门闩/模态/上下文）-> BattleManager.start_battle(..., request.enemy_id)
+-> WorldManager.resolve_encounter_request(request, true) -> RoomData.try_engage_enemy -> enter_preparing_battle_mode()
+-> RoomSet.get_encounter_approach_target(room, instance_id) -> PlayerVisualManager.start_encounter_approach(..., allow_movement)
+-> WorldManager.enter_battle_mode() -> ExpeditionManager._on_world_state_changed() -> BattleManager.set_presentation_ready()
+-> 胜利 finish_battle() 只标记并移除绑定实例；准备失败 encounter_preparation_failed -> abort_pending_battle() 并回滚实例 ALIVE
 ```
 
 ### Player card interaction

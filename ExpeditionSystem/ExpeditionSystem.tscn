@@ -18,11 +18,12 @@
 [ext_resource type="PackedScene" path="res://ExpeditionSystem/UISystem/CardWorkbench.tscn" id="8_workbench"]
 [ext_resource type="PackedScene" path="res://ExpeditionSystem/UISystem/ConversionStoragePanel.tscn" id="10_storage_panel"]
 [ext_resource type="Environment" path="res://Arts/Theme/ExpeditionEnvironment.tres" id="11_exp_env"]
+[ext_resource type="PackedScene" path="res://addons/runtime_tuner/RuntimeTuner.tscn" id="tuner"]
 
 [node name="Expedition‌System" type="Node" unique_id=692706964]
 script = ExtResource("1_entry")
 
-[node name="ExpeditionManager" type="Node" parent="." unique_id=1711523906 node_paths=PackedStringArray("world_manager", "battle_manager", "result_ui", "interaction_prompt", "player_menu", "conversion_storage_panel", "expedition_map", "card_workbench")]
+[node name="ExpeditionManager" type="Node" parent="." unique_id=1711523906 node_paths=PackedStringArray("world_manager", "battle_manager", "result_ui", "interaction_prompt", "player_menu", "conversion_storage_panel", "expedition_map", "card_workbench", "runtime_tuner")]
 script = ExtResource("1_2pn7p")
 world_manager = NodePath("../WorldSystem")
 battle_manager = NodePath("../BattleSystem")
@@ -32,6 +33,7 @@ player_menu = NodePath("../UISystem/PlayerMenu")
 conversion_storage_panel = NodePath("../UISystem/ConversionStoragePanel")
 expedition_map = NodePath("../UISystem/ExpeditionMap")
 card_workbench = NodePath("../UISystem/CardWorkbench")
+runtime_tuner = NodePath("../RuntimeTuner")
 enable_test_loot_layout = true
 player_attributes_configured = true
 player_entity_id = "player"
@@ -65,6 +67,7 @@ door_scene = ExtResource("4_vrybq")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.324762, 3.5)
 
 [node name="PlayerVisual" parent="WorldSystem/PlayerVisualRoot" unique_id=1791432276 instance=ExtResource("2_kcca6")]
+use_hand_overlay = true
 
 [node name="DebugFreeCamera" parent="WorldSystem/PlayerVisualRoot/PlayerVisual" index="1" unique_id=348396201]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.12524, 0)
@@ -222,6 +225,10 @@ text = "重试返回基地"
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]
 environment = ExtResource("11_exp_env")
+
+[node name="RuntimeTuner" parent="." node_paths=PackedStringArray("world_root", "world_environment") instance=ExtResource("tuner")]
+world_root = NodePath("../WorldSystem")
+world_environment = NodePath("../WorldEnvironment")
 
 [editable path="WorldSystem/PlayerVisualRoot/PlayerVisual"]
 [editable path="BattleSystem"]
