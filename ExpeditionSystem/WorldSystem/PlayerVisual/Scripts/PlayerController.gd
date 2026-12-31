@@ -3,8 +3,13 @@
 class_name PlayerController
 extends CharacterBody3D
 
+signal approach_progress_changed(transition_id: int, progress: float)
 signal movement_state_changed(delta: float, current_speed: float, is_on_floor: bool, is_sprinting: bool)
+signal movement_resolved(delta: float, sprinting: bool, moved: bool)
+
 signal cinematic_approach_finished(approach_id: int, succeeded: bool)
+
+var _sprint_allowed := true
 
 @export_group("移速配置")
 ## 步行速度
@@ -23,6 +28,7 @@ var _approach_allow_movement: bool = true
 var _approach_id: int = -1
 var _approach_target: Node3D = null
 var _approach_head: HeadController = null
+var _approach_span := 0.0
 var _approach_speed: float = 0.0
 var _approach_stop_distance: float = 0.0
 var _approach_turn_speed: float = 0.0
@@ -93,7 +99,7 @@ func _physics_process(delta: float) -> void:
 	input_dir = input_dir.normalized()
 
 	# 2. 判断奔跑状态：按住左 Shift 且正在向前移动
-	var is_sprinting := Input.is_key_pressed(KEY_SHIFT) and input_dir.y < 0.0
+	var is_sprinting := _sprint_allowed and Input.is_key_pressed(KEY_SHIFT) and input_dir.y < 0.0
 	var target_speed := sprint_speed if is_sprinting else walk_speed
 
 	# 3. 计算基于身体朝向的世界坐标移动方向
@@ -111,7 +117,16 @@ func _physics_process(delta: float) -> void:
 
 	# 5. 发送信号驱动 HeadBob 晃动
 	var current_horizontal_speed := Vector2(velocity.x, velocity.z).length()
-	movement_state_changed.emit(delta, current_horizontal_speed, is_on_floor(), is_sprinting)
+	# 用碰撞解算后的水平位移排除顶墙、原地转向和垂直运动。
+	var travel := get_position_delta()
+	var moved := Vector2(travel.x, travel.z).length() > 0.01 * delta
+	movement_state_changed.emit(delta, current_horizontal_speed, is_on_floor(), is_sprinting and moved)
+	movement_resolved.emit(delta, is_sprinting, moved)
+
+
+# 仅远征传入体力限制，基地默认允许奔跑。
+func set_sprint_allowed(allowed: bool) -> void:
+	_sprint_allowed = allowed
 
 
 # 启动一次带身份的自动接近；参数由 PlayerVisualManager 的 Inspector 配置。
@@ -140,6 +155,8 @@ func start_cinematic_approach(
 	_approach_id = approach_id
 	_approach_target = target
 	_approach_head = view_head
+	var offset := target.global_position - global_position
+	_approach_span = maxf(Vector2(offset.x, offset.z).length() - stop_distance, 0.001)
 	_approach_speed = move_speed
 	_approach_stop_distance = stop_distance
 	_approach_turn_speed = turn_speed
@@ -180,6 +197,8 @@ func _process_cinematic_approach(delta: float) -> void:
 	var reached_distance := true if not _approach_allow_movement else distance_to_target <= (
 		_approach_stop_distance + APPROACH_DISTANCE_TOLERANCE
 	)
+	var progress := 1.0 if reached_distance else clampf(1.0 - (distance_to_target - _approach_stop_distance) / _approach_span, 0.0, 1.0)
+	approach_progress_changed.emit(_approach_id, minf(progress, _approach_elapsed / 0.5))
 	if reached_distance:
 		velocity.x = 0.0
 		velocity.z = 0.0
@@ -203,7 +222,7 @@ func _process_cinematic_approach(delta: float) -> void:
 	var current_horizontal_speed := Vector2(velocity.x, velocity.z).length()
 	movement_state_changed.emit(delta, current_horizontal_speed, is_on_floor(), false)
 
-	if reached_distance and body_ready and head_ready and current_horizontal_speed <= 0.05:
+	if _approach_elapsed >= 0.5 and reached_distance and body_ready and head_ready and current_horizontal_speed <= 0.05:
 		_approach_settle_elapsed += delta
 		if _approach_settle_elapsed >= _approach_settle_time:
 			_finish_cinematic_approach(true)

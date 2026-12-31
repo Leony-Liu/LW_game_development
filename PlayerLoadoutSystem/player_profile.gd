@@ -7,6 +7,10 @@ const Weapon = preload("res://Scripts/RefCounted/WeaponInstance.gd")
 const MAX_COUNT := 9007199254740991
 const CONSUMABLE_CAPACITY := 8
 const QUICK_SLOT_COUNT := 4
+# 武器架容量集中配置：独立装备位 1 + 架位 4 = 初始最大持有 5；第 11 批扩容在此接入。
+const WEAPON_EQUIP_SLOTS := 1
+const WEAPON_RACK_CAPACITY := 4
+const MAX_OWNED_WEAPONS := WEAPON_EQUIP_SLOTS + WEAPON_RACK_CAPACITY
 
 var owned_weapons: Array[Weapon] = []
 var current_weapon_uid := ""
@@ -30,6 +34,33 @@ func get_current_weapon() -> Weapon:
 		if weapon != null and weapon.unique_id == current_weapon_uid:
 			return weapon
 	return null
+
+# 按实例 UID 查找持有武器；仅供内部业务层使用，外部须通过 Entry 获取副本。
+func get_weapon_by_uid(uid: String) -> Weapon:
+	if uid.strip_edges().is_empty():
+		return null
+	for weapon in owned_weapons:
+		if weapon != null and weapon.unique_id == uid:
+			return weapon
+	return null
+
+# 已占架位只计未装备武器，不使用任何 UI 列表计数。
+func get_weapon_rack_used() -> int:
+	var used := 0
+	for weapon in owned_weapons:
+		if weapon != null and weapon.unique_id != current_weapon_uid:
+			used += 1
+	return used
+
+# 当前武器架最大架位数，后续扩容不改变调用接口。
+func get_weapon_rack_capacity() -> int:
+	return WEAPON_RACK_CAPACITY
+
+# 判断容量上能否再接收武器：独立装备位空时可装入装备位，否则须有空架位；不截断超容量旧档。
+func can_accept_weapon() -> bool:
+	if get_current_weapon() == null:
+		return owned_weapons.size() < MAX_OWNED_WEAPONS
+	return get_weapon_rack_used() < get_weapon_rack_capacity() and owned_weapons.size() < MAX_OWNED_WEAPONS
 
 # 统计快捷槽中指定消耗品件数，空槽不计。
 func get_equipped_count(id: StringName) -> int:

@@ -5,6 +5,7 @@ extends Control
 
 const QUICK_SLOT_COUNT := 4
 const CombatUILayoutType = preload("res://ExpeditionSystem/BattleSystem/Scripts/CombatUILayout.gd")
+const InkStyle = preload("res://UI/InkTextStyle.gd")
 
 @export_group("Player Status")
 @export var player_hp_bar: ProgressBar
@@ -67,6 +68,9 @@ func _ready() -> void:
 	draw_button.pressed.connect(draw_requested.emit)
 	discard_button.pressed.connect(discard_mode_toggle_requested.emit)
 	advance_button.pressed.connect(advance_requested.emit)
+	InkStyle.apply_button(draw_button, &"action")
+	InkStyle.apply_button(discard_button, &"action")
+	InkStyle.apply_button(advance_button, &"action")
 	for i in range(QUICK_SLOT_COUNT):
 		var slot_button := quick_slot_bar.get_child(i) as Button
 		slot_button.focus_mode = Control.FOCUS_NONE
@@ -440,6 +444,9 @@ func _update_buttons() -> void:
 	draw_button.disabled = not _input_allowed or _discard_mode_active
 	discard_button.disabled = not _input_allowed
 	advance_button.disabled = not _input_allowed or _discard_mode_active
+	InkStyle.refresh_button_style(draw_button)
+	InkStyle.refresh_button_style(discard_button)
+	InkStyle.refresh_button_style(advance_button)
 
 
 # 仅显示血条对应敌人在现有未来窗口内的行动，并保留每个行动实例的身份。

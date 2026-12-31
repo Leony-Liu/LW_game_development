@@ -10,8 +10,7 @@ const BaseCraftPreview = ConsumableContracts.BaseCraftPreview
 const BaseCraftResult = ConsumableContracts.BaseCraftResult
 const BaseCraftRequest = ConsumableContracts.BaseCraftRequest
 
-const FONT_REGULAR = preload("res://Arts/Fort/SourceHanSansSC-Regular.otf")
-const FONT_MEDIUM = preload("res://Arts/Fort/SourceHanSansSC-Medium.otf")
+const InkStyle = preload("res://UI/InkTextStyle.gd")
 const INK_STROKE = preload("res://Arts/UI/Ink/InkStroke.svg")
 const INK_LINE = preload("res://Arts/UI/Ink/InkLine.svg")
 
@@ -21,10 +20,7 @@ signal close_requested
 
 const WARN_COLOR := Color(1.0, 0.68, 0.56)
 const WARN_DARK_COLOR := Color(0.5, 0.13, 0.1)
-const TEXT_MUTED := Color(0.84, 0.83, 0.79)
-const TEXT_BRIGHT := Color(0.96, 0.95, 0.92)
-const INK_DARK := Color("191917")
-const OUTLINE_COLOR := Color(0.04, 0.035, 0.03, 0.74)
+const TEXT_BRIGHT := Color(1.0, 1.0, 1.0, 1.0)
 
 var _snapshot: BaseCraftSnapshot
 var _current_preview: BaseCraftPreview
@@ -61,6 +57,12 @@ func _ready() -> void:
 	%QuantitySpin.value_changed.connect(_on_spin_value_changed)
 	%QuantitySpin.get_line_edit().text_changed.connect(_on_quantity_text_changed)
 	%QuantitySpin.get_line_edit().focus_exited.connect(_on_quantity_editing_exited)
+	InkStyle.apply_button(%CloseButton, &"button")
+	InkStyle.apply_button(%MinusButton, &"button")
+	InkStyle.apply_button(%PlusButton, &"button")
+	InkStyle.apply_button(%MaxButton, &"button")
+	InkStyle.apply_button(%CraftButton, &"action")
+	InkStyle.apply_spin_box(%QuantitySpin)
 
 # 打开面板并展示快照；默认选第一档与数量 1，再经意图信号请求实时预览。
 func open_panel(snapshot: BaseCraftSnapshot) -> void:
@@ -296,8 +298,8 @@ func _build_row_children(row: Button) -> void:
 	placeholder.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	placeholder.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	placeholder.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	placeholder.add_theme_font_override("font", FONT_REGULAR)
 	placeholder.add_theme_font_size_override("font_size", 17)
+	InkStyle.apply_label(placeholder, &"compact")
 	placeholder.text = "[消耗品]"
 	content.add_child(placeholder)
 
@@ -311,14 +313,14 @@ func _build_row_children(row: Button) -> void:
 	var name_label := Label.new()
 	name_label.name = "NameLabel"
 	name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	name_label.add_theme_font_override("font", FONT_MEDIUM)
 	name_label.add_theme_font_size_override("font_size", 23)
+	InkStyle.apply_label(name_label, &"body")
 	info.add_child(name_label)
 	var heal_label := Label.new()
 	heal_label.name = "HealLabel"
 	heal_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	heal_label.add_theme_font_override("font", FONT_REGULAR)
 	heal_label.add_theme_font_size_override("font_size", 18)
+	InkStyle.apply_label(heal_label, &"body")
 	info.add_child(heal_label)
 
 	var stats := VBoxContainer.new()
@@ -332,15 +334,15 @@ func _build_row_children(row: Button) -> void:
 	stock_label.name = "StockLabel"
 	stock_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	stock_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	stock_label.add_theme_font_override("font", FONT_REGULAR)
 	stock_label.add_theme_font_size_override("font_size", 19)
+	InkStyle.apply_label(stock_label, &"body")
 	stats.add_child(stock_label)
 	var max_label := Label.new()
 	max_label.name = "MaxLabel"
 	max_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	max_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	max_label.add_theme_font_override("font", FONT_REGULAR)
 	max_label.add_theme_font_size_override("font_size", 18)
+	InkStyle.apply_label(max_label, &"body")
 	stats.add_child(max_label)
 
 # 向既有行写入最新快照字段。
@@ -367,7 +369,7 @@ func _refresh_all_row_styles() -> void:
 		row.set_pressed_no_signal(id == _selected_id and _snapshot != null)
 		_style_row(row)
 
-# 更新单行白墨选中底、悬停细线、字色与暗边。
+# 更新单行白墨选中底、悬停细线与字色；左下硬阴影由 Ink Variation 提供。
 func _style_row(row: Button) -> void:
 	var selected := row.button_pressed
 	var pointed := row.is_hovered() or row.has_focus()
@@ -383,11 +385,9 @@ func _style_row(row: Button) -> void:
 		row.get_node("Margin/Content/Stats/StockLabel"),
 		max_label
 	]:
-		label.add_theme_color_override("font_color", INK_DARK if selected else TEXT_BRIGHT)
-		label.add_theme_color_override("font_outline_color", OUTLINE_COLOR)
-		label.add_theme_constant_override("outline_size", 0 if selected else 5)
+		InkStyle.set_inverse_text(label, selected, TEXT_BRIGHT)
 	if short:
-		max_label.add_theme_color_override("font_color", WARN_DARK_COLOR if selected else WARN_COLOR)
+		InkStyle.set_inverse_text(max_label, selected, WARN_COLOR, WARN_DARK_COLOR)
 
 # 按预览最大可制数生成左侧行状态短文本。
 func _row_max_text_from_preview(preview: BaseCraftPreview) -> String:
@@ -431,8 +431,8 @@ func _render_material_lines(lines: Array[BaseCraftMaterialView]) -> void:
 		var empty_label := Label.new()
 		empty_label.name = "MaterialEmptyLabel"
 		empty_label.text = "无可用材料明细"
-		empty_label.add_theme_color_override("font_color", TEXT_MUTED)
 		empty_label.add_theme_font_size_override("font_size", 18)
+		InkStyle.apply_label(empty_label, &"body")
 		%MaterialsBox.add_child(empty_label)
 		return
 	for line in lines:
@@ -443,7 +443,7 @@ func _render_material_lines(lines: Array[BaseCraftMaterialView]) -> void:
 		row.set_meta("material_id", line.material_id)
 		row.add_theme_constant_override("separation", 8)
 		_add_mat_cell(row, "MatName", line.display_name, 110, 1.4, HORIZONTAL_ALIGNMENT_LEFT, TEXT_BRIGHT)
-		_add_mat_cell(row, "UnitQty", str(line.unit_quantity), 72, 1.0, HORIZONTAL_ALIGNMENT_RIGHT, TEXT_MUTED)
+		_add_mat_cell(row, "UnitQty", str(line.unit_quantity), 72, 1.0, HORIZONTAL_ALIGNMENT_RIGHT, TEXT_BRIGHT)
 		_add_mat_cell(row, "OwnedQty", str(line.owned_quantity), 104, 1.2, HORIZONTAL_ALIGNMENT_RIGHT, TEXT_BRIGHT)
 		var total_text := str(line.total_quantity) if line.total_quantity >= 0 else "超出上限"
 		_add_mat_cell(row, "TotalQty", total_text, 120, 1.4, HORIZONTAL_ALIGNMENT_RIGHT, WARN_COLOR if line.total_quantity < 0 else TEXT_BRIGHT)
@@ -461,9 +461,9 @@ func _add_mat_cell(row: HBoxContainer, cell_name: String, text: String, min_w: f
 	label.size_flags_stretch_ratio = ratio
 	label.horizontal_alignment = align
 	label.text = text
-	label.add_theme_font_override("font", FONT_REGULAR)
 	label.add_theme_font_size_override("font_size", 19)
 	label.add_theme_color_override("font_color", color)
+	InkStyle.apply_label(label, &"body")
 	row.add_child(label)
 
 # 立即移除材料明细动态行，保证同帧子节点计数准确。
@@ -493,6 +493,8 @@ func _refresh_quantity_controls() -> void:
 	%QuantitySpin.editable = can_edit
 	%CraftButton.disabled = not can_edit or _submitting or _current_preview == null or not _current_preview.valid or not _can_craft_valid_quantity()
 	%CraftButton.text = ("制作（%d 支）" % _quantity) if _quantity >= 1 else "制作"
+	InkStyle.refresh_button_style(%CraftButton)
+	InkStyle.refresh_line_edit(%QuantitySpin.get_line_edit())
 
 # 核对当前输入文本与本地数量一致且为正整数。
 func _can_craft_valid_quantity() -> bool:

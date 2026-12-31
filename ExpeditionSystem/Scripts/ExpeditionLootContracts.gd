@@ -94,6 +94,15 @@ class ExpeditionLootContainerView:
 		limit_grams = limit_grams_value
 
 
+enum ChestAction { STORE, TAKE, TAKE_ALL, CLAIM }
+
+
+# 普通物资箱的展示扩展，版本只适用于本次刷新后的可见行。
+class ChestView extends ExpeditionLootContainerView:
+	var version: int
+	var supply_name: String
+
+
 class ExpeditionLootPlacementRequest:
 	extends RefCounted
 	var loot: ExpeditionLootView

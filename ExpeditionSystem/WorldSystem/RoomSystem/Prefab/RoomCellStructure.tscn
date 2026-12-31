@@ -1,6 +1,4 @@
-[gd_scene load_steps=2 format=3]
-
-[ext_resource type="PackedScene" path="res://Arts/Props/Building/RuinedHall/room_rubble.glb" id="1_rubble"]
+[gd_scene format=3]
 
 [node name="RoomCellStructure" type="Node3D"]
 
@@ -18,5 +16,3 @@ rotation = Vector3(0, 1.5707963, 0)
 [node name="FloorRoot" type="Node3D" parent="."]
 
 [node name="CeilingRoot" type="Node3D" parent="."]
-
-[node name="Rubble" parent="." instance=ExtResource("1_rubble")]

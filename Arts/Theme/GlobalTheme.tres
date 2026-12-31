@@ -2,6 +2,7 @@
 
 [ext_resource type="FontFile" uid="uid://dph3xdcqwqcfs" path="res://Arts/Fort/SourceHanSansSC-Heavy.otf" id="1_d78h3"]
 [ext_resource type="FontFile" uid="uid://dd5wvuws1n7tu" path="res://Arts/Fort/SourceHanSansSC-Medium.otf" id="1_xvh6t"]
+[ext_resource type="FontFile" uid="uid://btuw52dtdvegp" path="res://Arts/Fort/SourceHanSansSC-Bold.otf" id="1_inkbold"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_8dd8n"]
 bg_color = Color(0.581456, 0.5532775, 0.46113735, 0.5686275)
@@ -60,3 +61,66 @@ ScrollContainer/colors/scroll_hint_horizontal_color = Color(0, 0, 0, 0)
 ScrollContainer/colors/scroll_hint_vertical_color = Color(0, 0, 0, 0)
 ScrollContainer/styles/focus = SubResource("StyleBoxFlat_wmcl5")
 ScrollContainer/styles/panel = SubResource("StyleBoxFlat_lwbiy")
+Label/colors/font_color = Color(1, 1, 1, 1)
+Label/colors/font_shadow_color = Color(0, 0, 0, 1)
+Label/constants/outline_size = 0
+Label/constants/shadow_offset_x = -2
+Label/constants/shadow_offset_y = 2
+Label/constants/shadow_outline_size = 0
+Label/fonts/font = ExtResource("1_inkbold")
+InkHeavyLarge/base_type = &"Label"
+InkHeavyLarge/colors/font_color = Color(1, 1, 1, 1)
+InkHeavyLarge/colors/font_shadow_color = Color(0, 0, 0, 1)
+InkHeavyLarge/constants/outline_size = 0
+InkHeavyLarge/constants/shadow_offset_x = -4
+InkHeavyLarge/constants/shadow_offset_y = 4
+InkHeavyLarge/constants/shadow_outline_size = 0
+InkHeavyLarge/fonts/font = ExtResource("1_d78h3")
+InkHeavyMedium/base_type = &"Label"
+InkHeavyMedium/colors/font_color = Color(1, 1, 1, 1)
+InkHeavyMedium/colors/font_shadow_color = Color(0, 0, 0, 1)
+InkHeavyMedium/constants/outline_size = 0
+InkHeavyMedium/constants/shadow_offset_x = -3
+InkHeavyMedium/constants/shadow_offset_y = 3
+InkHeavyMedium/constants/shadow_outline_size = 0
+InkHeavyMedium/fonts/font = ExtResource("1_d78h3")
+InkHeavySmall/base_type = &"Label"
+InkHeavySmall/colors/font_color = Color(1, 1, 1, 1)
+InkHeavySmall/colors/font_shadow_color = Color(0, 0, 0, 1)
+InkHeavySmall/constants/outline_size = 0
+InkHeavySmall/constants/shadow_offset_x = -2
+InkHeavySmall/constants/shadow_offset_y = 2
+InkHeavySmall/constants/shadow_outline_size = 0
+InkHeavySmall/fonts/font = ExtResource("1_d78h3")
+InkBoldMedium/base_type = &"Label"
+InkBoldMedium/colors/font_color = Color(1, 1, 1, 1)
+InkBoldMedium/colors/font_shadow_color = Color(0, 0, 0, 1)
+InkBoldMedium/constants/outline_size = 0
+InkBoldMedium/constants/shadow_offset_x = -3
+InkBoldMedium/constants/shadow_offset_y = 3
+InkBoldMedium/constants/shadow_outline_size = 0
+InkBoldMedium/fonts/font = ExtResource("1_inkbold")
+InkBoldBody/base_type = &"Label"
+InkBoldBody/colors/font_color = Color(1, 1, 1, 1)
+InkBoldBody/colors/font_shadow_color = Color(0, 0, 0, 1)
+InkBoldBody/constants/outline_size = 0
+InkBoldBody/constants/shadow_offset_x = -2
+InkBoldBody/constants/shadow_offset_y = 2
+InkBoldBody/constants/shadow_outline_size = 0
+InkBoldBody/fonts/font = ExtResource("1_inkbold")
+InkBoldSmall/base_type = &"Label"
+InkBoldSmall/colors/font_color = Color(1, 1, 1, 1)
+InkBoldSmall/colors/font_shadow_color = Color(0, 0, 0, 1)
+InkBoldSmall/constants/outline_size = 0
+InkBoldSmall/constants/shadow_offset_x = -1
+InkBoldSmall/constants/shadow_offset_y = 1
+InkBoldSmall/constants/shadow_outline_size = 0
+InkBoldSmall/fonts/font = ExtResource("1_inkbold")
+InkCompact/base_type = &"Label"
+InkCompact/colors/font_color = Color(1, 1, 1, 1)
+InkCompact/colors/font_shadow_color = Color(0, 0, 0, 1)
+InkCompact/constants/outline_size = 0
+InkCompact/constants/shadow_offset_x = -1
+InkCompact/constants/shadow_offset_y = 1
+InkCompact/constants/shadow_outline_size = 0
+InkCompact/fonts/font = ExtResource("1_xvh6t")

@@ -30,6 +30,7 @@ layout_mode = 2
 [node name="Soul" type="Label" parent="Panel/Content/Header" unique_id=801834163]
 unique_name_in_owner = true
 layout_mode = 2
+theme_type_variation = &"InkBoldBody"
 size_flags_horizontal = 3
 text = "Soul"
 
@@ -41,6 +42,7 @@ text = "关闭工作台"
 [node name="Status" type="Label" parent="Panel/Content" unique_id=1376683251]
 unique_name_in_owner = true
 layout_mode = 2
+theme_type_variation = &"InkBoldBody"
 autowrap_mode = 3
 
 [node name="Body" type="Control" parent="Panel/Content" unique_id=334430439]
@@ -142,6 +144,7 @@ layout_mode = 2
 [node name="ConfirmationText" type="Label" parent="Confirmation/Center/Content" unique_id=1398288393]
 unique_name_in_owner = true
 layout_mode = 2
+theme_type_variation = &"InkBoldBody"
 text = "确认删除卡牌？"
 
 [node name="Buttons" type="HBoxContainer" parent="Confirmation/Center/Content" unique_id=1072440703]

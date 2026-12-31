@@ -5,6 +5,7 @@ extends Node3D
 
 signal extraction_requested(room: RoomData, facility: Node3D)
 signal workbench_requested(room: RoomData, facility: Node3D)
+signal medical_requested(room: RoomData, facility: Node3D)
 signal room_data_changed(updated_data: RoomData)
 
 const Grid = preload("res://ExpeditionSystem/WorldSystem/Scripts/DungeonGrid.gd")
@@ -13,14 +14,12 @@ const Grid = preload("res://ExpeditionSystem/WorldSystem/Scripts/DungeonGrid.gd"
 const CELL_CONTENT_HALF_EXTENT: float = 7.45
 const _APPROACH_ANCHOR_Y: float = 1.3
 const WARNING_LABEL_LOCAL_Y: float = 2.55
-const _WARN_MIN_ENERGY: float = 0.5
-const _WARN_MAX_ENERGY: float = 1.2
-const _WARN_MIN_ALPHA: float = 0.28
-const _WARN_MAX_ALPHA: float = 1.0
-const _WARN_TINT: Color = Color(1.0, 0.62, 0.15)
+const WARNING_SHADER := preload("res://Arts/Shader/EncounterWarning.gdshader")
 
 @export_group("挂载节点绑定")
 @export var cells_root: Node3D
+@export var chest_root: Node3D
+@export var chest_scene: PackedScene
 @export var enemy_root: Node3D
 @export var extraction_facility_mount: Node3D
 @export var workbench_facility_mount: Node3D
@@ -39,12 +38,16 @@ const _WARN_TINT: Color = Color(1.0, 0.62, 0.15)
 @export_group("工作台设施")
 @export var workbench_facility_scene: PackedScene
 
+@export_group("医疗设施")
+@export var medical_facility_scene: PackedScene
+
 var is_assembled: bool = false
 var room_data: RoomData:
 	set = set_room_data
 
 var _extraction_facility: Node3D
 var _workbench_facility: Node3D
+var _medical_facility: Node3D
 
 
 # 入树时构建已赋值的房间数据；占用检测统一由 WorldManager 按网格计算。
@@ -67,13 +70,46 @@ func build_room() -> bool:
 	_clear_partial_assembly()
 	if not _validate_assembly():
 		return false
-	if not _setup_cell_structures() or not _setup_enemy_views() or not _setup_extraction_facility():
+	if not _setup_cell_structures() or not _setup_enemy_views() or not _setup_extraction_facility() or not build_loot_chests():
 		_clear_partial_assembly()
 		return false
 	workbench_facility_mount.position = Vector3(0.0, 0.05, 0.0)
 	extraction_facility_mount.position = Vector3.ZERO
 	is_assembled = true
 	return true
+
+
+# 按已确定的数据重建本房宝箱，空房不要求额外场景依赖。
+func build_loot_chests() -> bool:
+	clear_loot_chests()
+	for entry in room_data.get_loot_chests():
+		if not is_instance_valid(chest_root) or chest_scene == null:
+			return false
+		var node := chest_scene.instantiate()
+		if not node is StaticBody3D or not node.get_node_or_null("BodyShape") is CollisionShape3D:
+			if node != null:
+				node.free()
+			clear_loot_chests()
+			return false
+		node.name = entry.get_id()
+		node.transform = entry.local_transform
+		chest_root.add_child(node)
+	return true
+
+
+# 重建房间或装配失败时同步撤下实体和碰撞。
+func clear_loot_chests() -> void:
+	_clear_children(chest_root)
+
+
+# 只匹配当前装配的实体与本房逻辑记录，拒绝旧地图或已摘除节点。
+func get_chest_data(body: Node3D) -> RoomData.Chest:
+	if not is_instance_valid(body) or body.get_parent() != chest_root or room_data == null:
+		return null
+	for entry in room_data.get_loot_chests():
+		if body.name == entry.get_id():
+			return entry
+	return null
 
 
 # 校验必需挂载点、边状态完整性与预制体引用。
@@ -187,16 +223,17 @@ func _setup_enemy_views() -> bool:
 func _create_warning_label() -> Label3D:
 	var label := Label3D.new()
 	label.name = "WarningLabel"
-	label.text = "!"
-	label.font_size = 96
-	label.pixel_size = 0.011
-	label.outline_size = 20
-	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	label.shaded = false
-	label.no_depth_test = false
-	label.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	label.modulate = Color(_WARN_TINT.r, _WARN_TINT.g, _WARN_TINT.b, 0.0)
-	label.outline_modulate = Color(0.03, 0.03, 0.04, 0.0)
+	# 保留标签锚点，独立四边形避免字体图集改变填充位置。
+	var icon := MeshInstance3D.new()
+	icon.name = "Fill"
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.58, 1.15)
+	icon.mesh = quad
+	icon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var material := ShaderMaterial.new()
+	material.shader = WARNING_SHADER
+	icon.material_override = material
+	label.add_child(icon)
 	label.visible = false
 	return label
 
@@ -221,10 +258,8 @@ func apply_warning_levels(levels: Dictionary) -> void:
 			label.visible = false
 			continue
 		var t := clampf(float(raw_value), 0.0, 1.0)
-		var energy := lerpf(_WARN_MIN_ENERGY, _WARN_MAX_ENERGY, t)
-		var alpha := lerpf(_WARN_MIN_ALPHA, _WARN_MAX_ALPHA, t)
-		label.modulate = Color(_WARN_TINT.r * energy, _WARN_TINT.g * energy, _WARN_TINT.b * energy, alpha)
-		label.outline_modulate = Color(0.06, 0.02, 0.01, alpha * 0.95)
+		var icon := label.get_node("Fill") as MeshInstance3D
+		(icon.material_override as ShaderMaterial).set_shader_parameter("fill_progress", t)
 		label.visible = true
 
 
@@ -305,11 +340,13 @@ func is_local_position_in_room_cells(local_position: Vector3) -> bool:
 	)
 
 
-# 依据生成数据与工作台单格、安全约束判定能否放置工作台（不看模型显隐）。
+# 依据生成数据与工作台单格、安全约束判定能否放置工作台（不看模型显隐，与医疗互斥）。
 func can_host_workbench() -> bool:
 	if not is_assembled or room_data == null or room_data.room_type != RoomData.RoomType.NORMAL:
 		return false
 	if room_data.get_configured_enemy_count() != 0 or room_data.get_cell_count() != 1:
+		return false
+	if room_data.has_medical_facility or get_medical_facility() != null:
 		return false
 	if not is_instance_valid(workbench_facility_mount) or not is_ancestor_of(workbench_facility_mount) or workbench_facility_scene == null:
 		return false
@@ -364,6 +401,74 @@ func clear_workbench_facility() -> void:
 			parent.remove_child(_workbench_facility)
 		_workbench_facility.queue_free()
 	_workbench_facility = null
+
+
+# 检查本房是否具备放置独立医疗设施的全部物理条件（与工作台共用中央互斥挂点）。
+func can_host_medical_facility() -> bool:
+	if not is_assembled or not is_inside_tree() or room_data == null or room_data.room_type != RoomData.RoomType.NORMAL:
+		return false
+	if room_data.get_configured_enemy_count() != 0 or room_data.get_cell_count() != 1:
+		return false
+	if room_data.has_medical_facility or get_workbench_facility() != null or get_medical_facility() != null:
+		return false
+	if not is_instance_valid(workbench_facility_mount) or not is_ancestor_of(workbench_facility_mount):
+		return false
+	if workbench_facility_mount.get_child_count() != 0 or medical_facility_scene == null:
+		return false
+	if not workbench_facility_mount.global_position.is_finite() or not workbench_facility_mount.global_basis.is_finite():
+		return false
+	if is_zero_approx(workbench_facility_mount.global_basis.determinant()):
+		return false
+	var local_mount := to_local(workbench_facility_mount.global_position)
+	return (
+		absf(local_mount.x) + 1.5 < CELL_CONTENT_HALF_EXTENT
+		and absf(local_mount.z) + 1.5 < CELL_CONTENT_HALF_EXTENT
+	)
+
+
+# 在中央互斥挂载点实例化医疗设施并绑定真实玩家；失败清理本次实例并返回 false。
+func place_medical_facility(player: CharacterBody3D) -> bool:
+	if not can_host_medical_facility() or is_instance_valid(_medical_facility) or not is_instance_valid(player):
+		push_error("[BattleRoom] 医疗设施放置失败：房间不符合条件、已有设施或缺少玩家。")
+		return false
+	var candidate := medical_facility_scene.instantiate()
+	if not candidate is Node3D or candidate.get_script() != preload("res://ExpeditionSystem/WorldSystem/RoomSystem/Scripts/CardWorkbenchFacility.gd") or not candidate.validate_configuration():
+		if candidate != null:
+			candidate.free()
+		push_error("[BattleRoom] 医疗设施放置失败：设施场景或配置无效。")
+		return false
+	workbench_facility_mount.add_child(candidate)
+	if not candidate.configure_interaction(player, true):
+		workbench_facility_mount.remove_child(candidate)
+		candidate.queue_free()
+		push_error("[BattleRoom] 医疗设施放置失败：玩家交互绑定失败。")
+		return false
+	_medical_facility = candidate
+	candidate.interaction_requested.connect(_on_medical_requested.bind(candidate))
+	return true
+
+
+# 只中继仍属于本房且当前装配有效的医疗设施请求。
+func _on_medical_requested(facility: Node3D) -> void:
+	if is_instance_valid(facility) and facility == get_medical_facility() and is_assembled and room_data != null:
+		medical_requested.emit(room_data, facility)
+
+
+# 返回当前拥有的有效医疗设施实例，无有效实例返回 null。
+func get_medical_facility() -> Node3D:
+	return _medical_facility if is_instance_valid(_medical_facility) and not _medical_facility.is_queued_for_deletion() else null
+
+
+# 断开信号并立即脱离树、排队释放医疗设施节点，不影响工作台等其他设施。
+func clear_medical_facility() -> void:
+	if is_instance_valid(_medical_facility):
+		if _medical_facility.interaction_requested.is_connected(_on_medical_requested.bind(_medical_facility)):
+			_medical_facility.interaction_requested.disconnect(_on_medical_requested.bind(_medical_facility))
+		var parent := _medical_facility.get_parent()
+		if parent != null:
+			parent.remove_child(_medical_facility)
+		_medical_facility.queue_free()
+	_medical_facility = null
 
 
 # 仅 INITIAL 房创建一次撤离升降梯设施；其余房型清理后返回成功。
@@ -428,7 +533,9 @@ func _mount_scene(parent_node: Node3D, scene_to_instantiate: PackedScene, compon
 # 失败回滚：清理设施、结构与敌视图节点，复位装配状态。
 func _clear_partial_assembly() -> void:
 	clear_workbench_facility()
+	clear_medical_facility()
 	_clear_extraction_facility()
+	clear_loot_chests()
 	if is_instance_valid(cells_root):
 		_clear_children(cells_root)
 	if is_instance_valid(enemy_root):

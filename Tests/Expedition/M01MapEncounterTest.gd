@@ -18,6 +18,7 @@ const SMALL_C = &"core:consumable/small_syringe"
 const MEDIUM_C = &"core:consumable/medium_syringe"
 const LARGE_C = &"core:consumable/large_syringe"
 const EXPECTED_STAGES = 8
+const ChestPlacement = preload("res://ExpeditionSystem/WorldSystem/Scripts/LootChestPlacement.gd")
 
 var _checks = 0
 var _failures = 0
@@ -227,10 +228,10 @@ func _setup_exp(bp: MapBlueprint, placements: Array = [], seed_value: int = 1234
 	var packed = load(EXPEDITION_PATH) as PackedScene
 	var exp: Node = packed.instantiate()
 	exp.get_node("ExpeditionManager").set("enable_test_loot_layout", false)
-	# 入树引导默认图用 2 房极小配置减少场景搭建开销，随后立即按测试参数 init_map
+	# 入树引导默认图用 3 房最小双安全房配置减少场景搭建开销，随后立即按测试参数 init_map
 	var boot_bp := MapBlueprint.new()
 	boot_bp.use_legacy_room_count = true
-	boot_bp.base_room_count = 2
+	boot_bp.base_room_count = 3
 	boot_bp.count_variance = 0.0
 	boot_bp.min_total_cells = -1
 	boot_bp.max_total_cells = -1
@@ -275,8 +276,8 @@ func _spec(room_type: int, cells: Array, anchor: Vector2i, enemy_map: Dictionary
 	return MapContracts.RoomPlacementSpec.new(room_type, typed_cells, anchor, enemy_map)
 
 
-# 构造 S4/S5 使用的一组多房型组合固定布局（含初始、单格安全工作台与 5 个多格异形房，共 7 个逻辑房 19 格）。
-# 返回 room_id 含义：0 初始、1 安全单格工作台、2 双格横厅、3 三格转角、4 四格 O、5 四格 I、6 四格 S。
+# 构造 S4/S5 使用的一组多房型组合固定布局（含初始、2 个单格安全房与 5 个多格异形房，共 8 个逻辑房 20 格）。
+# 返回 room_id 含义：0 初始、1 安全单格、2 双格横厅、3 三格转角、4 四格 O、5 四格 I、6 四格 S、7 追加医疗候选安全单格。
 func _gallery_specs() -> Array:
 	return [
 		_spec(0, [Vector2i.ZERO], Vector2i.ZERO, {Vector2i.ZERO: -1}),
@@ -286,6 +287,7 @@ func _gallery_specs() -> Array:
 		_spec(1, [Vector2i(1, 1), Vector2i(2, 1), Vector2i(1, 2), Vector2i(2, 2)], Vector2i(1, 1), {}),
 		_spec(1, [Vector2i(3, 1), Vector2i(4, 1), Vector2i(5, 1), Vector2i(6, 1)], Vector2i(3, 1), {}),
 		_spec(1, [Vector2i(3, 2), Vector2i(4, 2), Vector2i(2, 3), Vector2i(3, 3)], Vector2i(3, 2), {}),
+		_spec(1, [Vector2i(0, -2)], Vector2i(0, -2), {Vector2i(0, -2): -1}),
 	]
 
 
@@ -587,6 +589,11 @@ func _stage_pure_generation_500() -> bool:
 	var multi_enemy_rooms = 0
 	var partial_enemy_rooms = 0
 	var empty_normal_rooms = 0
+	var chest_count := 0
+	var wall_count := 0
+	var groups := 0
+	var empty_rooms := 0
+	var normal_rooms := 0
 	var r_min = 999
 	var r_max = 0
 	var c_min = 999
@@ -620,6 +627,37 @@ func _stage_pure_generation_500() -> bool:
 		for rk: Variant in rooms.keys():
 			var rd: RoomData = rooms[rk]
 			_check(rd.room_id == int(rk), "rooms 键与 room_id 一致")
+			var chests := ChestPlacement.generate_for_room(rd, seed_i)
+			var replay := ChestPlacement.generate_for_room(rd, seed_i)
+			_check(chests.size() == replay.size(), "同种子宝箱数量")
+			if rd.room_type == RoomData.RoomType.INITIAL:
+				_check(chests.is_empty(), "初始房不生成宝箱")
+			else:
+				normal_rooms += 1
+				if chests.is_empty():
+					empty_rooms += 1
+				for cell in rd.get_occupied_cells():
+					for direction in range(1, 5):
+						if rd.get_edge_type(cell, direction) != RoomData.EdgeType.INTERNAL_OPEN:
+							wall_count += 1
+			var occupied := {}
+			var walls := {}
+			for index in chests.size():
+				var chest = chests[index]
+				var edge := rd.get_edge_type(chest.cell, chest.direction)
+				_check(edge != RoomData.EdgeType.INTERNAL_OPEN and rd.has_cell(chest.cell), "排除内部连接边")
+				_check(edge != RoomData.EdgeType.DOOR_WALL or chest.slot != 0, "门洞留空")
+				_check(chest.slot in [-1, 0, 1] and not occupied.has(chest.get_id()), "合法槽位无重复")
+				_check(chest.get_id() == replay[index].get_id() and chest.local_transform == replay[index].local_transform, "稳定身份与变换")
+				occupied[chest.get_id()] = true
+				walls[Vector3i(chest.cell.x, chest.cell.y, chest.direction)] = true
+				var step := Grid.dir_step(chest.direction)
+				var normal := Vector3(step.x, 0, step.y)
+				var local: Vector3 = chest.local_transform.origin - Grid.cell_to_room_local_origin(chest.cell, rd.anchor_cell)
+				_check(chest.local_transform.basis.z == -normal and is_equal_approx(local.dot(normal), 6.25)
+					and is_equal_approx(absf(local.dot(chest.local_transform.basis.x)), absf(chest.slot * 3.5)), "朝向与贴墙偏移")
+			chest_count += chests.size()
+			groups += walls.size()
 			var cells = rd.get_occupied_cells()
 			_check(cells.size() == rd.get_cell_count() and Shapes.is_supported_shape(cells), "房 %d 形状合法且占格数组无重复" % rd.room_id)
 			for c in cells:
@@ -683,6 +721,8 @@ func _stage_pure_generation_500() -> bool:
 	_note("500 次纯生成+完整校验耗时 %.1f ms（均值 %.3f ms/图），R∈[%d,%d] C∈[%d,%d]，含环路图=%d，含死胡同图=%d，多敌房计数=%d，部分有敌多格计数=%d，无敌普通房计数=%d" % [
 		ms_total, ms_total / 500.0, r_min, r_max, c_min, c_max, loops_maps, dead_end_maps, multi_enemy_rooms, partial_enemy_rooms, empty_normal_rooms
 	])
+	_note("E03 箱=%d 命中墙=%d/%d 无箱普通房=%d/%d" % [chest_count, groups, wall_count, empty_rooms, normal_rooms])
+	_check(groups > 0 and chest_count > groups and empty_rooms > 0, "包含多箱墙与空房")
 	_check(r_min >= 25 and r_max <= 35 and c_min >= 40 and c_max <= 55, "500 图极值均在双重预算内")
 	_check(loops_maps > 0 and dead_end_maps > 0, "500 图中同时存在带环路与带死胡同的地图")
 	_check(multi_enemy_rooms > 0 and partial_enemy_rooms > 0 and empty_normal_rooms > 0, "生成包含多敌房、部分格有敌多格房与无敌普通房")
@@ -710,7 +750,7 @@ func _stage_pure_generation_500() -> bool:
 	var repro: Dictionary = gen.generate(bp, int(rand_res["seed"]))
 	_check(_serialize_pure_map(rand_res) == _serialize_pure_map(repro), "seed=0 记录的实际 seed 可精确复现")
 
-	# 四种单一尺寸倾向生成
+	# 四种单一尺寸倾向生成（8 房含 3 个强制单格：初始+工作台+医疗，其余 5 房按目标尺寸）
 	for target_s in [1, 2, 3, 4]:
 		var sbp = bp.duplicate() as MapBlueprint
 		sbp.single_cell_ratio = 1.0 if target_s == 1 else 0.0
@@ -719,7 +759,7 @@ func _stage_pure_generation_500() -> bool:
 		sbp.quad_cell_ratio = 1.0 if target_s == 4 else 0.0
 		sbp.min_room_count = 8
 		sbp.max_room_count = 8
-		var exact_c: int = 2 + 6 * int(target_s)
+		var exact_c: int = 3 + 5 * int(target_s)
 		sbp.min_total_cells = exact_c
 		sbp.max_total_cells = exact_c
 		for s_seed in range(1, 6):
@@ -740,14 +780,20 @@ func _stage_pure_generation_500() -> bool:
 	tiny.max_total_cells = -1
 	for i in range(1, 11):
 		var rt: Dictionary = gen.generate(tiny, i)
-		_check(bool(rt.get("ok", false)) and (rt["rooms"] as Dictionary).size() == 2 and gen.validate_map_data(rt, tiny, false) == "", "2 房极小调试布局生成合法")
+		_check(not bool(rt.get("ok", true)) and str(rt.get("error", "")) != "" and (rt["rooms"] as Dictionary).is_empty() and (rt["doors"] as Dictionary).is_empty(), "2 房极小随机布局无法满足工作台+医疗双安全房保底而明确失败且 rooms/doors 为空")
+	var tiny3 = tiny.duplicate() as MapBlueprint
+	tiny3.base_room_count = 3
+	for i in range(1, 11):
+		var rt3: Dictionary = gen.generate(tiny3, i)
+		_check(bool(rt3.get("ok", false)) and (rt3["rooms"] as Dictionary).size() == 3 and gen.validate_map_data(rt3, tiny3, true) == "", "3 房最小合法随机布局满足双安全房保底并通过 validate_map_data")
 
-	# 固定布局包含全部 19 个四格固定朝向 + 初始 + 安全单格
+	# 固定布局包含全部 19 个四格固定朝向 + 初始 + 2 个独立安全单格
 	var specs: Array = [
 		_spec(0, [Vector2i.ZERO], Vector2i.ZERO, {Vector2i.ZERO: -1}),
 		_spec(1, [Vector2i(0, 1)], Vector2i(0, 1), {Vector2i(0, 1): -1}),
+		_spec(1, [Vector2i(0, -1)], Vector2i(0, -1), {Vector2i(0, -1): -1}),
 	]
-	var occ = {Vector2i.ZERO: true, Vector2i(0, 1): true}
+	var occ = {Vector2i.ZERO: true, Vector2i(0, 1): true, Vector2i(0, -1): true}
 	var quads: Array = Shapes.get_orientations_for_size(4)
 	for o_val in quads:
 		var orient: Array[Vector2i] = o_val
@@ -781,8 +827,10 @@ func _stage_pure_generation_500() -> bool:
 			emap[c] = -1
 		specs.append(_spec(1, placed, placed[0], emap))
 	var fixed_res: Dictionary = gen.generate_from_layout(bp, specs, 123)
-	_check(bool(fixed_res.get("ok", false)) and gen.validate_map_data(fixed_res, bp, false) == "", "含全部 19 个四格朝向的固定布局地图通过完整校验")
-	_check((fixed_res["rooms"] as Dictionary).size() == 21, "固定布局逻辑房数为 21（初始+工作台+19 四格）")
+	_check(bool(fixed_res.get("ok", false)) and gen.validate_map_data(fixed_res, bp, false) == "", "含全部 19 个四格朝向的双安全房固定布局地图通过完整校验")
+	_check((fixed_res["rooms"] as Dictionary).size() == 22, "固定布局逻辑房数为 22（初始+2 安全单格+19 四格）")
+
+	_check(await _verify_medical_map_generation_and_placement(gen), "05D 500 种子与多强度地图医疗/工作台保底与复现检查执行完成")
 
 	gen.queue_free()
 	return true
@@ -936,16 +984,31 @@ func _stage_s3_config_and_validator() -> bool:
 		_check(not p.is_active and not bool(_world.player_visual.head.get("is_active")) and int(_world.get("current_state")) == _world_state_init, "失败后探索移动与视角输入均被挂起且保持 INIT")
 		_check(_world.logical_room_entered.get_connections().size() == before_enter_signal_count, "多次 init_map 后 logical_room_entered 连接数无增长")
 
-		# 恢复到合法小固定布局
-		var placements: Array = [
+		# 仅 1 个单格安全房的运行时固定布局必须明确失败且不残留设施，随后可用双安全房固定布局恢复
+		var one_safe_placements: Array = [
 			_spec(0, [Vector2i.ZERO], Vector2i.ZERO, {Vector2i.ZERO: -1}),
 			_spec(1, [Vector2i(1, 0)], Vector2i(1, 0), {Vector2i(1, 0): -1}),
 		]
+		var one_safe_ok: bool = _world.init_map(base_bp, one_safe_placements, 5551)
+		_check(not one_safe_ok, "运行时 init_map 仅有 1 个单格安全房时明确失败（工作台与医疗不能共用挂点）")
+		_check(int(_world.get("current_state")) == _world_state_init and (_world.get("mapdata") as Dictionary).is_empty(), "单安全房失败后 World 保持 INIT 且 mapdata 为空")
+		_check(_world.room_set.get_child_count() == 0 and _world.door_set.get_child_count() == 0 and _world.room_set.get_medical_facility_count() == 0 and _world.room_set.get_workbench_facility_count() == 0, "单安全房失败后房间、门、工作台与医疗设施全部清理无残留")
+
+		# 恢复到合法双安全房小固定布局
+		var placements: Array = [
+			_spec(0, [Vector2i.ZERO], Vector2i.ZERO, {Vector2i.ZERO: -1}),
+			_spec(1, [Vector2i(1, 0)], Vector2i(1, 0), {Vector2i(1, 0): -1}),
+			_spec(1, [Vector2i(0, 1)], Vector2i(0, 1), {Vector2i(0, 1): -1}),
+		]
 		var rec_ok: bool = _world.init_map(base_bp, placements, 556)
-		_check(rec_ok, "失败中止后同一 World 可用合法固定布局恢复 init_map")
+		_check(rec_ok, "失败中止后同一 World 可用合法双安全房固定布局恢复 init_map")
 		await _settle_physics(5)
 		_check(int(_world.get("current_state")) == _world_state_explore and bool(p.is_active), "恢复后重新进入 EXPLORE 并恢复移动控制")
 		_check(_world.get_player_room() != null and _world.get_player_room().room_id == 0, "恢复后玩家在初始房内")
+		_check(_world.room_set.get_workbench_facility_count() == 1 and _world.room_set.get_medical_facility_count() == 1 and _world.room_set.get_workbench_rooms()[0] != _world.room_set.get_medical_rooms()[0], "恢复后恰好 1 工作台 + 1 医疗且分房")
+
+	_verify_medical_room_data_and_room_guards()
+	await _verify_battle_room_medical_mount_guards()
 
 	await _free_exp()
 	gen.queue_free()
@@ -962,20 +1025,35 @@ func _stage_s4_scene_assembly_and_walk() -> bool:
 	if not ok:
 		return false
 
-	# 逻辑房与场景实例一对一（7 个逻辑房 19 个占格）
-	_check((_world.mapdata["rooms"] as Dictionary).size() == 7, "mapdata.rooms 逻辑房数为 7")
-	_check(_world.room_set.get_child_count() == 7, "RoomSet 下 BattleRoom 实例数为 7（非格数 19）")
+	# 逻辑房与场景实例一对一（8 个逻辑房 20 个占格）
+	_check((_world.mapdata["rooms"] as Dictionary).size() == 8, "mapdata.rooms 逻辑房数为 8")
+	_check(_world.room_set.get_child_count() == 8, "RoomSet 下 BattleRoom 实例数为 8（非格数 20）")
 	var total_cells_count = 0
 	for rd in _world.get_logical_rooms():
 		total_cells_count += rd.get_cell_count()
-	_check(total_cells_count == 19, "7 个逻辑房总占格为 19")
+	_check(total_cells_count == 20, "8 个逻辑房总占格为 20")
+	var boxes := 0
+	for data in _world.get_logical_rooms():
+		var view: BattleRoom = _world.room_set.get_room_instance(data)
+		for cell_view in view.cells_root.get_children():
+			_check(not cell_view.has_node("Rubble"), "已移除四角石堆")
+		_check(view.chest_root.get_child_count() == data.get_loot_chests().size(), "数据和实体数量一致")
+		for entry in data.get_loot_chests():
+			var body := view.chest_root.get_node(entry.get_id()) as StaticBody3D
+			_check(body.transform == entry.local_transform and body.get_node("BodyShape").shape is BoxShape3D, "实体碰撞与局部变换")
+			boxes += 1
+	_check(boxes > 0, "真实场景生成宝箱")
 	_check(_world.get_room_id_at_cell(Vector2i(6, 1)) == 5 and _world.get_room_at_cell(Vector2i(2, 3)) != null and _world.get_room_at_cell(Vector2i(2, 3)).room_id == 6, "任意非锚点占格可定位所属逻辑房")
 
-	# 工作台只在单格安全普通房 1 上，多格无敌普通房不挂工作台；设施全局唯一
+	# 工作台与医疗各占一个单格安全普通房（房 1 或追加的房 7），不共房；两者全局各 1 个
 	_check(_world.room_set.get_workbench_facility_count() == 1, "全图恰好 1 个工作台")
+	_check(_world.room_set.get_medical_facility_count() == 1, "全图恰好 1 个医疗设施")
 	var wb_rooms: Array = _world.room_set.get_workbench_rooms()
-	_check(wb_rooms.size() == 1 and (wb_rooms[0] as RoomData).room_id == 1, "工作台位于预留的单格安全工作台房 1（多格无敌房不入选）")
+	_check(wb_rooms.size() == 1 and [1, 7].has((wb_rooms[0] as RoomData).room_id), "工作台位于预留的单格安全普通房候选（房 1 或房 7，多格无敌房不入选）")
 	_check((wb_rooms[0] as RoomData).get_cell_count() == 1 and (wb_rooms[0] as RoomData).get_configured_enemy_count() == 0, "工作台房确为单格零配置敌人")
+	var med_rooms: Array = _world.room_set.get_medical_rooms()
+	_check(med_rooms.size() == 1 and wb_rooms.size() == 1 and med_rooms[0] != wb_rooms[0] and [1, 7].has((med_rooms[0] as RoomData).room_id), "医疗设施位于另一个独立安全单格普通房且不与工作台共房")
+	_check((med_rooms[0] as RoomData).get_cell_count() == 1 and (med_rooms[0] as RoomData).get_configured_enemy_count() == 0 and (med_rooms[0] as RoomData).room_type == RoomData.RoomType.NORMAL, "医疗房为单格零配置敌人 NORMAL 房")
 	var init_rd: RoomData = _world.get_initial_room()
 	_check(_world.room_set.get_extraction_facility(init_rd) != null, "初始房撤离升降梯存在")
 	_check(_world.get_player_room() != null and _world.get_player_room().room_id == 0, "玩家初始位置网格占用解析为初始房 0")
@@ -1306,7 +1384,7 @@ func _player_dist_to(enemy_xz: Vector2) -> float:
 
 func _stage_s6_distance_warning_and_trigger() -> bool:
 	var bp = _make_fixed_bp(1.0)
-	# ---- S6-A 门口视线距离、连续渐亮、门外不触发/不发现、关开门遮挡与恢复 ----
+	# ---- S6-A 门口视线距离、距离填充、门外不触发/不发现、关开门遮挡与恢复 ----
 	var ok = await _setup_exp(bp, _one_enemy_door_specs(), 301)
 	_check(ok, "S6-A 单人房遇敌布局就绪")
 	if not ok:
@@ -1336,14 +1414,23 @@ func _stage_s6_distance_warning_and_trigger() -> bool:
 	_check(label_b != null, "目标敌人的 WarningLabel 节点存在")
 	if label_b == null:
 		return false
-	_check(label_b.text == "!" and int(label_b.billboard) == int(BaseMaterial3D.BILLBOARD_ENABLED) and not bool(label_b.no_depth_test), "预警标签为面向相机、开启深度测试的感叹号且独立于 F 提示")
+	var icon := label_b.get_node_or_null("Fill") as MeshInstance3D
+	var material := icon.material_override as ShaderMaterial if icon != null else null
+	_check(material != null and material.shader != null and icon.mesh is QuadMesh, "预警感叹号具有独立填充材质")
+	if material == null or material.shader == null:
+		return false
+	_check(
+		material.shader.resource_path == "res://Arts/Shader/EncounterWarning.gdshader"
+		and not material.shader.code.contains("depth_test_disabled"),
+		"预警使用遇敌着色器并保留深度测试"
+	)
 
 	# 门外观察点 d=7.65（位于房 A 侧门洞内）：有预警、无战斗、未入房不发现
 	_place_at_distance(enemy_xz, dir_from_enemy_to_a, 7.65)
 	await _settle_physics(5)
 	_check(absf(_player_dist_to(enemy_xz) - 7.65) < 0.02, "门外观察点距离精确约 7.65")
 	_check(_world.get_player_room_id() == room_a_id and _player_capsule_free(), "玩家在房 A 侧门洞内且胶囊无碰撞重叠")
-	_check(label_b.visible and bool(label_b.modulate.a > 0.0), "门外开门后可见敌人显示预警标识")
+	_check(label_b.visible and icon.is_visible_in_tree(), "门外开门后可见敌人显示预警标识")
 	_check(int(_world.get("current_state")) == _world_state_explore and not bool(_em.battle_manager.get("is_battle_active")), "门外 7.65 米仅显示预警不触发战斗")
 	_check(not _world.get_explored_room_ids().has(room_b_id), "门外观看不触发逻辑入房与地图发现")
 
@@ -1352,10 +1439,9 @@ func _stage_s6_distance_warning_and_trigger() -> bool:
 	await _settle_physics(5)
 	_check(not label_b.visible and int(_world.get("current_state")) == _world_state_explore, "距离大于 9 米（9.2）预警隐藏且正常探索")
 
-	# 距离阈值与连续渐亮采样（全部在房 A 侧、开门直线无遮挡）
+	# 距离阈值与红色填充采样（全部在房 A 侧、开门直线无遮挡）
 	var samples = [9.2, 9.01, 9.0, 8.8, 8.5, 8.25, 8.0, 7.7]
-	var alphas: Array[float] = []
-	var energies: Array[float] = []
+	var fills: Array[float] = []
 	for d_v in samples:
 		var dt = float(d_v)
 		_place_at_distance(enemy_xz, dir_from_enemy_to_a, dt)
@@ -1368,14 +1454,16 @@ func _stage_s6_distance_warning_and_trigger() -> bool:
 			_check(not label_b.visible, "d=%.2f > 9 米不显示预警" % dt)
 		else:
 			_check(label_b.visible, "d=%.2f 位于预警区间显示标识" % dt)
-			alphas.append(float(label_b.modulate.a))
-			energies.append(float(label_b.modulate.r))
-	_check(alphas.size() == 6 and energies.size() == 6, "采集到 6 个预警带亮度样本")
-	var mono_ok = true
-	for i in range(1, alphas.size()):
-		if not (alphas[i] > alphas[i - 1] + 0.005 and energies[i] >= energies[i - 1]):
-			mono_ok = false
-	_check(mono_ok and alphas[0] > 0.08, "预警 alpha 与亮度从 9 米到 7.5 米随距离连续增强（最小 alpha=%.3f 最大=%.3f）" % [alphas[0] if not alphas.is_empty() else -1.0, alphas[alphas.size() - 1] if not alphas.is_empty() else -1.0])
+			var fill := float(material.get_shader_parameter("fill_progress"))
+			var expected := clampf((9.0 - d_act) / (9.0 - 7.5), 0.0, 1.0)
+			_check(absf(fill - expected) < 0.015, "距离 %.2f 米红色填充与预期一致" % dt)
+			fills.append(fill)
+	_check(fills.size() == 6, "采集到 6 个预警带填充样本")
+	for i in range(1, fills.size()):
+		_check(fills[i] > fills[i - 1], "接近敌人时红色填充严格增加")
+	_place_at_distance(enemy_xz, dir_from_enemy_to_a, 8.5)
+	await _settle_physics(5)
+	_check(absf(float(material.get_shader_parameter("fill_progress")) - 1.0 / 3.0) < 0.015, "远离敌人时红色填充下降")
 	_check(not _world.get_explored_room_ids().has(room_b_id), "全部房 A 侧观察后房 B 仍未被揭露")
 
 	# 关闭门阻隔（d=8.4 在预警距离内，关门后隐藏；重开 F 后恢复显示）
@@ -1421,6 +1509,7 @@ func _stage_s6_distance_warning_and_trigger() -> bool:
 		_spec(1, [Vector2i(0, 1)], Vector2i(0, 1), {Vector2i(0, 1): -1}),
 		_spec(1, [Vector2i(1, 0), Vector2i(1, 1)], Vector2i(1, 0), {}),
 		_spec(1, [Vector2i(2, 0), Vector2i(2, 1)], Vector2i(2, 0), {Vector2i(2, 0): 1001, Vector2i(2, 1): 1001}),
+		_spec(1, [Vector2i(0, 2)], Vector2i(0, 2), {Vector2i(0, 2): -1}),
 	]
 	var bp_solid = _make_fixed_bp(0.0) # 只走生成树 -> 两房共享 2 条边只开 1 门，另一条必为 SOLID_WALL
 	var ok_wall = await _setup_exp(bp_solid, wall_specs, 302)
@@ -1645,6 +1734,7 @@ func _quad_room_specs(e00: int, e10: int, e01: int, e11: int) -> Array:
 		_spec(1, [Vector2i(2, 0), Vector2i(3, 0), Vector2i(2, 1), Vector2i(3, 1)], Vector2i(2, 0), {
 			Vector2i(2, 0): e00, Vector2i(3, 0): e10, Vector2i(2, 1): e01, Vector2i(3, 1): e11,
 		}),
+		_spec(1, [Vector2i(1, -1)], Vector2i(1, -1), {Vector2i(1, -1): -1}),
 	]
 
 
@@ -2050,6 +2140,7 @@ func _stage_s8_failure_and_attribute_reset() -> bool:
 		_spec(1, [Vector2i(0, 1)], Vector2i(0, 1), {Vector2i(0, 1): -1}),
 		_spec(1, [Vector2i(1, 0)], Vector2i(1, 0), {Vector2i(1, 0): 1001}),
 		_spec(1, [Vector2i(2, 0)], Vector2i(2, 0), {Vector2i(2, 0): 1002}),
+		_spec(1, [Vector2i(0, 2)], Vector2i(0, 2), {Vector2i(0, 2): -1}),
 	]
 	var ok_d = await _setup_exp(bp, two_enemy_specs, 804)
 	_check(ok_d, "S8-D 双敌模板场景就绪")
@@ -2106,3 +2197,488 @@ func e_node_exists(rd: RoomData, instance_id: int) -> bool:
 		return false
 	var ri: BattleRoom = _world.room_set.get_room_instance(rd)
 	return ri != null and ri.enemy_root.get_node_or_null("EnemyInstance_%d" % instance_id) != null
+
+
+# ---------------------------------------------------------------------------
+# 05D 临时医疗设施地图保底、随机流隔离、房间状态与挂点互斥专项（供 S1/S3 调用）
+# ---------------------------------------------------------------------------
+
+# 测试用轻量 BattleRoom：跳过墙/地板/天花网格构建，仅保留中央挂点与真实设施挂载逻辑供 500 种子快速验证。
+class FastMedicalRoom:
+	extends BattleRoom
+
+	func build_room() -> bool:
+		_clear_partial_assembly()
+		workbench_facility_mount.position = Vector3(0.0, 0.05, 0.0)
+		extraction_facility_mount.position = Vector3.ZERO
+		is_assembled = true
+		return true
+
+
+# 构建内存 PackedScene，根脚本为 FastMedicalRoom，设施场景引用与正式 BattleRoom 完全一致。
+func _make_fast_medical_room_scene() -> PackedScene:
+	var root_n := FastMedicalRoom.new()
+	root_n.name = "BattleRoom"
+	var field := Node3D.new()
+	field.name = "Field"
+	root_n.add_child(field)
+	field.owner = root_n
+	var eroot := Node3D.new()
+	eroot.name = "EnemyRoot"
+	root_n.add_child(eroot)
+	eroot.owner = root_n
+	var wb_m := Marker3D.new()
+	wb_m.name = "WorkbenchFacilityMount"
+	root_n.add_child(wb_m)
+	wb_m.owner = root_n
+	var ex_m := Node3D.new()
+	ex_m.name = "ExtractionFacilityMount"
+	root_n.add_child(ex_m)
+	ex_m.owner = root_n
+	root_n.cells_root = field
+	root_n.enemy_root = eroot
+	root_n.workbench_facility_mount = wb_m
+	root_n.extraction_facility_mount = ex_m
+	root_n.workbench_facility_scene = load("res://ExpeditionSystem/WorldSystem/RoomSystem/Prefab/CardWorkbenchFacility.tscn")
+	root_n.medical_facility_scene = load("res://ExpeditionSystem/WorldSystem/RoomSystem/Prefab/MedicalFacility.tscn")
+	var ps := PackedScene.new()
+	ps.pack(root_n)
+	root_n.free()
+	return ps
+
+
+# 从 mapdata.doors 构建逻辑房门图邻接表。
+func _door_adjacency_of(mapdata: Dictionary) -> Dictionary:
+	var adj := {}
+	for key: Variant in (mapdata["rooms"] as Dictionary).keys():
+		adj[int(key)] = []
+	for lk: Variant in (mapdata["doors"] as Dictionary).values():
+		(adj[int(lk.room_id_a)] as Array).append(int(lk.room_id_b))
+		(adj[int(lk.room_id_b)] as Array).append(int(lk.room_id_a))
+	return adj
+
+
+# 从初始房 room_id=0 沿门图做 BFS 返回可达 room_id 字典。
+func _reachable_from_initial_door_graph(mapdata: Dictionary) -> Dictionary:
+	var adj := _door_adjacency_of(mapdata)
+	var visited := {0: true}
+	var queue: Array[int] = [0]
+	var head := 0
+	while head < queue.size():
+		var cur := queue[head]
+		head += 1
+		for nb: Variant in (adj.get(cur, []) as Array):
+			if not visited.has(int(nb)):
+				visited[int(nb)] = true
+				queue.append(int(nb))
+	return visited
+
+
+# 在已 build_rooms 的 RoomSet 上放置 1 工作台 + 1 医疗并校验数量、分房、安全房规则与可达性；返回医疗 RoomData 或 null。
+func _place_and_check_two_facilities(rs: Node, mapdata: Dictionary, map_seed: int, tag: String) -> RoomData:
+	var wb_rng := RandomNumberGenerator.new()
+	wb_rng.seed = map_seed ^ 0x5bd1e995
+	var w_cnt: int = rs.generate_workbench_facilities(1, wb_rng)
+	var med_rng := RandomNumberGenerator.new()
+	med_rng.seed = map_seed ^ 0x3c6ef372
+	var m_cnt: int = rs.generate_medical_facilities(1, med_rng)
+	_check(w_cnt == 1 and m_cnt == 1, "%s 工作台与医疗 generate 返回值均为 1（%d/%d）" % [tag, w_cnt, m_cnt])
+	_check(rs.get_workbench_facility_count() == 1 and rs.get_medical_facility_count() == 1, "%s 实际存活工作台与医疗实例各恰好 1" % tag)
+	var wb_rooms: Array = rs.get_workbench_rooms()
+	var med_rooms: Array = rs.get_medical_rooms()
+	if wb_rooms.size() != 1 or med_rooms.size() != 1:
+		_check(false, "%s get_workbench_rooms/get_medical_rooms 数量均为 1" % tag)
+		return null
+	var wb_rd: RoomData = wb_rooms[0]
+	var med_rd: RoomData = med_rooms[0]
+	_check(wb_rd != med_rd and wb_rd.room_id != med_rd.room_id, "%s 工作台与医疗位于不同逻辑房" % tag)
+	_check(
+		med_rd.room_type == RoomData.RoomType.NORMAL and med_rd.room_id != 0
+		and med_rd.get_cell_count() == 1 and med_rd.get_configured_enemy_count() == 0
+		and med_rd.get_enemy_instances().is_empty() and not med_rd.has_enemies,
+		"%s 医疗房为非初始单格 NORMAL 安全房且从未配置任何敌人（非 Boss/物资/工作台房）" % tag
+	)
+	_check(
+		wb_rd.room_type == RoomData.RoomType.NORMAL and wb_rd.get_cell_count() == 1 and wb_rd.get_configured_enemy_count() == 0,
+		"%s 工作台原有单格零配置敌人安全规则保持" % tag
+	)
+	var reachable := _reachable_from_initial_door_graph(mapdata)
+	_check(reachable.has(med_rd.room_id) and reachable.has(wb_rd.room_id), "%s 医疗房与工作台房均可从初始房正常连接到达" % tag)
+	_check(
+		med_rd.has_medical_facility and med_rd.is_medical_state_initialized() and not med_rd.medical_supply_claimed
+		and not wb_rd.has_medical_facility and not wb_rd.is_medical_state_initialized(),
+		"%s 仅医疗房建立 RoomData 医疗状态，工作台房未误标" % tag
+	)
+	_check(
+		med_rd.medical_supply_id in [&"", RoomData.FREE_SUPPLY_SMALL_ID, RoomData.FREE_SUPPLY_MEDIUM_ID]
+		and med_rd.can_claim_medical_supply() == (med_rd.medical_supply_id != &""),
+		"%s 免费补给内容属于首轮三种合法结果且可领取标记一致（%s）" % [tag, String(med_rd.medical_supply_id)]
+	)
+	var med_fac: Node3D = rs.get_medical_facility(med_rd)
+	var wb_fac: Node3D = rs.get_workbench_facility(wb_rd)
+	_check(med_fac != null and is_instance_valid(med_fac) and med_fac.is_inside_tree() and wb_fac != null, "%s 医疗与工作台物理实例均存活入树" % tag)
+	_check(rs.get_medical_facility(wb_rd) == null and rs.get_workbench_facility(med_rd) == null, "%s 不存在跨房串挂或同房双设施" % tag)
+	if med_fac != null:
+		var med_ri: BattleRoom = rs.get_room_instance(med_rd)
+		_check(
+			med_fac.validate_configuration() and med_fac.get_parent() == med_ri.workbench_facility_mount
+			and med_fac.global_position.is_finite() and med_fac.global_position.distance_to(med_ri.workbench_facility_mount.global_position) < 0.2,
+			"%s 医疗设施挂在所属房合法中央挂点且变换有效" % tag
+		)
+	return med_rd
+
+
+# 500 种子标准蓝图 + 小图蓝图 + 多强度参数变体的真实 RoomSet 放置、精确随机映射、复现与随机流隔离。
+func _verify_medical_map_generation_and_placement(gen: Node) -> bool:
+	var gen_bp: MapBlueprint = load(BP_PATH)
+	var rs_script: GDScript = load("res://ExpeditionSystem/WorldSystem/RoomSystem/Scripts/RoomSet.gd") as GDScript
+	var fast_scene := _make_fast_medical_room_scene()
+	_check(fast_scene != null and fast_scene.can_instantiate(), "05D 轻量房间 PackedScene 可实例化")
+	if fast_scene == null:
+		return false
+
+	var holder := Node3D.new()
+	holder.name = "MedicalMapTestHolder"
+	root.add_child(holder)
+	var dummy_player := CharacterBody3D.new()
+	dummy_player.name = "MedicalDummyPlayer"
+	holder.add_child(dummy_player)
+	var rs: Node = rs_script.new()
+	rs.set("battle_room_scene", fast_scene)
+	holder.add_child(rs)
+	rs.configure_entry_player(dummy_player)
+
+	# 1) 500 种子正式标准蓝图全量放置校验 + 概率区间分布记录 + 重复生成幂等检查
+	var supply_counts := {&"none": 0, &"small": 0, &"medium": 0}
+	var room_counts_ok := true
+	for seed_i in range(1, 501):
+		var data: Dictionary = gen.generate(gen_bp, seed_i)
+		_check(bool(data.get("ok", false)), "05D 种子 %d 随机地图生成成功" % seed_i)
+		if not bool(data.get("ok", false)):
+			continue
+		_check(gen.validate_map_data(data, gen_bp, true) == "", "05D 种子 %d validate_map_data 含双安全房校验通过" % seed_i)
+		var rooms_d: Dictionary = data["rooms"]
+		var total_c := 0
+		for rv: Variant in rooms_d.values():
+			total_c += (rv as RoomData).get_cell_count()
+		if rooms_d.size() < 25 or rooms_d.size() > 35 or total_c < 40 or total_c > 55:
+			room_counts_ok = false
+		_check(rs.build_rooms(data) == true, "05D 种子 %d RoomSet.build_rooms 成功" % seed_i)
+		var med_rd := _place_and_check_two_facilities(rs, data, int(data["seed"]), "seed=%d" % seed_i)
+		if med_rd != null:
+			match med_rd.medical_supply_id:
+				&"":
+					supply_counts[&"none"] = int(supply_counts[&"none"]) + 1
+				RoomData.FREE_SUPPLY_SMALL_ID:
+					supply_counts[&"small"] = int(supply_counts[&"small"]) + 1
+				RoomData.FREE_SUPPLY_MEDIUM_ID:
+					supply_counts[&"medium"] = int(supply_counts[&"medium"]) + 1
+			var fac_before: Node3D = rs.get_medical_facility(med_rd)
+			var supply_before := med_rd.medical_supply_id
+			var extra_m: int = rs.generate_medical_facilities(1, RandomNumberGenerator.new())
+			_check(extra_m == 1 and rs.get_medical_facility_count() == 1 and rs.get_medical_facility(med_rd) == fac_before and med_rd.medical_supply_id == supply_before, "05D 种子 %d 重复 generate_medical_facilities 幂等且不重抽不叠加" % seed_i)
+			if seed_i % 20 == 0:
+				_check(med_rd.initialize_medical_supply(RoomData.FREE_SUPPLY_SMALL_ID) == false and med_rd.medical_supply_id == supply_before, "05D 种子 %d 重复 initialize_medical_supply 被拒且不覆盖" % seed_i)
+				if supply_before != &"":
+					_check(med_rd.mark_medical_supply_claimed() and med_rd.medical_supply_claimed and not med_rd.can_claim_medical_supply(), "05D 种子 %d 首次标记已领取生效且不可重复标记" % seed_i)
+					_check(not med_rd.mark_medical_supply_claimed(), "05D 种子 %d 重复 mark_medical_supply_claimed 被拒" % seed_i)
+		rs.clear_rooms()
+		_check(rs.get_child_count() == 0 and rs.get_medical_facility_count() == 0 and rs.get_workbench_facility_count() == 0, "05D 种子 %d clear_rooms 后无残留房间或设施" % seed_i)
+		if seed_i % 50 == 0:
+			await process_frame
+
+	_check(room_counts_ok, "05D 500 种子逻辑房数 25～35 与占格 40～55 预算全部保持")
+	var n_none := int(supply_counts[&"none"])
+	var n_small := int(supply_counts[&"small"])
+	var n_medium := int(supply_counts[&"medium"])
+	_note("05D 500 种子免费补给分布：无=%d（%.1f%%），小=%d（%.1f%%），中=%d（%.1f%%）" % [n_none, n_none / 5.0, n_small, n_small / 5.0, n_medium, n_medium / 5.0])
+	_check(n_none + n_small + n_medium == 500 and n_none > 140 and n_small > 170 and n_medium > 35, "05D 500 固定种子免费补给三种结果均出现且落在宽统计边界内")
+
+	# 2) 精确区间边界映射与受控 RNG 序列确定性核对（确定性证据，不依赖随机统计）
+	_check(
+		RoomData.medical_supply_for_roll(0) == &"" and RoomData.medical_supply_for_roll(39) == &""
+		and RoomData.medical_supply_for_roll(-1) == &"" and RoomData.medical_supply_for_roll(-100) == &"",
+		"免费补给 0～39（及负值）映射为无补给"
+	)
+	_check(
+		RoomData.medical_supply_for_roll(40) == RoomData.FREE_SUPPLY_SMALL_ID and RoomData.medical_supply_for_roll(62) == RoomData.FREE_SUPPLY_SMALL_ID
+		and RoomData.medical_supply_for_roll(84) == RoomData.FREE_SUPPLY_SMALL_ID,
+		"免费补给 40～84 映射为小型血针"
+	)
+	_check(
+		RoomData.medical_supply_for_roll(85) == RoomData.FREE_SUPPLY_MEDIUM_ID and RoomData.medical_supply_for_roll(92) == RoomData.FREE_SUPPLY_MEDIUM_ID
+		and RoomData.medical_supply_for_roll(99) == RoomData.FREE_SUPPLY_MEDIUM_ID,
+		"免费补给 85～99 映射为中型血针"
+	)
+	_check(RoomData.medical_supply_for_roll(100) == &"" and RoomData.medical_supply_for_roll(9999) == &"", "免费补给 >99 越界值安全回退为无补给")
+
+	for s in [3, 19, 77, 314, 2026]:
+		var data: Dictionary = gen.generate(gen_bp, s)
+		rs.build_rooms(data)
+		var init_wb_count: int = rs.get_eligible_workbench_rooms().size()
+		var ctrl_wb := RandomNumberGenerator.new()
+		ctrl_wb.seed = int(data["seed"]) ^ 0x5bd1e995
+		ctrl_wb.randi_range(0, init_wb_count - 1)
+		var wb_rng2 := RandomNumberGenerator.new()
+		wb_rng2.seed = int(data["seed"]) ^ 0x5bd1e995
+		rs.generate_workbench_facilities(1, wb_rng2)
+		var med_pool_after_wb: Array[RoomData] = rs.get_eligible_medical_rooms()
+		med_pool_after_wb.sort_custom(func(a: RoomData, b: RoomData) -> bool: return a.room_id < b.room_id)
+		var replay_med := RandomNumberGenerator.new()
+		replay_med.seed = int(data["seed"]) ^ 0x3c6ef372
+		var exact_pick := replay_med.randi_range(0, med_pool_after_wb.size() - 1)
+		var exact_roll := replay_med.randi_range(0, 99)
+		var med_rng3 := RandomNumberGenerator.new()
+		med_rng3.seed = int(data["seed"]) ^ 0x3c6ef372
+		var actual_med_count: int = rs.generate_medical_facilities(1, med_rng3)
+		var actual_med_rooms: Array = rs.get_medical_rooms()
+		_check(actual_med_count == 1 and actual_med_rooms.size() == 1 and actual_med_rooms[0] == med_pool_after_wb[exact_pick], "种子 %d 医疗选址完全由独立派生 RNG 精确决定" % s)
+		_check(actual_med_rooms.size() == 1 and (actual_med_rooms[0] as RoomData).medical_supply_id == RoomData.medical_supply_for_roll(exact_roll), "种子 %d 免费补给内容由该随机流下一次 0～99 抽取精确映射" % s)
+		_check(wb_rng2.randi() == ctrl_wb.randi(), "种子 %d 工作台随机流在放置后未受医疗流程干扰" % s)
+		rs.clear_rooms()
+		await process_frame
+
+	# 3) 多地图强度与小图正式蓝图、生成顺序无关性与 Boss 排除
+	var strengths: Array = []
+	var small_bp: MapBlueprint = load("res://ExpeditionSystem/WorldSystem/Scripts/debug_small_mapblueprint.tres")
+	strengths.append({"bp": small_bp, "seeds": 50, "label": "debug_small 8 房"})
+	var low_str = gen_bp.duplicate() as MapBlueprint
+	low_str.enemy_spawn_chance = 0.15
+	low_str.elite_chance = 0.0
+	strengths.append({"bp": low_str, "seeds": 50, "label": "低遇敌强度 0.15/0.0"})
+	var high_str = gen_bp.duplicate() as MapBlueprint
+	high_str.enemy_spawn_chance = 1.0
+	high_str.elite_chance = 0.6
+	strengths.append({"bp": high_str, "seeds": 50, "label": "高遇敌强度 1.0/0.6"})
+	for item: Dictionary in strengths:
+		var bp_use: MapBlueprint = item["bp"]
+		var all_ok := true
+		for k in range(1, int(item["seeds"]) + 1):
+			var sd := k * 37 + 11
+			var data: Dictionary = gen.generate(bp_use, sd)
+			if not bool(data.get("ok", false)) or rs.build_rooms(data) != true:
+				all_ok = false
+				_check(false, "强度用例 %s seed=%d 生成/建实例失败" % [str(item["label"]), sd])
+				continue
+			# 先医疗后工作台逆序放置也绝不能共房
+			var mrng := RandomNumberGenerator.new()
+			mrng.seed = int(data["seed"]) ^ 0x3c6ef372
+			var m_first: int = rs.generate_medical_facilities(1, mrng)
+			var wrng := RandomNumberGenerator.new()
+			wrng.seed = int(data["seed"]) ^ 0x5bd1e995
+			var w_second: int = rs.generate_workbench_facilities(1, wrng)
+			var mrs: Array = rs.get_medical_rooms()
+			var wrs: Array = rs.get_workbench_rooms()
+			if not (m_first == 1 and w_second == 1 and mrs.size() == 1 and wrs.size() == 1 and mrs[0] != wrs[0]):
+				all_ok = false
+			if mrs.size() == 1:
+				var med_ri: BattleRoom = rs.get_room_instance(mrs[0])
+				if med_ri == null or med_ri.can_host_workbench() or med_ri.place_workbench_facility(dummy_player):
+					all_ok = false
+			if wrs.size() == 1:
+				var wb_ri: BattleRoom = rs.get_room_instance(wrs[0])
+				if wb_ri == null or wb_ri.can_host_medical_facility() or wb_ri.place_medical_facility(dummy_player):
+					all_ok = false
+			rs.clear_rooms()
+			if k % 25 == 0:
+				await process_frame
+		_check(all_ok, "05D 强度变体 %s 全部种子（含医疗先放置逆序）均生成 1+1 且不共房、双向互斥" % str(item["label"]))
+
+	# 4) 相同种子可复现 + 不污染全局 RNG
+	for s in [7, 42, 1234, 9999]:
+		var snapshots: Array = []
+		for run_i in 2:
+			var data: Dictionary = gen.generate(gen_bp, s)
+			rs.build_rooms(data)
+			_place_and_check_two_facilities(rs, data, int(data["seed"]), "repro-%d-%d" % [s, run_i])
+			var mr: Array = rs.get_medical_rooms()
+			var wr: Array = rs.get_workbench_rooms()
+			snapshots.append("%d|%d|%s|%s" % [
+				(wr[0] as RoomData).room_id if wr.size() == 1 else -1,
+				(mr[0] as RoomData).room_id if mr.size() == 1 else -1,
+				String(mr[0].medical_supply_id) if mr.size() == 1 else "ERR",
+				_serialize_pure_map(data)
+			])
+			rs.clear_rooms()
+		_check(snapshots[0] == snapshots[1], "05D 种子 %d 两次完整设施放置的位置、免费补给与地图序列化完全一致" % s)
+		await process_frame
+
+	seed(1357911)
+	var global_expected := randi_range(1, 100000000)
+	seed(1357911)
+	var r_first: Dictionary = gen.generate(gen_bp, 555)
+	rs.build_rooms(r_first)
+	_place_and_check_two_facilities(rs, r_first, int(r_first["seed"]), "global-rng-isolation")
+	rs.clear_rooms()
+	var global_actual := randi_range(1, 100000000)
+	_check(global_expected == global_actual, "05D 地图与医疗/工作台/免费补给生成全程不消耗全局随机数流")
+
+	# Boss 候选筛选纯函数：显式排除初始、工作台与医疗槽，且候选充足时不减少数量
+	var boss_data: Dictionary = gen.generate(gen_bp, 8888)
+	var boss_rooms: Dictionary = boss_data["rooms"]
+	var typed_rooms: Array[RoomData] = []
+	for rv: Variant in boss_rooms.values():
+		typed_rooms.append(rv as RoomData)
+	var boss_adj := _door_adjacency_of(boss_data)
+	var w_slot := -1
+	var m_slot := -1
+	for rd in typed_rooms:
+		if rd.get_cell_count() == 1 and rd.room_type == RoomData.RoomType.NORMAL and rd.get_configured_enemy_count() == 0:
+			w_slot = rd.room_id
+			break
+	for rd in typed_rooms:
+		if rd.room_id != w_slot and rd.get_cell_count() == 1 and rd.room_type == RoomData.RoomType.NORMAL and rd.get_configured_enemy_count() == 0:
+			m_slot = rd.room_id
+			break
+	var boss_picks: Array = gen.call("_pick_boss_room_ids", typed_rooms, boss_adj, w_slot, m_slot, 2)
+	_check(boss_picks.size() == 2 and not boss_picks.has(w_slot) and not boss_picks.has(m_slot) and not boss_picks.has(0), "05D Boss 候选排除初始/工作台/医疗安全槽且候选充足时不减少数量")
+
+	# validate_map_data 反作弊：正式随机图把安全单格塞入敌人导致只剩 1 个安全候选时必须报错
+	var cheat_map: Dictionary = gen.generate(gen_bp, 4321)
+	var cheat_rooms: Dictionary = cheat_map["rooms"]
+	var next_fake_id := 90000
+	for rv: Variant in cheat_rooms.values():
+		var rd_c: RoomData = rv
+		if rd_c.room_type == RoomData.RoomType.NORMAL and rd_c.get_cell_count() == 1 and rd_c.get_configured_enemy_count() == 0:
+			if next_fake_id == 90000:
+				next_fake_id += 1
+				continue
+			rd_c.add_enemy_instance(EnemyInstData.new(next_fake_id, rd_c.room_id, rd_c.get_occupied_cells()[0], 1001))
+			next_fake_id += 1
+	_check(gen.validate_map_data(cheat_map, gen_bp, true) != "", "validate_map_data 在正式随机图只剩 1 个单格安全房候选时明确报错")
+
+	holder.remove_child(rs)
+	rs.free()
+	holder.queue_free()
+	await process_frame
+	return true
+
+
+# 纯 RoomData 医疗补给状态机：未建立、无设施、无免费补给、待领取、已领取五态严格区分。
+func _verify_medical_room_data_and_room_guards() -> void:
+	var rd := RoomData.new()
+	_check(rd.configure_identity(5, Vector2i.ZERO, RoomData.RoomType.NORMAL, [Vector2i.ZERO]), "05D 纯 RoomData 身份初始化成功")
+	_check(not rd.is_medical_state_initialized() and not rd.has_medical_facility and rd.medical_supply_id == &"" and not rd.medical_supply_claimed and not rd.can_claim_medical_supply(), "未建立医疗状态与无补给状态可区分且不可领取")
+	_check(not rd.mark_medical_supply_claimed() and not rd.medical_supply_claimed, "无设施时不能标记已领取")
+	_check(not rd.initialize_medical_supply(12345) and not rd.is_medical_state_initialized(), "非法非字符串补给 ID 初始化拒绝且保持未建立")
+
+	var none_rd := RoomData.new()
+	none_rd.configure_identity(6, Vector2i.ZERO, RoomData.RoomType.NORMAL, [Vector2i.ZERO])
+	_check(none_rd.initialize_medical_supply(&""), "无免费补给初始化成功")
+	_check(none_rd.is_medical_state_initialized() and none_rd.has_medical_facility and none_rd.medical_supply_id == &"" and not none_rd.can_claim_medical_supply(), "本房有医疗设施但无免费补给与未建立状态可区分")
+	_check(not none_rd.mark_medical_supply_claimed(), "无免费补给时标记领取被拒绝")
+	_check(not none_rd.initialize_medical_supply(RoomData.FREE_SUPPLY_SMALL_ID) and none_rd.medical_supply_id == &"", "已建立的无补给状态拒绝二次初始化重抽")
+
+	var sup_rd := RoomData.new()
+	sup_rd.configure_identity(7, Vector2i.ZERO, RoomData.RoomType.NORMAL, [Vector2i.ZERO])
+	_check(sup_rd.initialize_medical_supply(RoomData.FREE_SUPPLY_MEDIUM_ID), "中型免费补给首次初始化成功")
+	_check(not sup_rd.initialize_medical_supply(RoomData.FREE_SUPPLY_SMALL_ID) and sup_rd.medical_supply_id == RoomData.FREE_SUPPLY_MEDIUM_ID and not sup_rd.medical_supply_claimed, "重复初始化不能改写成小型或重置已领取状态")
+	_check(sup_rd.can_claim_medical_supply() and sup_rd.mark_medical_supply_claimed() and sup_rd.medical_supply_claimed, "首次领取标记提交成功且状态只读可查")
+	_check(not sup_rd.mark_medical_supply_claimed() and not sup_rd.can_claim_medical_supply(), "已领取后再次领取标记被拒")
+	_check(not sup_rd.initialize_medical_supply(RoomData.FREE_SUPPLY_MEDIUM_ID) and sup_rd.medical_supply_claimed, "领取后重复初始化也不能重置已领取标记")
+	sup_rd.configure_identity(8, Vector2i.ZERO, RoomData.RoomType.NORMAL, [Vector2i.ZERO])
+	_check(not sup_rd.has_medical_facility and not sup_rd.is_medical_state_initialized() and sup_rd.medical_supply_id == &"", "RoomData 身份重建清理旧医疗补给状态")
+
+
+# 真实 BattleRoom.tscn 上验证 can_host/place/clear 的失败注入、挂点互斥与信号归属过滤。
+func _verify_battle_room_medical_mount_guards() -> void:
+	var packed: PackedScene = load("res://ExpeditionSystem/WorldSystem/RoomSystem/BattleRoom.tscn") as PackedScene
+	var player := CharacterBody3D.new()
+	root.add_child(player)
+	var player_body: CharacterBody3D = _world.player_visual.player if _world != null and is_instance_valid(_world) else player
+
+	var make_room := func(rid: int, cell: Vector2i) -> BattleRoom:
+		var data := RoomData.new()
+		data.configure_identity(rid, cell, RoomData.RoomType.NORMAL, [cell])
+		for c in data.get_occupied_cells():
+			var states := {}
+			for d in [1, 2, 3, 4]:
+				states[d] = int(RoomData.EdgeType.SOLID_WALL)
+			data.set_cell_edges(c, states)
+		var br: BattleRoom = packed.instantiate() as BattleRoom
+		br.room_data = data
+		root.add_child(br)
+		br.position = Grid.cell_to_world_origin(cell)
+		br.build_room()
+		return br
+
+	# 1) 有效单格安全房放置与信号过滤、重复 clear 安全
+	var br_a := make_room.call(101, Vector2i(10, 10)) as BattleRoom
+	_check(br_a != null and br_a.is_assembled and br_a.can_host_medical_facility(), "有效单格安全 BattleRoom 满足 can_host_medical_facility")
+	var sig_got: Array = []
+	br_a.medical_requested.connect(func(r: RoomData, f: Node3D) -> void: sig_got.append(Vector2i(r.room_id, f.get_instance_id())))
+	var fake_node := Node3D.new()
+	root.add_child(fake_node)
+	br_a.call("_on_medical_requested", fake_node)
+	_check(sig_got.is_empty(), "非当前设施发出的伪造请求被 _on_medical_requested 拒绝")
+	_check(br_a.place_medical_facility(player_body) and br_a.get_medical_facility() != null, "有效房间 place_medical_facility 成功")
+	var med_inst: Node3D = br_a.get_medical_facility()
+	br_a.call("_on_medical_requested", fake_node)
+	_check(sig_got.is_empty(), "非本房持有实例不向上发出 medical_requested")
+	br_a.call("_on_medical_requested", med_inst)
+	_check(sig_got.size() == 1 and int((sig_got[0] as Vector2i).x) == 101, "本房真实医疗设施请求经房间中继一次且携带正确 RoomData")
+	_check(not br_a.place_medical_facility(player_body) and br_a.get_medical_facility() == med_inst, "已有医疗设施时重复 place 拒绝且不替换原实例")
+	_check(not br_a.can_host_workbench() and not br_a.place_workbench_facility(player_body) and br_a.get_workbench_facility() == null, "医疗存在时工作台候选与放置均被拒（顺序：医疗先放）")
+	br_a.clear_medical_facility()
+	_check(br_a.get_medical_facility() == null and br_a.medical_facility_scene != null, "clear_medical_facility 清空实例引用且保留场景配置")
+	br_a.clear_medical_facility()
+	_check(br_a.get_medical_facility() == null, "重复 clear_medical_facility 安全无报错")
+	br_a.call("_on_medical_requested", med_inst)
+	_check(sig_got.size() == 1, "设施清理后旧实例迟到回调被丢弃")
+
+	# 2) 反向顺序：工作台先放 -> 医疗不可放；clear 医疗不影响工作台
+	var br_b := make_room.call(102, Vector2i(12, 10)) as BattleRoom
+	_check(br_b.place_workbench_facility(player_body) and br_b.get_workbench_facility() != null, "房间 B 先放置工作台成功")
+	_check(not br_b.can_host_medical_facility() and not br_b.place_medical_facility(player_body), "工作台存在时医疗放置被拒（顺序：工作台先放）")
+	br_b.clear_medical_facility()
+	_check(br_b.get_workbench_facility() != null, "清理不存在的医疗不影响已存在工作台")
+	br_b.queue_free()
+
+	# 3) 失效场景引用、非设施场景、缺挂点、有配置敌人（含已击败）、多格逐一拒绝且不留子节点
+	var mount_ref: Node3D = br_a.workbench_facility_mount
+	var scene_ref: PackedScene = br_a.medical_facility_scene
+	br_a.medical_facility_scene = null
+	_check(not br_a.can_host_medical_facility() and not br_a.place_medical_facility(player_body) and mount_ref.get_child_count() == 0, "medical_facility_scene 为空时安全失败且挂点无残留子节点")
+	br_a.medical_facility_scene = load("res://ExpeditionSystem/WorldSystem/RoomSystem/Prefab/Wall.tscn") as PackedScene
+	_check(not br_a.place_medical_facility(player_body) and br_a.get_medical_facility() == null and mount_ref.get_child_count() == 0, "错误场景类型（非医疗脚本根节点）放置失败并释放临时实例")
+	br_a.medical_facility_scene = scene_ref
+	_check(not br_a.place_medical_facility(null), "玩家参数为 null 时医疗放置拒绝")
+	br_a.workbench_facility_mount = null
+	_check(not br_a.can_host_medical_facility(), "中央挂点引用失效时 can_host_medical_facility 为 false")
+	br_a.workbench_facility_mount = mount_ref
+
+	var enemy_data := RoomData.new()
+	enemy_data.configure_identity(103, Vector2i(14, 10), RoomData.RoomType.NORMAL, [Vector2i(14, 10)])
+	var inst := EnemyInstData.new(99001, 103, Vector2i(14, 10), 1001)
+	enemy_data.add_enemy_instance(inst)
+	enemy_data.try_engage_enemy(99001)
+	enemy_data.mark_enemy_defeated(99001)
+	var br_dead: BattleRoom = packed.instantiate() as BattleRoom
+	br_dead.room_data = enemy_data
+	root.add_child(br_dead)
+	br_dead.build_room()
+	_check(enemy_data.get_configured_enemy_count() == 1 and not br_dead.can_host_medical_facility() and not br_dead.place_medical_facility(player_body), "曾配置敌人（即便已击败 DEAD）的房间仍不可转为医疗房")
+
+	var multi_data := RoomData.new()
+	var pair_cells: Array[Vector2i] = [Vector2i(16, 10), Vector2i(17, 10)]
+	multi_data.configure_identity(104, Vector2i(16, 10), RoomData.RoomType.NORMAL, pair_cells)
+	for c in pair_cells:
+		var st := {1: 0, 2: 0, 3: 0, 4: 0}
+		if c == Vector2i(16, 10):
+			st[3] = int(RoomData.EdgeType.INTERNAL_OPEN)
+		else:
+			st[4] = int(RoomData.EdgeType.INTERNAL_OPEN)
+		multi_data.set_cell_edges(c, st)
+	var br_multi: BattleRoom = packed.instantiate() as BattleRoom
+	br_multi.room_data = multi_data
+	root.add_child(br_multi)
+	br_multi.build_room()
+	_check(br_multi.is_assembled and not br_multi.can_host_medical_facility(), "多格普通房（即便无敌）本批不分配医疗设施")
+
+	br_a.queue_free()
+	br_dead.queue_free()
+	br_multi.queue_free()
+	fake_node.queue_free()
+	if is_instance_valid(player):
+		player.queue_free()
+	await process_frame

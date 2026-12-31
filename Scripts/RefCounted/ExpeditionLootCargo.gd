@@ -1,8 +1,9 @@
-## 持有单次远征的随身容器与转化储物箱，负责承重校验和物品转移。
+## 持有随身容器与转化储物箱，并负责普通箱和随身之间的实例转移。
 ## 每件物品有远征内唯一实例 ID；两个容器共享注入的正式只读定义。
 class_name ExpeditionLootCargo
 extends RefCounted
 
+const Chest = preload("res://ExpeditionSystem/WorldSystem/RoomSystem/Scripts/Resource/LootChestData.gd")
 const MAX_INSTANCE_ID: int = 9223372036854775807
 
 enum Result {
@@ -61,6 +62,58 @@ func try_add_loot(item_id: StringName, quantity: int = 1) -> Result:
 		_last_instance_id += 1
 		_carried_instances[_last_instance_id] = item_id
 	_carried_weight_grams += quantity * definition.get_weight_grams()
+	return Result.OK
+
+
+# 首开整批校验后一次分配全局局内编号，不占用随身承重。
+func initialize_chest(chest: Chest, items: Array[StringName], supply: bool) -> Result:
+	if chest == null or _loot_definitions.is_empty():
+		return Result.NOT_INITIALIZED
+	if chest.cargo_id != 0 or not chest.instances.is_empty():
+		return Result.ALREADY_INITIALIZED
+	if items.is_empty():
+		return Result.INVALID_QUANTITY
+	if items.size() > MAX_INSTANCE_ID - _last_instance_id:
+		return Result.INSTANCE_ID_EXHAUSTED
+	for id in items:
+		if not _loot_definitions.has(id):
+			return Result.UNKNOWN_ITEM
+	for id in items:
+		_last_instance_id += 1
+		chest.instances[_last_instance_id] = id
+	chest.supply_pending = supply
+	chest.cargo_id = get_instance_id()
+	return Result.OK
+
+
+# 按实例领取，空间不足时原箱和背包保持不变。
+func take_from_chest(chest: Chest, instance_id: int) -> Result:
+	if chest == null or chest.cargo_id != get_instance_id():
+		return Result.NOT_INITIALIZED
+	if not chest.instances.has(instance_id) or _carried_instances.has(instance_id) or _storage_instances.has(instance_id):
+		return Result.INSUFFICIENT_QUANTITY
+	var id := chest.instances[instance_id]
+	if not _loot_definitions.has(id):
+		return Result.UNKNOWN_ITEM
+	var weight := _loot_definitions[id].get_weight_grams()
+	if weight > _carried_limit_grams - _carried_weight_grams:
+		return Result.CAPACITY_EXCEEDED
+	_carried_instances[instance_id] = id
+	chest.instances.erase(instance_id)
+	_carried_weight_grams += weight
+	return Result.OK
+
+
+# 普通箱仅接收随身战利品，不写入转化箱或撤离收益。
+func store_in_chest(chest: Chest, instance_id: int) -> Result:
+	if chest == null or chest.cargo_id != get_instance_id():
+		return Result.NOT_INITIALIZED
+	if not _carried_instances.has(instance_id) or chest.instances.has(instance_id):
+		return Result.INSUFFICIENT_QUANTITY
+	var id := _carried_instances[instance_id]
+	chest.instances[instance_id] = id
+	_carried_instances.erase(instance_id)
+	_carried_weight_grams -= _loot_definitions[id].get_weight_grams()
 	return Result.OK
 
 

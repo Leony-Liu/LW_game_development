@@ -9,10 +9,15 @@
 [ext_resource type="PackedScene" path="res://ExpeditionSystem/WorldSystem/RoomSystem/Prefab/ExtractionFacility.tscn" id="6_extraction"]
 [ext_resource type="PackedScene" path="res://ExpeditionSystem/WorldSystem/RoomSystem/Prefab/CardWorkbenchFacility.tscn" id="7_workbench"]
 [ext_resource type="PackedScene" path="res://ExpeditionSystem/WorldSystem/RoomSystem/Prefab/RoomCellStructure.tscn" id="8_cell"]
+[ext_resource type="PackedScene" path="res://ExpeditionSystem/WorldSystem/RoomSystem/Prefab/MedicalFacility.tscn" id="9_medical"]
 
-[node name="BattleRoom" type="Node3D" node_paths=PackedStringArray("cells_root", "enemy_root", "extraction_facility_mount", "workbench_facility_mount")]
+[ext_resource type="PackedScene" path="res://ExpeditionSystem/WorldSystem/RoomSystem/Prefab/LootChest.tscn" id="10_chest"]
+
+[node name="BattleRoom" type="Node3D" node_paths=PackedStringArray("chest_root", "cells_root", "enemy_root", "extraction_facility_mount", "workbench_facility_mount")]
 script = ExtResource("1_byiho")
 cells_root = NodePath("Field")
+chest_root = NodePath("ChestRoot")
+chest_scene = ExtResource("10_chest")
 enemy_root = NodePath("EnemyRoot")
 wall_scene = ExtResource("2_afubj")
 door_wall_scene = ExtResource("1_8pu1m")
@@ -24,6 +29,7 @@ extraction_facility_mount = NodePath("ExtractionFacilityMount")
 extraction_facility_scene = ExtResource("6_extraction")
 workbench_facility_mount = NodePath("WorkbenchFacilityMount")
 workbench_facility_scene = ExtResource("7_workbench")
+medical_facility_scene = ExtResource("9_medical")
 
 [node name="WorkbenchFacilityMount" type="Marker3D" parent="."]
 position = Vector3(0, 0.05, 0)
@@ -31,6 +37,8 @@ position = Vector3(0, 0.05, 0)
 [node name="ExtractionFacilityMount" type="Node3D" parent="."]
 
 [node name="testlight" type="Node3D" parent="."]
+
+[node name="ChestRoot" type="Node3D" parent="."]
 
 [node name="Field" type="Node3D" parent="."]
 

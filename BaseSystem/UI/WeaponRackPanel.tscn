@@ -1,0 +1,222 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://BaseSystem/UI/Scripts/WeaponRackPanel.gd" id="1_script"]
+[ext_resource type="Theme" uid="uid://wupdljc1nnfi" path="res://Arts/Theme/GlobalTheme.tres" id="2_theme"]
+[ext_resource type="PackedScene" uid="uid://de4d2l5j8jc3o" path="res://BaseSystem/UI/WeaponDeckEditor.tscn" id="3_editor"]
+
+[sub_resource type="StyleBoxFlat" id="panel_style"]
+content_margin_left = 16.0
+content_margin_top = 14.0
+content_margin_right = 16.0
+content_margin_bottom = 14.0
+bg_color = Color(0.055, 0.055, 0.05, 0.96)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.6, 0.58, 0.52, 0.28)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="left_panel_style"]
+content_margin_left = 12.0
+content_margin_top = 12.0
+content_margin_right = 12.0
+content_margin_bottom = 12.0
+bg_color = Color(0.07, 0.07, 0.065, 0.95)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.62, 0.6, 0.54, 0.3)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[node name="WeaponRackPanel" type="Control"]
+visible = false
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 0
+theme = ExtResource("2_theme")
+script = ExtResource("1_script")
+
+[node name="Dimmer" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 0
+color = Color(0, 0, 0, 0.52)
+
+[node name="Window" type="PanelContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 36.0
+offset_top = 28.0
+offset_right = -36.0
+offset_bottom = -28.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_styles/panel = SubResource("panel_style")
+
+[node name="Margin" type="MarginContainer" parent="Window"]
+layout_mode = 2
+theme_override_constants/margin_left = 8
+theme_override_constants/margin_top = 0
+theme_override_constants/margin_right = 8
+theme_override_constants/margin_bottom = 0
+
+[node name="Content" type="VBoxContainer" parent="Window/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Header" type="HBoxContainer" parent="Window/Margin/Content"]
+layout_mode = 2
+theme_override_constants/separation = 20
+
+[node name="Title" type="Label" parent="Window/Margin/Content/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"InkHeavyMedium"
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 30
+text = "武器架"
+
+[node name="CapacityLabel" type="Label" parent="Window/Margin/Content/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"InkBoldMedium"
+theme_override_font_sizes/font_size = 23
+text = "架位 0/4"
+
+[node name="CloseButton" type="Button" parent="Window/Margin/Content/Header"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(136, 44)
+layout_mode = 2
+text = "关闭 (Esc)"
+
+[node name="Body" type="HBoxContainer" parent="Window/Margin/Content"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 18
+
+[node name="LeftPanel" type="PanelContainer" parent="Window/Margin/Content/Body"]
+custom_minimum_size = Vector2(368, 0)
+layout_mode = 2
+theme_override_styles/panel = SubResource("left_panel_style")
+
+[node name="LeftMargin" type="MarginContainer" parent="Window/Margin/Content/Body/LeftPanel"]
+layout_mode = 2
+theme_override_constants/margin_left = 4
+theme_override_constants/margin_top = 0
+theme_override_constants/margin_right = 4
+theme_override_constants/margin_bottom = 0
+
+[node name="LeftContent" type="VBoxContainer" parent="Window/Margin/Content/Body/LeftPanel/LeftMargin"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="OwnedSummaryLabel" type="Label" parent="Window/Margin/Content/Body/LeftPanel/LeftMargin/LeftContent"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"InkBoldBody"
+theme_override_font_sizes/font_size = 20
+text = "持有武器：0 / 5 把"
+
+[node name="EquippedHeader" type="Label" parent="Window/Margin/Content/Body/LeftPanel/LeftMargin/LeftContent"]
+layout_mode = 2
+theme_type_variation = &"InkBoldMedium"
+theme_override_font_sizes/font_size = 22
+text = "当前装备"
+
+[node name="EquippedList" type="VBoxContainer" parent="Window/Margin/Content/Body/LeftPanel/LeftMargin/LeftContent"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="RackHeader" type="Label" parent="Window/Margin/Content/Body/LeftPanel/LeftMargin/LeftContent"]
+layout_mode = 2
+theme_type_variation = &"InkBoldMedium"
+theme_override_font_sizes/font_size = 22
+text = "架上武器"
+
+[node name="WeaponScroll" type="ScrollContainer" parent="Window/Margin/Content/Body/LeftPanel/LeftMargin/LeftContent"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="RackList" type="VBoxContainer" parent="Window/Margin/Content/Body/LeftPanel/LeftMargin/LeftContent/WeaponScroll"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 6
+
+[node name="EquipButton" type="Button" parent="Window/Margin/Content/Body/LeftPanel/LeftMargin/LeftContent"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 52)
+layout_mode = 2
+text = "装备所选武器"
+
+[node name="DeckEditor" parent="Window/Margin/Content/Body" instance=ExtResource("3_editor")]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+preferred_card_scale = 0.62
+
+[node name="EmptyStateLabel" type="Label" parent="Window/Margin/Content/Body"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(480, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+theme_type_variation = &"InkBoldMedium"
+theme_override_font_sizes/font_size = 23
+text = "当前没有持有武器"
+horizontal_alignment = 1
+vertical_alignment = 1
+autowrap_mode = 3
+
+[node name="StatusLabel" type="Label" parent="Window/Margin/Content"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 30)
+layout_mode = 2
+theme_type_variation = &"InkBoldBody"
+theme_override_font_sizes/font_size = 20
+text = ""
+autowrap_mode = 3
+
+[node name="CombatPanel" parent="Window/Margin/Content/Body/DeckEditor/Window/Content/DeckLayers" index="0"]
+anchor_left = 0.0
+anchor_top = 0.0
+anchor_right = 1.0
+anchor_bottom = 0.64
+offset_left = 0.0
+offset_top = 0.0
+offset_right = 0.0
+offset_bottom = 0.0
+
+[node name="ReservePanel" parent="Window/Margin/Content/Body/DeckEditor/Window/Content/DeckLayers" index="1"]
+anchor_left = 0.0
+anchor_top = 0.66
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 0.0
+offset_top = 0.0
+offset_right = 0.0
+offset_bottom = 0.0

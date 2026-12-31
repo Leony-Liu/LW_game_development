@@ -1,0 +1,188 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" uid="uid://cmiode2mbwg7i" path="res://ExpeditionSystem/WorldSystem/RoomSystem/Scripts/CardWorkbenchFacility.gd" id="1_facility"]
+
+[sub_resource type="StandardMaterial3D" id="mat_frame"]
+albedo_color = Color(0.204, 0.169, 0.243, 1)
+roughness = 0.9
+
+[sub_resource type="StandardMaterial3D" id="mat_steel"]
+albedo_color = Color(0.314, 0.337, 0.388, 1)
+metallic = 0.15
+roughness = 0.85
+
+[sub_resource type="StandardMaterial3D" id="mat_cloth"]
+albedo_color = Color(0.929, 0.918, 0.886, 1)
+roughness = 0.95
+
+[sub_resource type="StandardMaterial3D" id="mat_cloth_shade"]
+albedo_color = Color(0.847, 0.831, 0.784, 1)
+roughness = 0.95
+
+[sub_resource type="StandardMaterial3D" id="mat_cross"]
+albedo_color = Color(0.769, 0.239, 0.208, 1)
+roughness = 0.85
+
+[sub_resource type="StandardMaterial3D" id="mat_bottle_red"]
+albedo_color = Color(0.851, 0.42, 0.384, 1)
+roughness = 0.7
+
+[sub_resource type="StandardMaterial3D" id="mat_bottle_mint"]
+albedo_color = Color(0.749, 0.847, 0.824, 1)
+roughness = 0.7
+
+[sub_resource type="BoxMesh" id="box_base"]
+material = SubResource("mat_frame")
+size = Vector3(1.5, 0.82, 0.9)
+
+[sub_resource type="BoxMesh" id="box_cloth_top"]
+material = SubResource("mat_cloth")
+size = Vector3(1.6, 0.06, 0.98)
+
+[sub_resource type="BoxMesh" id="box_cloth_drape"]
+material = SubResource("mat_cloth_shade")
+size = Vector3(1.58, 0.44, 0.04)
+
+[sub_resource type="BoxMesh" id="box_cross_small_h"]
+material = SubResource("mat_cross")
+size = Vector3(0.34, 0.11, 0.02)
+
+[sub_resource type="BoxMesh" id="box_cross_small_v"]
+material = SubResource("mat_cross")
+size = Vector3(0.11, 0.34, 0.02)
+
+[sub_resource type="CylinderMesh" id="cyl_post"]
+material = SubResource("mat_steel")
+top_radius = 0.045
+bottom_radius = 0.05
+height = 2.2
+
+[sub_resource type="BoxMesh" id="box_sign_board"]
+material = SubResource("mat_cloth")
+size = Vector3(0.88, 0.88, 0.08)
+
+[sub_resource type="BoxMesh" id="box_cross_big_h"]
+material = SubResource("mat_cross")
+size = Vector3(0.56, 0.18, 0.02)
+
+[sub_resource type="BoxMesh" id="box_cross_big_v"]
+material = SubResource("mat_cross")
+size = Vector3(0.18, 0.56, 0.02)
+
+[sub_resource type="BoxMesh" id="box_tray"]
+material = SubResource("mat_steel")
+size = Vector3(0.62, 0.04, 0.38)
+
+[sub_resource type="CylinderMesh" id="cyl_bottle_a"]
+material = SubResource("mat_bottle_red")
+top_radius = 0.07
+bottom_radius = 0.07
+height = 0.24
+
+[sub_resource type="CylinderMesh" id="cyl_cap"]
+material = SubResource("mat_steel")
+top_radius = 0.04
+bottom_radius = 0.04
+height = 0.05
+
+[sub_resource type="CylinderMesh" id="cyl_bottle_b"]
+material = SubResource("mat_bottle_mint")
+top_radius = 0.065
+bottom_radius = 0.065
+height = 0.2
+
+[sub_resource type="BoxMesh" id="box_case"]
+material = SubResource("mat_cloth")
+size = Vector3(0.34, 0.1, 0.14)
+
+[sub_resource type="SphereShape3D" id="InteractionShape"]
+resource_local_to_scene = true
+radius = 1.5
+
+[node name="MedicalFacility" type="Node3D" node_paths=PackedStringArray("interaction_area")]
+script = ExtResource("1_facility")
+interaction_area = NodePath("InteractionArea")
+
+[node name="Visuals" type="Node3D" parent="." groups=["tuner_geometry"]]
+
+[node name="FrameBase" type="MeshInstance3D" parent="Visuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.41, 0)
+mesh = SubResource("box_base")
+
+[node name="ClothTop" type="MeshInstance3D" parent="Visuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.85, 0)
+mesh = SubResource("box_cloth_top")
+
+[node name="ClothDrape" type="MeshInstance3D" parent="Visuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.65, 0.485)
+mesh = SubResource("box_cloth_drape")
+
+[node name="CrossFrontH" type="MeshInstance3D" parent="Visuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.65, 0.51)
+mesh = SubResource("box_cross_small_h")
+
+[node name="CrossFrontV" type="MeshInstance3D" parent="Visuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.65, 0.51)
+mesh = SubResource("box_cross_small_v")
+
+[node name="SignPost" type="MeshInstance3D" parent="Visuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.52, 1.12, -0.32)
+mesh = SubResource("cyl_post")
+
+[node name="SignBoard" type="MeshInstance3D" parent="Visuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.52, 2.22, -0.32)
+mesh = SubResource("box_sign_board")
+
+[node name="CrossSignFrontH" type="MeshInstance3D" parent="Visuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.52, 2.22, -0.275)
+mesh = SubResource("box_cross_big_h")
+
+[node name="CrossSignFrontV" type="MeshInstance3D" parent="Visuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.52, 2.22, -0.275)
+mesh = SubResource("box_cross_big_v")
+
+[node name="CrossSignBackH" type="MeshInstance3D" parent="Visuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.52, 2.22, -0.365)
+mesh = SubResource("box_cross_big_h")
+
+[node name="CrossSignBackV" type="MeshInstance3D" parent="Visuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.52, 2.22, -0.365)
+mesh = SubResource("box_cross_big_v")
+
+[node name="Tray" type="MeshInstance3D" parent="Visuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.28, 0.9, 0.08)
+mesh = SubResource("box_tray")
+
+[node name="BottleA" type="MeshInstance3D" parent="Visuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.14, 1.04, 0.12)
+mesh = SubResource("cyl_bottle_a")
+
+[node name="BottleACap" type="MeshInstance3D" parent="Visuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.14, 1.185, 0.12)
+mesh = SubResource("cyl_cap")
+
+[node name="BottleB" type="MeshInstance3D" parent="Visuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.38, 1.02, 0.1)
+mesh = SubResource("cyl_bottle_b")
+
+[node name="BottleBCap" type="MeshInstance3D" parent="Visuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.38, 1.145, 0.1)
+mesh = SubResource("cyl_cap")
+
+[node name="SyringeCase" type="MeshInstance3D" parent="Visuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.24, 0.97, -0.08)
+mesh = SubResource("box_case")
+
+[node name="InteractionArea" type="Area3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.8, 0)
+collision_layer = 0
+monitorable = false
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="InteractionArea"]
+shape = SubResource("InteractionShape")
+
+[node name="OmniLight3D" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.3, 2.85, 0.2)
+light_color = Color(1, 0.88, 0.85, 1)
+light_energy = 1.5
+omni_range = 6.0

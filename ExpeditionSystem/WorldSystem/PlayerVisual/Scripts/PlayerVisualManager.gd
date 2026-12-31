@@ -4,6 +4,7 @@ class_name PlayerVisualManager
 extends Node3D
 
 signal encounter_approach_finished(transition_id: int, succeeded: bool)
+signal movement_resolved(delta: float, sprinting: bool, moved: bool)
 
 @export_group("子节点引用")
 @export var player: PlayerController
@@ -28,6 +29,8 @@ signal encounter_approach_finished(transition_id: int, succeeded: bool)
 
 var current_mode: String = "explore"
 @export var use_hand_overlay := false
+@export var use_sword_overlay: bool = true
+@export var hide_hands_in_modal: bool = false
 const HandOverlay = preload("res://ExpeditionSystem/WorldSystem/PlayerVisual/Scripts/FirstPersonHands.gd")
 const AttackFeedback = preload("res://ExpeditionSystem/WorldSystem/PlayerVisual/Scripts/PlayerAttackFeedback.gd")
 @onready var _attack := get_node_or_null("PlayerAttackFeedback") as AttackFeedback
@@ -74,12 +77,14 @@ func _ready() -> void:
 	if not _validate_required_dependencies():
 		return
 	if use_hand_overlay:
-		_hands = get_node_or_null("FirstPersonHands")
-		if not _hands or not _hands.setup(lantern_controller):
+		_hands = get_node_or_null("FirstPersonHands") as HandOverlay
+		if not _hands or not is_instance_valid(lantern_controller) or not _hands.setup(lantern_controller, use_sword_overlay, hide_hands_in_modal):
 			_hands = null
 			push_warning("[PlayerVisualManager] 二维前景不可用，沿用三维提灯")
 	# 监听 Player 的运动信号
 	player.movement_state_changed.connect(_on_player_movement_changed)
+	player.movement_resolved.connect(movement_resolved.emit)
+	player.approach_progress_changed.connect(_on_approach_progress_changed)
 	if not player.cinematic_approach_finished.is_connected(
 		_on_cinematic_approach_finished
 	):
@@ -230,6 +235,7 @@ func start_encounter_approach(target: Node3D, transition_id: int, allow_movement
 	):
 		return false
 	_active_approach_id = transition_id
+	_on_approach_progress_changed(transition_id, 0.0)
 	return true
 
 
@@ -240,6 +246,8 @@ func cancel_encounter_approach(transition_id: int = -1) -> bool:
 	var cancelled := false
 	if is_instance_valid(player):
 		cancelled = player.cancel_cinematic_approach(transition_id)
+	if _hands and _active_approach_id >= 0:
+		_hands.set_approach_progress(0.0)
 	_active_approach_id = -1
 	return cancelled
 
@@ -262,6 +270,12 @@ func _set_debug_active(active: bool) -> void:
 		if debug_free_camera.has_method("set_active"):
 			debug_free_camera.set_active(active)
 
+# 将世界层的奔跑资格应用于实际移动，不改变运镜速度。
+func set_sprint_allowed(allowed: bool) -> void:
+	if is_instance_valid(player):
+		player.set_sprint_allowed(allowed)
+
+
 ## 运动中继：把物理层的数值传递给表现层。
 func _on_player_movement_changed(delta: float, speed: float, is_on_floor: bool, is_sprinting: bool) -> void:
 	if bob_mount and bob_mount.has_method("apply_bob"):
@@ -276,5 +290,28 @@ func _on_player_movement_changed(delta: float, speed: float, is_on_floor: bool, 
 func _on_cinematic_approach_finished(approach_id: int, succeeded: bool) -> void:
 	if approach_id != _active_approach_id:
 		return
+	_on_approach_progress_changed(approach_id, 1.0 if succeeded else 0.0)
 	_active_approach_id = -1
 	encounter_approach_finished.emit(approach_id, succeeded)
+
+
+# 旧运镜不能覆盖本次换手。
+func _on_approach_progress_changed(transition_id: int, progress: float) -> void:
+	if transition_id == _active_approach_id and _hands:
+		_hands.set_approach_progress(progress)
+
+
+# 成对更新控制器，不修改自动接近速度。
+func set_debug_movement_speeds(walk: float, sprint: float) -> bool:
+	if not is_instance_valid(player):
+		return false
+	player.walk_speed = walk
+	player.sprint_speed = sprint
+	return true
+
+
+# 读取当前角色的实际速度。
+func get_debug_movement_speeds() -> Dictionary:
+	if not is_instance_valid(player):
+		return {}
+	return {"walk": player.walk_speed, "sprint": player.sprint_speed}

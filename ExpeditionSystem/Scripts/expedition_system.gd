@@ -8,6 +8,7 @@ const LootDefinition = preload("res://Scripts/Content/LootDefinition.gd")
 const MaterialDefinition = preload("res://Scripts/Content/MaterialDefinition.gd")
 const ConsumableContracts = preload("res://PlayerLoadoutSystem/consumable_contracts.gd")
 const ExpeditionConsumableContracts = preload("res://ExpeditionSystem/Scripts/ExpeditionConsumableContracts.gd")
+const Profile = preload("res://PlayerLoadoutSystem/player_profile.gd")
 
 signal death_confirmed
 signal return_to_base_requested
@@ -82,10 +83,27 @@ func initialize_player_data(request: ExpeditionInitializationRequest) -> Expedit
 			push_error("[ExpeditionSystem] 玩家数据初始化失败：消耗品定义缺失 %s。" % id)
 			return ExpeditionInitializationResult.new(false)
 		consumable_definitions[id] = consumable
+	var medical_recipes: Dictionary = {}
+	var recipe_ids: Array[StringName] = ContentCatalog.get_expedition_recipe_ids()
+	for raw_recipe_id in recipe_ids:
+		var recipe_id := StringName(raw_recipe_id)
+		var soul_cost := ContentCatalog.get_expedition_soul_cost(recipe_id)
+		var recipe_consumable := consumable_definitions.get(recipe_id) as ConsumableDefinition
+		if (
+			recipe_id == &"" or not ContentCatalog.has_expedition_recipe(recipe_id)
+			or recipe_consumable == null or recipe_consumable.get_content_id() != recipe_id
+			or recipe_consumable.get_heal_amount() <= 0 or soul_cost < 1 or soul_cost > Profile.MAX_COUNT
+		):
+			push_error("[ExpeditionSystem] 玩家数据初始化失败：远征制作配方数据异常 %s。" % String(recipe_id))
+			return ExpeditionInitializationResult.new(false)
+		medical_recipes[recipe_id] = soul_cost
+	if recipe_ids.is_empty() or medical_recipes.is_empty():
+		push_error("[ExpeditionSystem] 玩家数据初始化失败：正式远征制作配方为空。")
+		return ExpeditionInitializationResult.new(false)
 	return ExpeditionInitializationResult.new(_expedition_manager.initialize_player_data(
 		request.source_weapon, request.carried_limit_grams, request.storage_limit_grams,
 		loot_definitions, material_definitions, 0, consumable_definitions,
-		request.backpack_consumables, request.quick_slots
+		request.backpack_consumables, request.quick_slots, medical_recipes
 	))
 
 

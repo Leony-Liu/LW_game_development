@@ -7,8 +7,13 @@ const Settlement = preload("res://ExpeditionSystem/Scripts/ExpeditionExtractionS
 const Weapon = preload("res://Scripts/RefCounted/WeaponInstance.gd")
 const Contracts = preload("res://PlayerLoadoutSystem/warehouse_contracts.gd")
 const ConsumableContracts = preload("res://PlayerLoadoutSystem/consumable_contracts.gd")
+const RackContracts = preload("res://PlayerLoadoutSystem/weapon_rack_contracts.gd")
 const TransferRequest = Manager.TransferRequest
 const TransferResult = Manager.TransferResult
+const WeaponRackSnapshot = RackContracts.WeaponRackSnapshot
+const WeaponEquipRequest = RackContracts.WeaponEquipRequest
+const WeaponEquipResult = RackContracts.WeaponEquipResult
+const ExpeditionPreparationSnapshot = RackContracts.ExpeditionPreparationSnapshot
 const WarehouseSnapshot = Contracts.WarehouseSnapshot
 const DismantleRequest = Contracts.DismantleRequest
 const DismantlePreview = Contracts.DismantlePreview
@@ -55,9 +60,35 @@ func _ready() -> void:
 func open_profile(config: NewGameConfig) -> bool:
 	return _manager != null and _manager.open_profile(config)
 
-# 提供独立的武器与双牌组快照。
+# 提供独立的当前装备武器与双牌组快照。
 func get_weapon_snapshot() -> Weapon:
 	return _manager.get_weapon_snapshot() if _manager != null else null
+
+# 提供武器架独立展示快照，不暴露长期模型内部对象。
+func get_weapon_rack_snapshot() -> WeaponRackSnapshot:
+	return _manager.get_weapon_rack_snapshot() if _manager != null else null
+
+# 提供指定持有武器（含未装备）的独立深拷贝快照。
+func get_owned_weapon_snapshot(weapon_uid: String) -> Weapon:
+	return _manager.get_owned_weapon_snapshot(weapon_uid) if _manager != null else null
+
+# 提交正式换装请求，成功落盘后返回含最新武器架快照的结果。
+func equip_weapon(request: WeaponEquipRequest) -> WeaponEquipResult:
+	if _manager == null:
+		return WeaponEquipResult.new(false, "玩家数据不可用。", null)
+	return _manager.equip_weapon(request)
+
+# 提供出征确认界面使用的同一份出征准备摘要。
+func get_expedition_preparation_snapshot() -> ExpeditionPreparationSnapshot:
+	return _manager.get_expedition_preparation_snapshot() if _manager != null else null
+
+# 查询武器架初始/当前架位容量上限。
+func get_weapon_rack_capacity() -> int:
+	return _manager.get_weapon_rack_capacity() if _manager != null else 0
+
+# 查询当前容量是否还能接收新武器（不含商店领取逻辑）。
+func can_accept_weapon() -> bool:
+	return _manager.can_accept_weapon() if _manager != null else false
 
 # 返回基地旧面板所需的兼容材料字典。
 func get_material_balances() -> Dictionary:

@@ -3,6 +3,8 @@
 class_name ExpeditionResultUI
 extends CanvasLayer
 
+const InkStyle = preload("res://UI/InkTextStyle.gd")
+
 signal victory_confirmed
 signal restart_requested
 signal extraction_return_retry_pressed
@@ -26,10 +28,19 @@ func _ready() -> void:
 	confirm_button.pressed.connect(_on_confirm_pressed)
 	restart_button.pressed.connect(_on_restart_pressed)
 	extraction_retry_button.pressed.connect(extraction_return_retry_pressed.emit)
+	InkStyle.apply_button(confirm_button, &"action")
+	InkStyle.apply_button(restart_button, &"action")
+	InkStyle.apply_button(extraction_retry_button, &"action")
 
 
 # 展示对应结果，并将键盘焦点交给唯一操作按钮。
-func show_result(is_player_victory: bool) -> void:
+func show_result(is_player_victory: bool, progress: Dictionary = {}) -> void:
+	%VictoryProgress.visible = is_player_victory and not progress.is_empty()
+	if %VictoryProgress.visible:
+		var detail := "撤离进度  %d / %d" % [progress.earned, progress.required]
+		if progress.unlocked:
+			detail = "升降梯已解锁" if progress.just_unlocked else "可使用升降梯撤离"
+		%VictoryProgress.text = "获得魂  +%d\n%s" % [progress.reward, detail]
 	extraction_retry_panel.hide()
 	_clear_game_over_status()
 	victory_panel.visible = is_player_victory
@@ -75,6 +86,7 @@ func show_death_return_status(message_text: String) -> void:
 		status_label.text = message_text
 		status_label.show()
 	restart_button.disabled = false
+	InkStyle.refresh_button_style(restart_button)
 	restart_button.grab_focus()
 
 

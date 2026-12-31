@@ -89,15 +89,15 @@ theme_override_constants/separation = 16
 [node name="Title" type="Label" parent="Window/Margin/Content/Header"]
 unique_name_in_owner = true
 layout_mode = 2
+theme_type_variation = &"InkHeavyMedium"
 size_flags_horizontal = 3
-theme_override_fonts/font = ExtResource("font_medium")
 theme_override_font_sizes/font_size = 30
 text = "基地医疗台"
 
 [node name="StationTag" type="Label" parent="Window/Margin/Content/Header"]
 layout_mode = 2
+theme_type_variation = &"InkBoldBody"
 size_flags_vertical = 4
-theme_override_colors/font_color = Color(0.85, 0.84, 0.8, 1)
 theme_override_font_sizes/font_size = 19
 text = "开发版开放 · 即时完成 · 不占仓库承重"
 
@@ -110,8 +110,7 @@ text = "关闭 (Esc)"
 [node name="MaterialsSummaryLabel" type="Label" parent="Window/Margin/Content"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_outline_color = Color(0.04, 0.035, 0.03, 0.74)
-theme_override_constants/outline_size = 4
+theme_type_variation = &"InkBoldBody"
 theme_override_font_sizes/font_size = 20
 text = "材料读取中..."
 autowrap_mode = 3
@@ -134,7 +133,7 @@ theme_override_constants/separation = 8
 [node name="ListHeader" type="Label" parent="Window/Margin/Content/Body/LeftPanel/LeftBox"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_fonts/font = ExtResource("font_medium")
+theme_type_variation = &"InkHeavySmall"
 theme_override_font_sizes/font_size = 22
 text = "血针制作列表"
 
@@ -154,6 +153,7 @@ theme_override_constants/separation = 8
 unique_name_in_owner = true
 visible = false
 layout_mode = 2
+theme_type_variation = &"InkBoldBody"
 theme_override_colors/font_color = Color(0.95, 0.72, 0.62, 1)
 theme_override_font_sizes/font_size = 20
 text = "医疗制作数据不可用"
@@ -161,7 +161,7 @@ autowrap_mode = 3
 
 [node name="ListHintLabel" type="Label" parent="Window/Margin/Content/Body/LeftPanel/LeftBox"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.8, 0.79, 0.75, 1)
+theme_type_variation = &"InkBoldBody"
 theme_override_font_sizes/font_size = 18
 text = "鼠标点击，或方向键聚焦后按 Enter 选择；材料不足也可查看详情。"
 autowrap_mode = 3
@@ -201,8 +201,8 @@ stretch_mode = 5
 unique_name_in_owner = true
 custom_minimum_size = Vector2(92, 0)
 layout_mode = 2
+theme_type_variation = &"InkBoldBody"
 size_flags_vertical = 4
-theme_override_colors/font_color = Color(0.88, 0.87, 0.83, 1)
 theme_override_font_sizes/font_size = 18
 text = "[消耗品]"
 horizontal_alignment = 1
@@ -216,7 +216,7 @@ theme_override_constants/separation = 2
 [node name="DetailNameLabel" type="Label" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox/DetailTopBar/DetailTitleBox"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_fonts/font = ExtResource("font_medium")
+theme_type_variation = &"InkHeavyMedium"
 theme_override_font_sizes/font_size = 26
 text = "小型血针"
 autowrap_mode = 3
@@ -224,33 +224,34 @@ autowrap_mode = 3
 [node name="WarehouseStockLabel" type="Label" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox/DetailTopBar/DetailTitleBox"]
 unique_name_in_owner = true
 layout_mode = 2
+theme_type_variation = &"InkBoldBody"
 theme_override_font_sizes/font_size = 19
 text = "当前仓库库存：0 支（不计入仓库承重）"
 
 [node name="UsageLabel" type="Label" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_color = Color(0.92, 0.91, 0.88, 1)
+theme_type_variation = &"InkBoldBody"
 theme_override_font_sizes/font_size = 19
 autowrap_mode = 3
 
 [node name="EffectLabel" type="Label" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_fonts/font = ExtResource("font_medium")
+theme_type_variation = &"InkBoldBody"
 theme_override_font_sizes/font_size = 21
 text = "恢复 HP：0    冷却：0 逻辑时间"
 
 [node name="CooldownNoteLabel" type="Label" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_color = Color(0.85, 0.84, 0.8, 1)
+theme_type_variation = &"InkBoldBody"
 theme_override_font_sizes/font_size = 18
 autowrap_mode = 3
 
 [node name="MaterialsTitle" type="Label" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox"]
 layout_mode = 2
-theme_override_fonts/font = ExtResource("font_medium")
+theme_type_variation = &"InkHeavySmall"
 theme_override_font_sizes/font_size = 20
 text = "制作所需材料"
 
@@ -261,17 +262,17 @@ theme_override_constants/separation = 8
 [node name="HName" type="Label" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox/MaterialColumns"]
 custom_minimum_size = Vector2(110, 0)
 layout_mode = 2
+theme_type_variation = &"InkBoldSmall"
 size_flags_horizontal = 3
 size_flags_stretch_ratio = 1.4
-theme_override_colors/font_color = Color(0.82, 0.81, 0.77, 1)
 theme_override_font_sizes/font_size = 17
 text = "材料"
 
 [node name="HUnit" type="Label" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox/MaterialColumns"]
 custom_minimum_size = Vector2(72, 0)
 layout_mode = 2
+theme_type_variation = &"InkBoldSmall"
 size_flags_horizontal = 3
-theme_override_colors/font_color = Color(0.82, 0.81, 0.77, 1)
 theme_override_font_sizes/font_size = 17
 text = "单份"
 horizontal_alignment = 2
@@ -279,9 +280,9 @@ horizontal_alignment = 2
 [node name="HOwned" type="Label" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox/MaterialColumns"]
 custom_minimum_size = Vector2(104, 0)
 layout_mode = 2
+theme_type_variation = &"InkBoldSmall"
 size_flags_horizontal = 3
 size_flags_stretch_ratio = 1.2
-theme_override_colors/font_color = Color(0.82, 0.81, 0.77, 1)
 theme_override_font_sizes/font_size = 17
 text = "拥有"
 horizontal_alignment = 2
@@ -289,9 +290,9 @@ horizontal_alignment = 2
 [node name="HTotal" type="Label" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox/MaterialColumns"]
 custom_minimum_size = Vector2(120, 0)
 layout_mode = 2
+theme_type_variation = &"InkBoldSmall"
 size_flags_horizontal = 3
 size_flags_stretch_ratio = 1.4
-theme_override_colors/font_color = Color(0.82, 0.81, 0.77, 1)
 theme_override_font_sizes/font_size = 17
 text = "本次需求"
 horizontal_alignment = 2
@@ -299,9 +300,9 @@ horizontal_alignment = 2
 [node name="HMissing" type="Label" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox/MaterialColumns"]
 custom_minimum_size = Vector2(96, 0)
 layout_mode = 2
+theme_type_variation = &"InkBoldSmall"
 size_flags_horizontal = 3
 size_flags_stretch_ratio = 1.2
-theme_override_colors/font_color = Color(0.82, 0.81, 0.77, 1)
 theme_override_font_sizes/font_size = 17
 text = "缺少"
 horizontal_alignment = 2
@@ -318,14 +319,15 @@ theme_override_constants/separation = 12
 [node name="MaxLabel" type="Label" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox/MaxAndStockBar"]
 unique_name_in_owner = true
 layout_mode = 2
+theme_type_variation = &"InkBoldBody"
 size_flags_horizontal = 3
-theme_override_fonts/font = ExtResource("font_medium")
 theme_override_font_sizes/font_size = 20
 text = "最多可制作：0 支"
 
 [node name="ProduceLabel" type="Label" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox/MaxAndStockBar"]
 unique_name_in_owner = true
 layout_mode = 2
+theme_type_variation = &"InkBoldBody"
 theme_override_font_sizes/font_size = 19
 text = "本次计划产出：1 支"
 horizontal_alignment = 2
@@ -374,7 +376,7 @@ disabled = true
 [node name="WarehouseHintLabel" type="Label" parent="Window/Margin/Content/Body/RightPanel/DetailScroll/DetailBox"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_color = Color(0.86, 0.85, 0.81, 1)
+theme_type_variation = &"InkBoldBody"
 theme_override_font_sizes/font_size = 18
 text = "制作完成后成品直接存入基地仓库，不进入背包、不自动装备到快捷槽；不消耗魂。"
 autowrap_mode = 3
@@ -383,5 +385,6 @@ autowrap_mode = 3
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 58)
 layout_mode = 2
+theme_type_variation = &"InkBoldBody"
 theme_override_font_sizes/font_size = 20
 autowrap_mode = 3

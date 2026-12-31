@@ -8,6 +8,7 @@ signal consumable_unequip_requested(request: ConsumableContracts.ConsumableUnequ
 signal consumable_swap_requested(request: ConsumableContracts.ConsumableSwapRequest)
 signal consumable_use_requested(request: ExpeditionConsumableContracts.ExpeditionConsumableUseRequest)
 
+const InkStyle = preload("res://UI/InkTextStyle.gd")
 const Contracts = preload("res://ExpeditionSystem/Scripts/ExpeditionLootContracts.gd")
 const ConsumableContracts = preload("res://PlayerLoadoutSystem/consumable_contracts.gd")
 const ExpeditionConsumableContracts = preload("res://ExpeditionSystem/Scripts/ExpeditionConsumableContracts.gd")
@@ -97,19 +98,22 @@ func _ready() -> void:
 	_orig_detail_sep = %ItemDetails.get_theme_constant("separation")
 	_content_vbox = %QuickBarPanel.get_parent() as VBoxContainer
 	_orig_content_sep = _content_vbox.get_theme_constant("separation")
+	InkStyle.apply_label_settings(_orig_fact_settings, &"body")
 	if _orig_fact_settings != null:
 		_compact_fact_settings = LabelSettings.new()
-		_compact_fact_settings.font = _orig_fact_settings.font
 		_compact_fact_settings.font_size = 21
 		_compact_fact_settings.line_spacing = 3
-		_compact_fact_settings.outline_size = 5
-		_compact_fact_settings.outline_color = _orig_fact_settings.outline_color
+		InkStyle.apply_label_settings(_compact_fact_settings, &"compact")
 		_compact_hint_settings = LabelSettings.new()
-		_compact_hint_settings.font = _orig_fact_settings.font
 		_compact_hint_settings.font_size = 18
 		_compact_hint_settings.line_spacing = 2
-		_compact_hint_settings.outline_size = 4
-		_compact_hint_settings.outline_color = _orig_fact_settings.outline_color
+		InkStyle.apply_label_settings(_compact_hint_settings, &"compact")
+	for button: Button in [
+		%BackpackTab, %WeaponTab, %CloseButton,
+		%LootCategoryButton, %ConsumableCategoryButton,
+		%EquipSlotButton, %UnequipSlotButton, %SwapSlotButton, %UseConsumableButton,
+	]:
+		InkStyle.apply_button(button, &"button")
 
 
 # 旧兼容入口：只展示战利品列表，隐藏全部消耗品控件；基地请用 open_base_menu。
@@ -162,7 +166,8 @@ func open_base_menu(combat_cards: Array[CardInstance], consumable_snapshot: Cons
 func open_expedition_menu(
 	combat_cards: Array[CardInstance],
 	backpack: Contracts.ExpeditionLootContainerView,
-	consumable_view: ExpeditionConsumableContracts.ExpeditionConsumableSnapshot
+	consumable_view: ExpeditionConsumableContracts.ExpeditionConsumableSnapshot,
+	progress: Dictionary = {}
 ) -> void:
 	_session_id += 1
 	_base_consumable_mode = false
@@ -184,6 +189,12 @@ func open_expedition_menu(
 	_set_menu_feedback("", false)
 	_combat_cards.assign(combat_cards)
 	_build_inventory(_expedition_loot)
+	if not progress.is_empty():
+		var detail := "撤离进度  %d / %d" % [progress.earned, progress.required]
+		if progress.unlocked:
+			detail = "升降梯已解锁"
+		%ExtractionProgress.text = "随身魂  %d    %s" % [progress.balance, detail]
+		%ExtractionProgress.show()
 	_apply_expedition_category_state(false)
 	_show_backpack()
 	show()
@@ -495,6 +506,8 @@ func _has_all_slot_nodes() -> bool:
 
 
 func _reset_shared_labels() -> void:
+	if not _expedition_mode:
+		%ExtractionProgress.hide()
 	%ListHeader.get_node("Label").text = "随身物品"
 	%ListHeader.get_node("WeightHeading").text = "总重量"
 	%Weight.get_parent().get_node("WeightTitle").text = "随身承重"
@@ -796,6 +809,8 @@ func _refresh_slot_action_buttons() -> void:
 				source_text = item.display_name
 				break
 	%Action.text = "未装备源：%s   目标槽：%d" % [source_text, _selected_slot_index + 1]
+	for button: Button in [%EquipSlotButton, %UnequipSlotButton, %SwapSlotButton, %UseConsumableButton]:
+		InkStyle.refresh_button_style(button)
 
 
 # 使用按钮按当前详情目标启用；满血不禁用以让玩家看到明确拒绝原因。
@@ -807,6 +822,7 @@ func _refresh_expedition_use_button() -> void:
 		elif _selected_unequipped_id != &"" and _consumable_snapshot.get_backpack_unequipped_quantity(_selected_unequipped_id) >= 1:
 			has_target = true
 	%UseConsumableButton.disabled = _consumable_snapshot == null or not _exp_can_operate or not has_target
+	InkStyle.refresh_button_style(%UseConsumableButton)
 
 
 func _on_use_consumable_button_pressed() -> void:
@@ -826,7 +842,7 @@ func _on_use_consumable_button_pressed() -> void:
 
 
 func _set_menu_feedback(text: String, is_error: bool) -> void:
-	%ConsumableFeedback.add_theme_color_override("font_color", Color(1.0, 0.62, 0.52) if is_error else Color(0.96, 0.95, 0.92))
+	%ConsumableFeedback.add_theme_color_override("font_color", Color(1.0, 0.62, 0.52) if is_error else Color(1.0, 1.0, 1.0))
 	%ConsumableFeedback.text = text
 	%ConsumableFeedback.modulate.a = 1.0
 
@@ -940,8 +956,7 @@ func _attach_drag_preview(source: Control, text: String) -> void:
 	preview.text = text
 	preview.add_theme_font_size_override("font_size", 22)
 	preview.add_theme_color_override("font_color", Color.WHITE)
-	preview.add_theme_color_override("font_outline_color", Color(0.04, 0.035, 0.03, 0.85))
-	preview.add_theme_constant_override("outline_size", 6)
+	InkStyle.apply_label(preview, &"body")
 	source.set_drag_preview(preview)
 
 

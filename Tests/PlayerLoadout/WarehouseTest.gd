@@ -9,6 +9,9 @@ const Contracts = preload("res://PlayerLoadoutSystem/warehouse_contracts.gd")
 const ConsumableContracts = preload("res://PlayerLoadoutSystem/consumable_contracts.gd")
 const Calculator = preload("res://PlayerLoadoutSystem/warehouse_calculator.gd")
 const ConsumableCalc = preload("res://PlayerLoadoutSystem/consumable_calculator.gd")
+const WeaponInst = preload("res://Scripts/RefCounted/WeaponInstance.gd")
+const RackContracts = preload("res://PlayerLoadoutSystem/weapon_rack_contracts.gd")
+const DeckEditorScene = preload("res://BaseSystem/UI/WeaponDeckEditor.tscn")
 const CONFIG = preload("res://Scripts/NewGame.tres")
 
 const SHIELD := &"core:loot/iron_bound_shield"
@@ -80,6 +83,9 @@ func _run() -> void:
 		await _test_base_scene()
 		await _test_base_consumable_ui()
 		await _test_medical_station_ui()
+		_rack_ui_completed = false
+		await _test_weapon_rack_ui()
+		_check(_rack_ui_completed, "06B 武器架 UI 专项场景完整执行至末尾未被脚本错误中断")
 	else:
 		_check(false, "初始化隔离玩家档")
 	_cleanup()
@@ -1535,7 +1541,7 @@ func _test_medical_station_ui() -> void:
 		_check(_ui_base.get("_modal") == _base_script.Modal.MEDICAL_STATION and panel.visible and not ui.get_node("Prompt").visible, "真实 F 打开医疗台并隐藏 F 提示")
 		var visual = _ui_base.get("player_visual")
 		_check(visual.current_mode == "modal" and not visual.player.is_active and not visual.head.is_active and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE, "打开医疗台锁定移动/视角并释放鼠标")
-		_check(not ui.get_node("%WarehousePanel").visible and not ui.get_node("%PlayerMenu").visible and not ui.get_node("%DeckEditor").visible, "打开医疗台时其他面板全部隐藏")
+		_check(not ui.get_node("%WarehousePanel").visible and not ui.get_node("%PlayerMenu").visible and not ui.get_node("%WeaponRackPanel").visible, "打开医疗台时其他面板全部隐藏")
 		_check(int(panel.get("_quantity")) == 1 and panel.get("_selected_id") == SMALL, "医疗台默认选中第一项且数量为 1")
 
 		_press_real_key(KEY_TAB)
@@ -1653,6 +1659,7 @@ func _test_medical_station_ui() -> void:
 
 var _med_base: Node3D
 var _med_phase_done: Array[String] = []
+var _rack_ui_completed: bool = false
 
 func _mc_mat_map() -> Dictionary:
 	var out := {}
@@ -1920,3 +1927,421 @@ func _med_ui_withdraw_and_equip(panel: Control, med_area: Area3D, expected_mouse
 	await _ui_close_via_esc()
 	_check(_ui_mgr.get_warehouse_snapshot().total_weight_grams == _find_item_quantity(_ui_mgr.get_warehouse_snapshot(), BOWL) * int(_loot_defs[BOWL].get_weight_grams()), "仓库战利品承重仅计原战利品木碗，新制血针不计入承重")
 	_med_phase_done.append("withdraw_equip")
+
+
+# ---------------------------------------------------------------------------
+# 第 06 批 06B：真实 Base 场景武器架 F 交互、双牌组编辑、换装、会话与空状态验收
+# ---------------------------------------------------------------------------
+
+func _rack_row_in(container: Node, weapon_uid: String) -> Button:
+	for child in container.get_children():
+		if child.has_meta("weapon_uid") and String(child.get_meta("weapon_uid")) == weapon_uid:
+			return child as Button
+	return null
+
+
+func _count_weapon_rows(container: Node) -> int:
+	var count := 0
+	for child in container.get_children():
+		if child.has_meta("weapon_uid"):
+			count += 1
+	return count
+
+
+func _count_empty_slots(container: Node) -> int:
+	var count := 0
+	for child in container.get_children():
+		if String(child.name).begins_with("EmptySlot_"):
+			count += 1
+	return count
+
+
+func _right_click(control: Control) -> void:
+	if control == null or not is_instance_valid(control):
+		_check(false, "右键目标控件无效")
+		return
+	for down in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.device = 16
+		event.position = control.get_global_rect().get_center()
+		event.global_position = event.position
+		event.button_index = MOUSE_BUTTON_RIGHT
+		event.pressed = down
+		root.push_input(event, true)
+	await process_frame
+
+
+func _echo_f_key() -> void:
+	var event := InputEventKey.new()
+	event.device = 16
+	event.keycode = KEY_F
+	event.physical_keycode = KEY_F
+	event.pressed = true
+	event.echo = true
+	root.push_input(event, true)
+	await process_frame
+
+
+func _ui_seed_rack_profile(count: int, combat_sizes: Array = [], equipped_index: int = 0) -> Array[String]:
+	var weapons_list: Array = []
+	var uids: Array[String] = []
+	var template: WeaponData = root.get_node("AllWeaponData").get_weapon(3001)
+	var cards_dict: Dictionary = root.get_node("AllCardData").get_cards()
+	for i in count:
+		var w := WeaponInst.create_starting(template, cards_dict)
+		if i < combat_sizes.size() and int(combat_sizes[i]) >= 0:
+			while w.combat_deck.get_cards().size() > int(combat_sizes[i]):
+				var cards := w.combat_deck.get_cards()
+				w.combat_deck.transfer_to(w.reserve_deck, cards.back().unique_id)
+		weapons_list.append(w)
+		uids.append(w.unique_id)
+	var candidate: Profile = Profile.new()
+	candidate.warehouse_limit_grams = CONFIG.initial_warehouse_limit_grams
+	for w in weapons_list:
+		candidate.owned_weapons.append(w)
+	candidate.current_weapon_uid = uids[clampi(equipped_index, 0, uids.size() - 1)] if not uids.is_empty() else ""
+	candidate.expedition_was_active = false
+	_check(_ui_mgr._commit(candidate), "武器架 UI 准备 %d 把隔离武器档案" % count)
+	return uids
+
+
+func _ui_deck_uids_of(weapon_uid: String, combat: bool) -> Array:
+	var snap: WeaponInstance = _ui_mgr.get_owned_weapon_snapshot(weapon_uid)
+	if snap == null:
+		return []
+	var deck: CardContainer = snap.combat_deck if combat else snap.reserve_deck
+	var out: Array = []
+	for card in deck.get_cards():
+		out.append(card.unique_id)
+	return out
+
+
+func _test_weapon_rack_ui() -> void:
+	var entry := root.get_node("PlayerLoadoutSystem")
+	var original_entry_mgr = entry._manager
+	var saved_base: Node3D = _base
+	var saved_ui_base: Node3D = _ui_base
+	var saved_ui_mgr = _ui_mgr
+	var saved_ui_storage = _ui_storage
+	var saved_ui_slot := _ui_slot
+	var saved_ui_path := _ui_path
+
+	_ui_storage = Storage.new()
+	root.add_child(_ui_storage)
+	_ui_slot = "rack_ui_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()]
+	_ui_path = Storage.SAVE_DIR + _ui_slot + ".json"
+	_ui_mgr = Manager.new(
+		_ui_storage, root.get_node("AllCardData").get_cards(), root.get_node("AllWeaponData").get_weapons(),
+		_loot_defs, _material_defs, CONFIG.initial_warehouse_limit_grams, _consumable_defs, _mc_base_recipes()
+	)
+	_ui_mgr._slot_id = _ui_slot
+	_check(_ui_mgr.open_profile(CONFIG), "武器架 UI 隔离档创建成功")
+	entry._manager = _ui_mgr
+	_base_script = load("res://BaseSystem/Scripts/Base.gd")
+	var packed := load("res://BaseSystem/Base.tscn") as PackedScene
+	_ui_base = packed.instantiate()
+	_base = _ui_base
+	root.add_child(_ui_base)
+	current_scene = _ui_base
+	await process_frame
+	await process_frame
+
+	var ui: CanvasLayer = _ui_base.get("base_ui")
+	var panel: Control = ui.get_node("%WeaponRackPanel")
+	var editor_area: Area3D = _ui_base.get_node("Facility/testcardeditor/InteractionArea")
+	var warehouse_area: Area3D = _ui_base.get_node("Facility/Warehouse/InteractionArea")
+
+	_check(ui.validate_configuration() and panel.validate_configuration(), "武器架面板与 BaseUI 配置校验通过")
+	_check(ui.get_node_or_null("%DeckEditor") == null and panel.get_node("%DeckEditor") != null, "BaseUI 不再保留第二个独立牌组编辑器实例")
+	_check(_base_script.Modal.DECK_EDITOR == 2 and _base_script.Modal.MEDICAL_STATION == 6, "Modal 既有枚举整数值保持不变")
+
+	var uids := _ui_seed_rack_profile(3, [20, 18, 20], 0)
+	var w0_uid := uids[0]
+	var w1_uid := uids[1]
+	var w2_uid := uids[2]
+	await _move_player_to(editor_area)
+	_check(_base.get("_selected_area") == editor_area and ui.get_node("Prompt").visible, "真实玩家靠近武器架区域并选中唯一目标")
+	var prompt_text: String = ui.get_node("Prompt/Action").text
+	_check(prompt_text.contains("[F]") and prompt_text.contains("使用武器架") and not prompt_text.contains("编辑牌组"), "武器架屏幕 F 提示为「使用武器架」")
+
+	var open_file_before := FileAccess.get_file_as_string(_ui_path)
+	_press_real_key(KEY_F)
+	await process_frame
+	await process_frame
+	_check(_base.get("_modal") == _base_script.Modal.DECK_EDITOR and panel.visible and not ui.get_node("Prompt").visible, "按 F 打开武器架面板并隐藏提示")
+	var visual = _ui_base.get("player_visual")
+	_check(visual.current_mode == "modal" and not visual.player.is_active and not visual.head.is_active and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE, "打开武器架锁定移动与视角并释放鼠标")
+	var hands_layer: CanvasLayer = _ui_base.find_child("FirstPersonHands", true, false) as CanvasLayer
+	_check(hands_layer != null and not hands_layer.visible, "武器架模态隐藏二维左手持灯")
+	_check(not bool((_ui_base.get("runtime_tuner") as Node).get("_open_allowed")), "武器架模态禁止打开开发修改器")
+
+	# 嵌入编辑器外观无重复遮罩/外框/关闭按钮；右侧默认显示当前装备武器牌组。
+	var deck_editor: Control = panel.get_node("%DeckEditor")
+	_check(deck_editor.visible and not deck_editor.get_node("Dimmer").visible and not deck_editor.get_node("%CloseButton").visible and not deck_editor.get_node("%Status").visible, "嵌入编辑器隐藏自身遮罩/关闭按钮/内置状态行")
+	_check(deck_editor.get_node("Window").get("theme_override_styles/panel") is StyleBoxEmpty, "嵌入编辑器外层 Window 使用空样式无独立外框")
+	_check(String(deck_editor.get_node("%WeaponName").text).ends_with("01"), "右侧武器名使用稳定编号标签")
+	_check(String(deck_editor.get_node("%CombatCount").text) == "实战牌组 20/20" and deck_editor.get_node("%CombatGrid").get_child_count() == 20 and deck_editor.get_node("%ReserveRow").get_child_count() == 10, "右侧默认展示当前装备武器双牌组数量与卡片")
+
+	_check(String(panel.get_node("%CapacityLabel").text) == "架位 2/4" and String(panel.get_node("%OwnedSummaryLabel").text).contains("3 / 5"), "架位 2/4 与持有 3/5 展示正确")
+	_check(panel.get_node("%EquippedList").get_child_count() == 1 and _count_weapon_rows(panel.get_node("%RackList")) == 2 and _count_empty_slots(panel.get_node("%RackList")) == 2, "当前装备独立区域与架上 2 武器加 2 空位正确")
+	var eq_row := _rack_row_in(panel.get_node("%EquippedList"), w0_uid)
+	_check(eq_row != null and eq_row.get_node("Margin/Content/StateLabel").text == "已装备" and eq_row.button_pressed and String(panel.get_node("%EquipButton").text) == "已装备" and (panel.get_node("%EquipButton") as Button).disabled, "当前装备显示已装备标识且装备按钮禁用")
+
+	# 仅打开、切换查看、关闭不写盘；长按 F 不重复打开。
+	await _echo_f_key()
+	_press_real_key(KEY_F)
+	await process_frame
+	_check(int(_base.get("_modal")) == _base_script.Modal.DECK_EDITOR and panel.visible, "模态中长按/重复按 F 不重复打开")
+
+	var row_w1 := _rack_row_in(panel.get_node("%RackList"), w1_uid)
+	_click(row_w1)
+	await process_frame
+	_check(panel.get_selected_weapon_uid() == w1_uid and String(_ui_mgr._module.current.current_weapon_uid) == w0_uid, "单击架上武器仅切换查看对象而不自动装备")
+	var fresh_eq_row := _rack_row_in(panel.get_node("%EquippedList"), w0_uid)
+	var fresh_row_w1 := _rack_row_in(panel.get_node("%RackList"), w1_uid)
+	_check(fresh_eq_row != null and fresh_row_w1 != null and not fresh_eq_row.button_pressed and fresh_row_w1.button_pressed, "当前选中高亮随点击转移")
+	_check(String(deck_editor.get_node("%CombatCount").text) == "实战牌组 18/20" and deck_editor.get_node("%CombatGrid").get_child_count() == 18 and deck_editor.get_node("%ReserveRow").get_child_count() == 12, "未装备武器双牌组 18/12 正确显示")
+	_check(not (panel.get_node("%EquipButton") as Button).disabled and String(panel.get_node("%EquipButton").text) == "装备所选武器", "选中未装备武器时装备按钮可用")
+
+	# 编辑未装备武器双牌组：真实右键移牌立即保存且不影响当前装备。
+	var file_before_transfer := FileAccess.get_file_as_string(_ui_path)
+	var first_card_view: Control = deck_editor.get_node("%CombatGrid").get_child(0)
+	var card_to_move: String = String(first_card_view.get("card_uid"))
+	await _right_click(first_card_view)
+	var w1_after := _ui_mgr.get_owned_weapon_snapshot(w1_uid)
+	_check(w1_after.combat_deck.get_cards().size() == 17 and w1_after.reserve_deck.get_cards().size() == 13 and w1_after.reserve_deck.get_cards().back().unique_id == card_to_move, "未装备武器右键移牌成功、末尾追加且卡牌 UID 不变")
+	_check(_ui_mgr.get_owned_weapon_snapshot(w0_uid).combat_deck.get_cards().size() == 20 and _ui_mgr._module.current.current_weapon_uid == w0_uid, "编辑未装备武器不影响当前装备武器")
+	_check(FileAccess.get_file_as_string(_ui_path) != file_before_transfer and deck_editor.get_node("%CombatGrid").get_child_count() == 17, "右键移牌成功立即写盘并刷新右侧卡片")
+
+	# 满架 20 张拒绝并显示明确原因（在当前装备 w0 上从备用右键移实战）。
+	_click(_rack_row_in(panel.get_node("%EquippedList"), w0_uid))
+	await process_frame
+	var file_before_full_fail := FileAccess.get_file_as_string(_ui_path)
+	var reserve_first: Control = deck_editor.get_node("%ReserveRow").get_child(0)
+	await _right_click(reserve_first)
+	_check(String(panel.get_node("%StatusLabel").text).contains("已满") and _ui_mgr.get_owned_weapon_snapshot(w0_uid).combat_deck.get_cards().size() == 20 and FileAccess.get_file_as_string(_ui_path) == file_before_full_fail, "实战满 20 右键移动被拒绝并在面板显示明确反馈且数据/文件不变")
+
+	# 旧卡牌右键回调与旧拖拽载荷在切换武器后失效，跨武器卡 UID 请求被拒。
+	_click(_rack_row_in(panel.get_node("%RackList"), w1_uid))
+	await process_frame
+	await process_frame
+	var old_card_view: Control = deck_editor.get_node("%CombatGrid").get_child(0)
+	var stale_session: int = int(old_card_view.get("session_id"))
+	var stale_card_uid: String = String(old_card_view.get("card_uid"))
+	var old_right_callback := Callable(deck_editor, "_on_transfer_requested").bind(stale_session)
+	var old_payload := {"kind": "weapon_deck_card", "session_id": stale_session, "source_id": "combat_deck", "card_uid": stale_card_uid}
+	_click(_rack_row_in(panel.get_node("%RackList"), w2_uid))
+	await process_frame
+	_check(panel.get_editor_session_id() != stale_session, "切换查看武器生成新的编辑器 session_id")
+	var rev_before_stale := int(_ui_mgr._revision)
+	deck_editor._on_card_dropped(old_payload, "reserve_deck")
+	old_right_callback.call("combat_deck", stale_card_uid)
+	# 同会话伪造其他武器的卡牌 UID：编辑器与业务层双重拦截。
+	deck_editor._on_transfer_requested("combat_deck", stale_card_uid, deck_editor.session_id)
+	_check(int(_ui_mgr._revision) == rev_before_stale and _ui_mgr.get_owned_weapon_snapshot(w0_uid).reserve_deck.find_card(stale_card_uid) == null and _ui_mgr.get_owned_weapon_snapshot(w2_uid).reserve_deck.find_card(stale_card_uid) == null, "旧拖拽、旧右键回调与跨武器卡 UID 均未触发转移")
+	# 面板层伪造非当前选中武器的移牌请求同样被拒绝。
+	panel._on_deck_transfer_requested("combat_deck", stale_card_uid)
+	panel.transfer_requested.emit(w0_uid, "combat_deck", stale_card_uid)
+	_check(int(_ui_mgr._revision) == rev_before_stale and _ui_mgr.get_owned_weapon_snapshot(w0_uid).reserve_deck.find_card(stale_card_uid) == null, "跨武器 Base 移牌意图被拒绝且数据不变")
+
+	# Tab、其他设施与修改器在武器架模态中互斥。
+	_press_real_key(KEY_TAB)
+	await process_frame
+	_press_real_key(KEY_QUOTELEFT)
+	await process_frame
+	_ui_base._open_facility(warehouse_area)
+	_check(_base.get("_modal") == _base_script.Modal.DECK_EDITOR and panel.visible and not (ui.get_node("%PlayerMenu") as Control).visible and not bool((_ui_base.get("runtime_tuner") as Node).call("is_panel_open")), "武器架模态与 Tab/修改器/其他设施互斥")
+
+	# 点击装备所选武器：正式换装立即保存、标识/选中/右侧牌组刷新、编号不变。
+	_click(_rack_row_in(panel.get_node("%RackList"), w1_uid))
+	await process_frame
+	_check(panel.get_selected_weapon_uid() == w1_uid, "重新选中 w1 查看其双牌组")
+	_click(panel.get_node("%EquipButton"))
+	await process_frame
+	_check(String(_ui_mgr._module.current.current_weapon_uid) == w1_uid and _ui_mgr.get_weapon_snapshot().unique_id == w1_uid, "点击装备按钮后正式当前装备变为 w1")
+	var saved_env: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(_ui_path))
+	_check(String(saved_env.modules_data.player_profile.current_weapon_uid) == w1_uid, "换装结果立即持久化到隔离存档 JSON")
+	_check(panel.get_selected_weapon_uid() == w1_uid and panel.get_node("%EquipButton").text == "已装备" and (panel.get_node("%EquipButton") as Button).disabled, "换装后选中保持刚装备武器且装备按钮显示已装备禁用")
+	var new_eq_row := _rack_row_in(panel.get_node("%EquippedList"), w1_uid)
+	_check(new_eq_row != null and new_eq_row.button_pressed and _rack_row_in(panel.get_node("%RackList"), w0_uid) != null, "当前装备区与架上列表随换装正确换位")
+	var old_label_check := _rack_row_in(panel.get_node("%RackList"), w0_uid)
+	_check(old_label_check != null and String(old_label_check.get_node("Margin/Content/NameLabel").text).ends_with("01") and String(new_eq_row.get_node("Margin/Content/NameLabel").text).ends_with("02"), "换装后同型号武器显示编号不变")
+	_check(deck_editor.get_weapon_instance() != null and deck_editor.get_weapon_instance().unique_id == w1_uid, "右侧牌组显示刚装备武器实例副本")
+
+	# 仅选择/打开/关闭不保存（换装后记录基线文件字节）。
+	await _ui_close_via_esc()
+	_check(_base.get("_modal") == _base_script.Modal.NONE and not panel.visible and _controls_restored() and hands_layer.visible and bool((_ui_base.get("runtime_tuner") as Node).get("_open_allowed")), "Esc 关闭武器架恢复探索控制、手部与修改器许可")
+
+	# Tab 武器页读取最新装备武器 w1 的实战牌组。
+	_press_real_key(KEY_TAB)
+	await process_frame
+	await process_frame
+	var menu: Control = ui.get_node("%PlayerMenu")
+	_check(_base.get("_modal") == _base_script.Modal.PLAYER_MENU and menu.visible, "Tab 打开基地玩家菜单")
+	_click(menu.get_node("%WeaponTab"))
+	await process_frame
+	await process_frame
+	var tab_grid: Control = menu.get_node("%WeaponView").get_node("%CombatGrid")
+	var tab_uids: Array = []
+	for child in tab_grid.get_children():
+		tab_uids.append(String(child.get("card_uid")))
+	_check(tab_uids == _ui_deck_uids_of(w1_uid, true) and tab_uids.size() == 17, "Tab 只读武器页反映换装后的最新装备实战牌组")
+	await _ui_close_via_esc()
+	_check(_controls_restored(), "Tab 菜单关闭后恢复探索控制")
+
+	# 关闭重开默认选中当前装备武器；打开/切换/关闭全程不写盘。
+	var clean_file_before := FileAccess.get_file_as_string(_ui_path)
+	await _move_player_to(editor_area)
+	_press_real_key(KEY_F)
+	await process_frame
+	await process_frame
+	_check(panel.visible and panel.get_selected_weapon_uid() == w1_uid, "重开武器架默认选中当前装备武器")
+	_click(_rack_row_in(panel.get_node("%RackList"), w2_uid))
+	await process_frame
+	_click(_rack_row_in(panel.get_node("%RackList"), w0_uid))
+	await process_frame
+	_click(panel.get_node("%CloseButton"))
+	await process_frame
+	_check(_base.get("_modal") == _base_script.Modal.NONE and not panel.visible and _controls_restored(), "点击关闭按钮关闭武器架并恢复控制")
+	_check(FileAccess.get_file_as_string(_ui_path) == clean_file_before, "打开、切换查看与关闭武器架均不写盘")
+	# 重新打开验证选中回到当前装备 w1（上一步选择了 w0）。
+	_press_real_key(KEY_F)
+	await process_frame
+	await process_frame
+	_check(panel.get_selected_weapon_uid() == w1_uid and deck_editor.get_weapon_instance().unique_id == w1_uid, "再次打开选中已复位为当前装备武器而非上次浏览对象")
+	await _ui_close_via_esc()
+
+	# 满架 4/4：空位为 0，仍可直接换装成功。
+	_ui_seed_rack_profile(5, [20, 20, 20, 20, 20], 0)
+	await _move_player_to(editor_area)
+	_press_real_key(KEY_F)
+	await process_frame
+	await process_frame
+	_check(String(panel.get_node("%CapacityLabel").text) == "架位 4/4" and _count_weapon_rows(panel.get_node("%RackList")) == 4 and _count_empty_slots(panel.get_node("%RackList")) == 0, "满架 5 把武器显示架位 4/4 且无空位占位")
+	var full_target: Button = null
+	for child in panel.get_node("%RackList").get_children():
+		if child.has_meta("weapon_uid"):
+			full_target = child as Button
+			break
+	var full_target_uid := String(full_target.get_meta("weapon_uid"))
+	_click(full_target)
+	await process_frame
+	_click(panel.get_node("%EquipButton"))
+	await process_frame
+	_check(_ui_mgr.get_weapon_rack_snapshot().rack_used == 4 and _ui_mgr.get_weapon_rack_snapshot().total_owned == 5 and panel.get_selected_weapon_uid() == full_target_uid, "满架点击装备按钮直接换装成功且容量不变")
+	await _ui_close_via_esc()
+
+	# 换装写盘失败回滚并在原面板重试成功。
+	var five_uids: Array[String] = []
+	for w in _ui_mgr._module.current.owned_weapons:
+		five_uids.append(w.unique_id)
+	var equip_target_uid := ""
+	for uid_value in five_uids:
+		if uid_value != String(_ui_mgr._module.current.current_weapon_uid):
+			equip_target_uid = uid_value
+			break
+	await _move_player_to(editor_area)
+	_press_real_key(KEY_F)
+	await process_frame
+	await process_frame
+	_click(_rack_row_in(panel.get_node("%RackList"), equip_target_uid))
+	await process_frame
+	var current_before_fail := String(_ui_mgr._module.current.current_weapon_uid)
+	var file_before_equip_fail := FileAccess.get_file_as_string(_ui_path)
+	_ui_block_write()
+	_click(panel.get_node("%EquipButton"))
+	await process_frame
+	_check(String(_ui_mgr._module.current.current_weapon_uid) == current_before_fail and String(panel.get_node("%StatusLabel").text).contains("保存失败") and FileAccess.get_file_as_string(_ui_path) == file_before_equip_fail and _rack_row_in(panel.get_node("%EquippedList"), current_before_fail) != null, "UI 换装写盘失败保留原装备与文件并显示原因")
+	_ui_unblock_write()
+	_click(panel.get_node("%EquipButton"))
+	await process_frame
+	_check(String(_ui_mgr._module.current.current_weapon_uid) == equip_target_uid and panel.get_selected_weapon_uid() == equip_target_uid, "UI 解除写盘故障后原地重试换装成功")
+	await _ui_close_via_esc()
+
+	# 移牌写盘失败回滚并在原面板重试成功。
+	_ui_seed_rack_profile(2, [20, 20], 0)
+	var two_uids: Array[String] = []
+	for w in _ui_mgr._module.current.owned_weapons:
+		two_uids.append(w.unique_id)
+	await _move_player_to(editor_area)
+	_press_real_key(KEY_F)
+	await process_frame
+	await process_frame
+	_click(_rack_row_in(panel.get_node("%RackList"), two_uids[1]))
+	await process_frame
+	var card_fail_uid: String = String(deck_editor.get_node("%CombatGrid").get_child(0).get("card_uid"))
+	var file_before_tr_fail := FileAccess.get_file_as_string(_ui_path)
+	_ui_block_write()
+	await _right_click(deck_editor.get_node("%CombatGrid").get_child(0))
+	_check(_ui_mgr.get_owned_weapon_snapshot(two_uids[1]).combat_deck.get_cards().size() == 20 and _ui_mgr.get_owned_weapon_snapshot(two_uids[1]).reserve_deck.find_card(card_fail_uid) == null and String(panel.get_node("%StatusLabel").text) != "" and FileAccess.get_file_as_string(_ui_path) == file_before_tr_fail, "UI 移牌写盘失败双牌组与文件完整回滚并显示原因")
+	_ui_unblock_write()
+	await _right_click(deck_editor.get_node("%CombatGrid").get_child(0))
+	_check(_ui_mgr.get_owned_weapon_snapshot(two_uids[1]).combat_deck.get_cards().size() == 19 and _ui_mgr.get_owned_weapon_snapshot(two_uids[1]).reserve_deck.find_card(card_fail_uid) != null, "UI 移牌解除写盘故障后重试成功")
+	await _ui_close_via_esc()
+
+	# 零武器空状态：不创建默认武器、不出现错误卡牌、装备与编辑禁用、诚实提示商店未接入。
+	_ui_seed_rack_profile(0, [], 0)
+	_check(_ui_mgr._module.current.owned_weapons.is_empty() and String(_ui_mgr._module.current.current_weapon_uid) == "", "零武器模型提交成功")
+	await _move_player_to(editor_area)
+	_press_real_key(KEY_F)
+	await process_frame
+	await process_frame
+	_check(panel.visible and String(panel.get_node("%CapacityLabel").text) == "架位 0/4" and (panel.get_node("%EquipButton") as Button).disabled, "零武器打开武器架显示 0/4 且装备按钮禁用")
+	_check(not deck_editor.visible and deck_editor.get_node("%CombatGrid").get_child_count() == 0 and deck_editor.get_node("%ReserveRow").get_child_count() == 0, "零武器右侧不显示编辑器且无任何卡牌节点")
+	var empty_label: Label = panel.get_node("%EmptyStateLabel")
+	_check(empty_label.visible and String(empty_label.text).contains("没有持有武器") and String(empty_label.text).contains("尚未接入"), "空武器状态展示获取途径说明且不误导商店已可用")
+	_check(_ui_mgr.get_weapon_snapshot() == null and _ui_mgr._module.current.owned_weapons.is_empty(), "打开空武器架不自动补发武器")
+	await _ui_close_via_esc()
+	_check(_controls_restored() and _ui_mgr.get_weapon_snapshot() == null, "零武器状态 Esc 关闭恢复控制且不补发武器")
+
+	# 仓库、分解台、医疗台等其他设施回归仍可正常打开与关闭。
+	for area in [warehouse_area, _ui_base.get("dismantle_area"), _ui_base.get("medical_station_area")]:
+		await _move_player_to(area)
+		_press_real_key(KEY_F)
+		await process_frame
+		_check(_base.get("_modal") != _base_script.Modal.NONE and _base.get("_modal") != _base_script.Modal.DECK_EDITOR, "其他设施 F 正常打开自身模态")
+		_ui_base._close_modal()
+		await process_frame
+		_check(_controls_restored(), "其他设施关闭后控制正常恢复")
+
+	# 独立窗口模式 WeaponDeckEditor 与远征 setup_editor 校验回归。
+	var standalone := DeckEditorScene.instantiate() as Control
+	root.add_child(standalone)
+	await process_frame
+	var sample_w: WeaponInstance = _ui_mgr.get_weapon_snapshot() if _ui_mgr.get_weapon_snapshot() != null else WeaponInst.create_starting(root.get_node("AllWeaponData").get_weapon(3001), root.get_node("AllCardData").get_cards())
+	standalone.open_for_edit(sample_w)
+	await process_frame
+	_check(standalone.visible and standalone.get_node("%CloseButton").visible and standalone.get_node("%Status").visible and not standalone._embedded_mode and standalone.get_node("Window").get("theme_override_styles/panel") == null, "共享编辑器独立窗口模式保留外框、关闭按钮与状态行")
+	_check(not standalone.setup_editor(sample_w, standalone.DisplayMode.EXPEDITION_EDIT, null), "共享编辑器拒绝缺失会话的远征编辑请求")
+	standalone.close_editor()
+	_check(not standalone.visible and standalone.get_node("%CombatGrid").get_child_count() == 0, "独立窗口关闭后清空卡片并隐藏")
+	standalone.queue_free()
+	await process_frame
+
+	# 还原所有全局引用与场景并清理独占槽文件。
+	if _ui_base != null and _ui_base.get("_modal") != _base_script.Modal.NONE:
+		_ui_base._close_modal()
+	current_scene = null
+	if is_instance_valid(_ui_base):
+		_ui_base.queue_free()
+		_ui_base = null
+	await process_frame
+	entry._manager = original_entry_mgr
+	_check(entry._manager == original_entry_mgr and original_entry_mgr != null, "武器架 UI 测试后恢复全局 Entry 原 Manager")
+	if _ui_storage != null:
+		_ui_storage.unload_current_save()
+		_ui_storage.delete_save(_ui_slot)
+	_ui_unblock_write()
+	_ui_storage.free()
+	for suffix in ["", ".tmp", ".bak"]:
+		var target: String = _ui_path + String(suffix)
+		if FileAccess.file_exists(target) or DirAccess.dir_exists_absolute(target):
+			DirAccess.remove_absolute(target)
+		_check(not FileAccess.file_exists(target) and not DirAccess.dir_exists_absolute(target), "武器架 UI 测试槽无残留 " + suffix)
+	_ui_base = saved_ui_base
+	_ui_mgr = saved_ui_mgr
+	_ui_storage = saved_ui_storage
+	_ui_slot = saved_ui_slot
+	_ui_path = saved_ui_path
+	_base = saved_base
+	_rack_ui_completed = true

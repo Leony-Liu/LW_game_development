@@ -9,6 +9,9 @@ const Contracts = preload("res://PlayerLoadoutSystem/warehouse_contracts.gd")
 const ConsumableContracts = preload("res://PlayerLoadoutSystem/consumable_contracts.gd")
 const ConsumableCalc = preload("res://PlayerLoadoutSystem/consumable_calculator.gd")
 const ConsumableDef = preload("res://Scripts/Content/ConsumableDefinition.gd")
+const Weapon = preload("res://Scripts/RefCounted/WeaponInstance.gd")
+const WeaponDataRes = preload("res://Scripts/Resource/Weapon/R_weapondata.gd")
+const RackContracts = preload("res://PlayerLoadoutSystem/weapon_rack_contracts.gd")
 const Settlement = preload("res://ExpeditionSystem/Scripts/ExpeditionExtractionSettlement.gd")
 const CONFIG = preload("res://Scripts/NewGame.tres")
 const SHIELD := &"core:loot/iron_bound_shield"
@@ -90,6 +93,7 @@ func _run() -> void:
 		_test_consumables()
 		_test_consumable_expedition_settlement()
 		_test_base_craft()
+		_test_weapon_rack()
 		_test_empty()
 		_storage.unload_current_save()
 		if DirAccess.dir_exists_absolute(_path + ".tmp"):
@@ -169,11 +173,11 @@ func _test_creation() -> bool:
 func _test_transfer() -> void:
 	var weapon := _player.get_weapon_snapshot()
 	var uid: String = weapon.combat_deck.get_cards()[0].unique_id
-	var request := Manager.TransferRequest.new(weapon.unique_id, "combat_deck", uid)
-	var full := Manager.TransferRequest.new(weapon.unique_id, "reserve_deck", weapon.reserve_deck.get_cards()[0].unique_id)
+	var request := Manager.TransferRequest.new(weapon.unique_id, "combat_deck", uid, int(_player._revision))
+	var full := Manager.TransferRequest.new(weapon.unique_id, "reserve_deck", weapon.reserve_deck.get_cards()[0].unique_id, int(_player._revision))
 	if weapon.combat_deck.get_cards().size() == weapon.COMBAT_LIMIT:
 		_check(_player.transfer_card(full).weapon == null, "牌组上限")
-	var stale := Manager.TransferRequest.new("stale", "combat_deck", uid)
+	var stale := Manager.TransferRequest.new("stale", "combat_deck", uid, int(_player._revision))
 	_check(_player.transfer_card(stale).weapon == null, "武器身份")
 	var previous := FileAccess.get_file_as_string(_path)
 	_block_write()
@@ -309,6 +313,504 @@ func _test_empty() -> void:
 	_write(JSON.stringify(data))
 	_check(_reload() and _player.get_weapon_snapshot() == null, "无武器重载")
 	_check(_player.prepare_expedition() == null, "空装备不能出征")
+	var rack := _player.get_weapon_rack_snapshot()
+	_check(
+		rack != null and rack.equipped_weapon == null and rack.rack_weapons.is_empty()
+		and rack.rack_used == 0 and rack.total_owned == 0 and rack.rack_capacity == 4
+		and rack.can_accept_weapon and not rack.can_equip,
+		"零武器武器架快照为空且不伪造装备、允许未来接收第一把"
+	)
+	_check(_player.get_expedition_block_reason().contains("没有可用武器"), "零武器给出无可用武器阻止原因")
+	var prep := _player.get_expedition_preparation_snapshot()
+	_check(prep != null and not prep.can_depart and prep.block_reason == _player.get_expedition_block_reason(), "零武器出征摘要禁止出征且原因一致")
+	_check(_reload() and _player.get_weapon_snapshot() == null, "零武器再次读档仍不补发武器")
+
+
+# 第 06 批武器架底层：容量、同型号多实例、换装事务、任意武器双牌组移牌、保存恢复与 Entry 边界。
+func _test_weapon_rack() -> void:
+	_test_rack_initial_and_multi()
+	_test_rack_equip_transactions()
+	_test_rack_transfer_any_weapon()
+	_test_rack_cross_model_and_save_compat()
+	_test_rack_entry_boundary()
+	# 归还单武器干净基线供后续空武器测试。
+	_commit_single_default_profile()
+
+
+func _weapon_template(id_value: int = 3001) -> WeaponData:
+	return root.get_node("AllWeaponData").get_weapon(id_value) as WeaponData
+
+
+func _new_formal_weapon() -> Weapon:
+	return Weapon.create_starting(_weapon_template(3001), root.get_node("AllCardData").get_cards())
+
+
+func _make_rack_candidate(weapons_list: Array, current_uid: String) -> Profile:
+	var candidate: Profile = Profile.new()
+	candidate.warehouse_limit_grams = CONFIG.initial_warehouse_limit_grams
+	for w in weapons_list:
+		candidate.owned_weapons.append(w)
+	candidate.current_weapon_uid = current_uid
+	return candidate
+
+
+func _seed_rack_weapons(count: int) -> Array[String]:
+	var list: Array = []
+	var uids: Array[String] = []
+	for i in count:
+		var w := _new_formal_weapon()
+		list.append(w)
+		uids.append(w.unique_id)
+	_check(_player._commit(_make_rack_candidate(list, uids[0] if not uids.is_empty() else "")), "写入 %d 把武器的隔离候选档" % count)
+	return uids
+
+
+func _uid_list(weapons_list: Array) -> Array:
+	var out: Array = []
+	for w in weapons_list:
+		out.append(w.unique_id if w != null else "")
+	return out
+
+
+func _deck_uids(deck: CardContainer) -> Array:
+	var out: Array = []
+	for card in deck.get_cards():
+		out.append(card.unique_id)
+	return out
+
+
+func _all_cards_signature(profile: Profile) -> Dictionary:
+	var out := {}
+	for w in profile.owned_weapons:
+		out[w.unique_id] = {
+			"weapon_id": w.weapon_id,
+			"combat": _deck_uids(w.combat_deck),
+			"reserve": _deck_uids(w.reserve_deck),
+			"raw": w.to_dictionary(),
+		}
+	return out
+
+
+func _check_rack_reject_unchanged(before_dict: Dictionary, before_rev: int, label: String) -> void:
+	_check(_all_cards_signature(_player._module.current) == before_dict and int(_player._revision) == before_rev, label + "：正式模型与 revision 不变")
+
+
+func _test_rack_initial_and_multi() -> void:
+	# A. 初始单武器状态：装备不占架位、上限 4、最大持有 5、初始牌组不重建。
+	_commit_single_default_profile()
+	var initial_model: Profile = _player._module.current
+	var initial_sig := _all_cards_signature(initial_model)
+	var file_initial := FileAccess.get_file_as_string(_path)
+	var snap := _player.get_weapon_rack_snapshot()
+	_check(
+		snap != null and snap.rack_capacity == 4 and snap.max_owned == 5 and snap.rack_used == 0
+		and snap.total_owned == 1 and snap.rack_weapons.is_empty() and snap.equipped_weapon != null
+		and snap.equipped_weapon.is_equipped and snap.equipped_weapon.weapon_uid == initial_model.current_weapon_uid,
+		"06A-A 初始装备不占架位且容量上限 4/总上限 5"
+	)
+	_check(snap.can_equip and snap.can_accept_weapon and _player.get_weapon_rack_capacity() == 4 and _player.can_accept_weapon(), "06A-A 初始允许换装与接收")
+	_check(_all_cards_signature(_player._module.current) == initial_sig and FileAccess.get_file_as_string(_path) == file_initial, "06A-A 快照查询不重建牌组也不写盘")
+	var profile_probe := Profile.new()
+	_check(profile_probe.get_weapon_by_uid("x") == null and profile_probe.get_weapon_rack_used() == 0 and profile_probe.get_weapon_rack_capacity() == 4 and profile_probe.can_accept_weapon(), "06A-A 零武器 Profile 容量方法")
+
+	# B. 同型号多实例并存：UID/卡牌 UID 唯一、显示编号稳定、快照副本独立。
+	var uids := _seed_rack_weapons(3)
+	var multi := _player.get_weapon_rack_snapshot()
+	_check(multi != null and multi.total_owned == 3 and multi.rack_used == 2 and multi.current_weapon_uid == uids[0] and multi.equipped_weapon.weapon_uid == uids[0] and multi.rack_weapons.size() == 2, "06A-B 3 把同型号武器装备 1 架位占 2")
+	var seen_w := {}
+	var seen_c := {}
+	var all_unique := true
+	for w in _player._module.current.owned_weapons:
+		if seen_w.has(w.unique_id):
+			all_unique = false
+		seen_w[w.unique_id] = true
+		for c in w.combat_deck.get_cards() + w.reserve_deck.get_cards():
+			if seen_c.has(c.unique_id):
+				all_unique = false
+			seen_c[c.unique_id] = true
+	_check(all_unique and multi.rack_weapons[0].weapon_id == 3001 and multi.rack_weapons[0].display_label.ends_with("02") and multi.equipped_weapon.display_label.ends_with("01"), "06A-B 同型号实例及全部卡牌 UID 唯一且编号按持有顺序稳定")
+	var fetched := _player.get_owned_weapon_snapshot(uids[1])
+	_check(fetched != null and fetched.unique_id == uids[1] and fetched.to_dictionary() == _player._module.current.get_weapon_by_uid(uids[1]).to_dictionary(), "06A-B 按 UID 获取未装备武器独立快照")
+	var model_sig_before_mutation := _all_cards_signature(_player._module.current)
+	if fetched != null and fetched.combat_deck.get_cards().size() > 0:
+		fetched.combat_deck.transfer_to(fetched.reserve_deck, fetched.combat_deck.get_cards()[0].unique_id)
+		fetched.unique_id = "mutated_outside"
+	_check(_all_cards_signature(_player._module.current) == model_sig_before_mutation, "06A-B 修改查询快照不污染真实武器与牌组")
+	_check(_player.get_owned_weapon_snapshot("not_owned") == null and _player.get_owned_weapon_snapshot("") == null, "06A-B 非法或非持有 UID 查询返回 null")
+
+
+func _check_equip_rejected(req: Variant, label: String) -> void:
+	var model_ref: Profile = _player._module.current
+	var rev_before := int(_player._revision)
+	var file_before := FileAccess.get_file_as_string(_path)
+	var current_before: String = _player._module.current.current_weapon_uid
+	var result := _player.equip_weapon(req)
+	_check(
+		not result.success and result.error != "" and result.snapshot != null
+		and result.snapshot.current_weapon_uid == current_before,
+		label + "：拒绝并返回原因与最新快照"
+	)
+	_check(
+		_player._module.current == model_ref and _module_uid() == current_before
+		and int(_player._revision) == rev_before and FileAccess.get_file_as_string(_path) == file_before
+		and _player._module.staged == null,
+		label + "：内存、装备、revision 与磁盘文件不变"
+	)
+
+
+func _module_uid() -> String:
+	return String(_player._module.current.current_weapon_uid)
+
+
+func _test_rack_equip_transactions() -> void:
+	var uids := _seed_rack_weapons(5)
+	var full_snap := _player.get_weapon_rack_snapshot()
+	_check(full_snap != null and full_snap.rack_used == 4 and full_snap.rack_capacity == 4 and full_snap.total_owned == 5 and not full_snap.can_accept_weapon and not _player.can_accept_weapon(), "06A-C 满架 4/4 时禁止新增接收")
+	var order_before := _uid_list(_player._module.current.owned_weapons)
+	var sig_before := _all_cards_signature(_player._module.current)
+	var file_before := FileAccess.get_file_as_string(_path)
+	# 选择与查询不改变装备也不写盘。
+	_player.get_owned_weapon_snapshot(uids[2])
+	_player.get_weapon_rack_snapshot()
+	_check(_module_uid() == uids[0] and FileAccess.get_file_as_string(_path) == file_before, "06A-C 查看其他武器不自动装备且不保存")
+
+	# 满架直接换装成功，不改武器数量、实例 UID、牌组内容与持有顺序。
+	var rev_before := int(_player._revision)
+	var equip_res := _player.equip_weapon(RackContracts.WeaponEquipRequest.new(uids[2], uids[0], rev_before))
+	_check(
+		equip_res.success and equip_res.error == "" and equip_res.snapshot != null
+		and equip_res.snapshot.current_weapon_uid == uids[2] and equip_res.snapshot.equipped_weapon != null
+		and equip_res.snapshot.equipped_weapon.weapon_uid == uids[2]
+		and equip_res.snapshot.rack_used == 4 and equip_res.snapshot.rack_weapons.size() == 4
+		and equip_res.snapshot.total_owned == 5 and equip_res.snapshot.revision == rev_before + 1,
+		"06A-C 满架换装成功且架位统计正确、revision 递增"
+	)
+	_check(equip_res.snapshot != null and equip_res.snapshot.find_weapon_info(uids[0]) != null and equip_res.snapshot.equipped_weapon.display_index == 3 and equip_res.snapshot.find_weapon_info(uids[0]).display_index == 1, "06A-C 换装后同型号显示编号不变")
+	_check(_uid_list(_player._module.current.owned_weapons) == order_before and _all_cards_signature(_player._module.current) == sig_before, "06A-C 换装不改武器实例顺序、牌组与卡牌 UID")
+	_check(FileAccess.get_file_as_string(_path) != file_before, "06A-C 换装成功立即写盘")
+	_check(_reload() and _module_uid() == uids[2] and _all_cards_signature(_player._module.current) == sig_before, "06A-C 换装重读档保留装备与全部实例")
+
+	_check_equip_rejected(null, "06A-C 空请求")
+	_check_equip_rejected(RackContracts.WeaponEquipRequest.new("missing_uid", uids[2], int(_player._revision)), "06A-C 非法目标 UID")
+	_check_equip_rejected(RackContracts.WeaponEquipRequest.new("", uids[2], int(_player._revision)), "06A-C 空目标 UID")
+	_check_equip_rejected(RackContracts.WeaponEquipRequest.new(uids[2], uids[2], int(_player._revision)), "06A-C 重复装备当前武器")
+	_check_equip_rejected(RackContracts.WeaponEquipRequest.new(uids[3], "wrong_expected_uid", int(_player._revision)), "06A-C 原装备 UID 不匹配")
+	_check_equip_rejected(RackContracts.WeaponEquipRequest.new(uids[3], uids[2], int(_player._revision) - 1), "06A-C 旧 revision 请求")
+
+	# 活动远征期间拒绝换装。
+	_check(_player.save_with_expedition_marker(true), "06A-C 准备活动远征标记")
+	var active_snap := _player.get_weapon_rack_snapshot()
+	_check(active_snap != null and not active_snap.can_equip and active_snap.block_reason.contains("远征"), "06A-C 活动远征快照 can_equip=false 且说明原因")
+	_check_equip_rejected(RackContracts.WeaponEquipRequest.new(uids[3], uids[2], int(_player._revision)), "06A-C 活动远征禁止换装")
+	_check(_player.save_with_expedition_marker(false), "06A-C 清除活动远征标记")
+
+	# 保存失败原装备与文件保留，解除故障后原请求可原地重试。
+	var retry_req := RackContracts.WeaponEquipRequest.new(uids[3], uids[2], int(_player._revision))
+	var model_ref: Profile = _player._module.current
+	var fail_rev := int(_player._revision)
+	var fail_file := FileAccess.get_file_as_string(_path)
+	_block_write()
+	var failed := _player.equip_weapon(retry_req)
+	_check(not failed.success and failed.error.contains("保存失败") and failed.snapshot != null and failed.snapshot.current_weapon_uid == uids[2], "06A-C 写盘失败返回保存失败原因")
+	_check(_player._module.current == model_ref and _module_uid() == uids[2] and _player._module.staged == null and int(_player._revision) == fail_rev and FileAccess.get_file_as_string(_path) == fail_file, "06A-C 写盘失败原模型对象/装备/revision/磁盘不变")
+	_unblock_write()
+	var retried := _player.equip_weapon(retry_req)
+	_check(retried.success and _module_uid() == uids[3], "06A-C 解除写盘故障后原请求重试成功")
+
+	# save_started 重入拒绝：staged 事务期间内层换装被拒绝且不改变内层观察快照。
+	var ctx := {"calls": 0, "inner_success": true, "inner_can_equip": true}
+	_storage.save_started.connect(_on_rack_equip_reentry_probe.bind(ctx), CONNECT_ONE_SHOT)
+	var outer := _player.equip_weapon(RackContracts.WeaponEquipRequest.new(uids[4], uids[3], int(_player._revision)))
+	_check(outer.success and int(ctx["calls"]) == 1 and not bool(ctx["inner_success"]) and not bool(ctx["inner_can_equip"]) and _module_uid() == uids[4], "06A-C 保存事务期间重入换装被拒且外层一次成功")
+
+
+func _on_rack_equip_reentry_probe(ctx: Dictionary) -> void:
+	ctx["calls"] = int(ctx["calls"]) + 1
+	var target_uid: String = _player._module.current.owned_weapons[0].unique_id
+	var inner := _player.equip_weapon(RackContracts.WeaponEquipRequest.new(target_uid, _module_uid(), int(_player._revision)))
+	ctx["inner_success"] = inner.success
+	var snap := _player.get_weapon_rack_snapshot()
+	ctx["inner_can_equip"] = snap != null and snap.can_equip
+
+
+func _check_transfer_rejected(request: Variant, label: String) -> void:
+	var file_before := FileAccess.get_file_as_string(_path)
+	var sig_before := _all_cards_signature(_player._module.current)
+	var rev_before := int(_player._revision)
+	var result := _player.transfer_card(request)
+	_check(not result.success and result.weapon == null and result.error != "" and result.revision == rev_before, label + "：返回失败原因且无武器副本")
+	_check(
+		_all_cards_signature(_player._module.current) == sig_before
+		and int(_player._revision) == rev_before and FileAccess.get_file_as_string(_path) == file_before,
+		label + "：牌组、revision 与磁盘文件不变"
+	)
+
+
+func _test_rack_transfer_any_weapon() -> void:
+	var uids := _seed_rack_weapons(3)
+	var eq_uid := uids[0]
+	var unequipped_uid := uids[1]
+	var other_uid := uids[2]
+
+	# 当前装备武器正常移牌。
+	var c_eq: String = _player._module.current.get_weapon_by_uid(eq_uid).combat_deck.get_cards()[0].unique_id
+	var r_eq := _player.transfer_card(Manager.TransferRequest.new(eq_uid, "combat_deck", c_eq, int(_player._revision)))
+	_check(r_eq.success and r_eq.weapon != null and r_eq.weapon.unique_id == eq_uid and r_eq.weapon.reserve_deck.find_card(c_eq) != null and r_eq.weapon.combat_deck.get_cards().size() == 19 and r_eq.revision == int(_player._revision), "06A-D 当前装备武器正常移牌并返回该武器副本与新版本")
+
+	# 未装备武器：实战满 20 拒绝备用转入；实战->备用、备用->实战均成功且不改装备。
+	_check(_player.get_owned_weapon_snapshot(unequipped_uid).combat_deck.get_cards().size() == 20, "06A-D 未装备武器初始实战 20 张")
+	var r_reserve_uid: String = _player.get_owned_weapon_snapshot(unequipped_uid).reserve_deck.get_cards()[0].unique_id
+	_check_transfer_rejected(Manager.TransferRequest.new(unequipped_uid, "reserve_deck", r_reserve_uid, int(_player._revision)), "06A-D 未装备武器实战满 20 容量拒绝")
+
+	var eq_before: Dictionary = _player.get_weapon_snapshot().to_dictionary()
+	var other_before: Dictionary = _player.get_owned_weapon_snapshot(other_uid).to_dictionary()
+	var c_move: String = _player.get_owned_weapon_snapshot(unequipped_uid).combat_deck.get_cards()[0].unique_id
+	var m1 := _player.transfer_card(Manager.TransferRequest.new(unequipped_uid, "combat_deck", c_move, int(_player._revision)))
+	_check(
+		m1.success and m1.weapon != null and m1.weapon.unique_id == unequipped_uid
+		and m1.weapon.combat_deck.get_cards().size() == 19 and m1.weapon.reserve_deck.get_cards().size() == 11
+		and m1.weapon.reserve_deck.get_cards().back().unique_id == c_move
+		and m1.revision == int(_player._revision),
+		"06A-D 未装备武器实战移备用成功、末尾追加、UID 不变、返回被编辑武器"
+	)
+	var moved_card_clone: CardInstance = m1.weapon.reserve_deck.find_card(c_move) if m1.weapon != null else null
+	_check(moved_card_clone != null and moved_card_clone.container_ref != null and moved_card_clone.container_ref.get_ref() == m1.weapon.reserve_deck, "06A-D 返回副本中卡牌容器归属一致")
+
+	# 备用移回实战，追加到实战末尾。
+	var m2 := _player.transfer_card(Manager.TransferRequest.new(unequipped_uid, "reserve_deck", c_move, int(_player._revision)))
+	_check(m2.success and m2.weapon != null and m2.weapon.unique_id == unequipped_uid and m2.weapon.combat_deck.get_cards().size() == 20 and m2.weapon.combat_deck.get_cards().back().unique_id == c_move and m2.weapon.reserve_deck.get_cards().size() == 10, "06A-D 备用移回实战成功且追加到末尾")
+
+	# 把 c_move 移到备用后，再把原备用另一张 r_move 移入实战，制造与初始不同的可核对顺序。
+	_check(_player.transfer_card(Manager.TransferRequest.new(unequipped_uid, "combat_deck", c_move, int(_player._revision))).success, "06A-D 再次移出实战卡到备用")
+	var r_move: String = _player.get_owned_weapon_snapshot(unequipped_uid).reserve_deck.get_cards()[0].unique_id
+	_check(r_move != c_move and _player.transfer_card(Manager.TransferRequest.new(unequipped_uid, "reserve_deck", r_move, int(_player._revision))).success, "06A-D 备用另一张卡移入实战")
+
+	_check(_module_uid() == eq_uid and _player.get_weapon_snapshot().to_dictionary() == eq_before, "06A-D 编辑未装备武器不改变当前装备及其牌组")
+	_check(_player.get_owned_weapon_snapshot(other_uid).to_dictionary() == other_before, "06A-D 编辑未装备武器不影响其他武器牌组")
+	var expected_w1: Dictionary = _player._module.current.get_weapon_by_uid(unequipped_uid).to_dictionary()
+	_check(_reload(), "06A-D 移牌后卸载重读档")
+	_check(_player.get_owned_weapon_snapshot(unequipped_uid).to_dictionary() == expected_w1 and _module_uid() == eq_uid, "06A-D 重读后未装备武器双牌组顺序、卡牌 UID 与装备状态一致")
+
+	# 同型号跨实例转牌、错来源牌组、伪造来源/卡牌/武器/版本均拒绝。
+	var card_in_eq: String = _player.get_weapon_snapshot().combat_deck.get_cards()[0].unique_id
+	_check_transfer_rejected(Manager.TransferRequest.new(unequipped_uid, "combat_deck", card_in_eq, int(_player._revision)), "06A-D 同型号武器跨实例转牌（用其他武器装备卡）")
+	var unequipped_card_uid: String = _player.get_owned_weapon_snapshot(unequipped_uid).combat_deck.get_cards()[0].unique_id
+	_check_transfer_rejected(Manager.TransferRequest.new(eq_uid, "combat_deck", unequipped_card_uid, int(_player._revision)), "06A-D 同型号武器跨实例转牌（用装备武器身份套他牌）")
+	_check_transfer_rejected(Manager.TransferRequest.new(unequipped_uid, "reserve_deck", unequipped_card_uid, int(_player._revision)), "06A-D 卡牌不在指定来源牌组拒绝")
+	for fake_source in ["bag", "weapon_rack", "", "COMBAT_DECK", "reserve"]:
+		_check_transfer_rejected(Manager.TransferRequest.new(unequipped_uid, fake_source, unequipped_card_uid, int(_player._revision)), "06A-D 伪造来源牌组 " + fake_source)
+	_check_transfer_rejected(Manager.TransferRequest.new(unequipped_uid, "combat_deck", "forged_card_uid", int(_player._revision)), "06A-D 伪造卡牌 UID")
+	_check_transfer_rejected(Manager.TransferRequest.new("forged_weapon_uid", "combat_deck", unequipped_card_uid, int(_player._revision)), "06A-D 非持有武器 UID")
+	_check_transfer_rejected(Manager.TransferRequest.new(unequipped_uid, "combat_deck", unequipped_card_uid, int(_player._revision) - 1), "06A-D 过期 revision 拒绝")
+	_check_transfer_rejected(Manager.TransferRequest.new(unequipped_uid, "combat_deck", unequipped_card_uid), "06A-D 未提供 revision（默认 -1）拒绝")
+
+	# 活动远征期间禁止基地移牌。
+	_check(_player.save_with_expedition_marker(true), "06A-D 开启活动标记")
+	_check_transfer_rejected(Manager.TransferRequest.new(unequipped_uid, "combat_deck", unequipped_card_uid, int(_player._revision)), "06A-D 活动远征期间拒绝基地移牌")
+	_check(_player.save_with_expedition_marker(false), "06A-D 关闭活动标记")
+
+	# 写盘失败原牌组保持完整，解除故障后原地重试成功。
+	var w1_model_before: Dictionary = _player._module.current.get_weapon_by_uid(unequipped_uid).to_dictionary()
+	var model_ref: Profile = _player._module.current
+	var fail_rev := int(_player._revision)
+	var fail_file := FileAccess.get_file_as_string(_path)
+	_block_write()
+	var failed := _player.transfer_card(Manager.TransferRequest.new(unequipped_uid, "combat_deck", unequipped_card_uid, fail_rev))
+	_check(not failed.success and failed.weapon == null and failed.error != "", "06A-D 写盘失败移牌返回失败")
+	_check(_player._module.current == model_ref and _player._module.current.get_weapon_by_uid(unequipped_uid).to_dictionary() == w1_model_before and _player._module.staged == null and int(_player._revision) == fail_rev and FileAccess.get_file_as_string(_path) == fail_file, "06A-D 写盘失败内存对象/双牌组/revision/磁盘完整回滚")
+	_unblock_write()
+	var retry_ok := _player.transfer_card(Manager.TransferRequest.new(unequipped_uid, "combat_deck", unequipped_card_uid, fail_rev))
+	_check(retry_ok.success and retry_ok.weapon != null and retry_ok.weapon.unique_id == unequipped_uid and retry_ok.revision == fail_rev + 1, "06A-D 写盘恢复后原请求重试成功且返回被编辑武器")
+
+	# 允许把某把未装备武器的实战牌组调为 0 张，并保存成功。
+	var empty_w := _player.get_owned_weapon_snapshot(other_uid)
+	for card in empty_w.combat_deck.get_cards():
+		var tr := _player.transfer_card(Manager.TransferRequest.new(other_uid, "combat_deck", card.unique_id, int(_player._revision)))
+		_check(tr.success and tr.weapon != null and tr.weapon.unique_id == other_uid, "06A-D 调空实战牌组单步成功 " + card.unique_id)
+	var emptied := _player.get_owned_weapon_snapshot(other_uid)
+	_check(emptied.combat_deck.get_cards().is_empty() and emptied.reserve_deck.get_cards().size() == 30 and _module_uid() == eq_uid, "06A-D 武器架内允许将实战牌组调空且不自动补牌")
+
+
+func _test_rack_cross_model_and_save_compat() -> void:
+	# 不同型号武器跨实例转牌拒绝（在独立测试模板与独立 Manager 内验证，不污染正式武器目录）。
+	var other_tpl := WeaponDataRes.new()
+	other_tpl.id = 3002
+	other_tpl.name = "测试异型武器"
+	other_tpl.starting_combat_deck_card_ids = Array([1001, 1002, 1003, 1004, 1005], TYPE_INT, "", null)
+	other_tpl.starting_reserve_deck_card_ids = Array([2001, 2002], TYPE_INT, "", null)
+	var cards_dict: Dictionary = root.get_node("AllCardData").get_cards()
+	_check(cards_dict.has(1001) and cards_dict.has(2001), "06A-E 测试用正式卡牌模板存在")
+	var weapons_dict: Dictionary = root.get_node("AllWeaponData").get_weapons()
+	weapons_dict[3002] = other_tpl
+	var st := Storage.new()
+	root.add_child(st)
+	var mgr: Manager = Manager.new(st, cards_dict, weapons_dict, _loot_defs, _material_defs, CONFIG.initial_warehouse_limit_grams, _consumable_defs, _base_recipes)
+	var extra_slot := "loadout_rack_cross_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()]
+	mgr._slot_id = extra_slot
+	var extra_path: String = Storage.SAVE_DIR + extra_slot + ".json"
+	_extra_craft_paths.append(extra_path)
+	_extra_craft_cleanups.append(func() -> void:
+		if is_instance_valid(st):
+			st.unload_current_save()
+			st.delete_save(extra_slot)
+		for suffix in ["", ".tmp", ".bak"]:
+			var target: String = extra_path + String(suffix)
+			if FileAccess.file_exists(target) or DirAccess.dir_exists_absolute(target):
+				DirAccess.remove_absolute(target)
+		if is_instance_valid(st):
+			st.free()
+	)
+	var cross_opened: bool = mgr.open_profile(CONFIG)
+	_check(cross_opened, "06A-E 异型号附加 Manager 建档")
+	if cross_opened:
+		var base_w: Weapon = mgr._module.current.get_current_weapon()
+		var other_w := Weapon.create_starting(other_tpl, cards_dict)
+		var same_w := _new_formal_weapon()
+		var cand: Profile = mgr._module.current.clone()
+		cand.owned_weapons.append(other_w)
+		cand.owned_weapons.append(same_w)
+		_check(mgr._commit(cand), "06A-E 提交长/异型/同型三把测试武器")
+		var cross_a := mgr.transfer_card(Manager.TransferRequest.new(base_w.unique_id, "combat_deck", other_w.combat_deck.get_cards()[0].unique_id, int(mgr._revision)))
+		var cross_b := mgr.transfer_card(Manager.TransferRequest.new(other_w.unique_id, "combat_deck", base_w.combat_deck.get_cards()[0].unique_id, int(mgr._revision)))
+		var cross_same := mgr.transfer_card(Manager.TransferRequest.new(base_w.unique_id, "combat_deck", same_w.combat_deck.get_cards()[0].unique_id, int(mgr._revision)))
+		_check(cross_a.weapon == null and cross_b.weapon == null and cross_same.weapon == null, "06A-E 不同型号与同型号跨实例转牌全部拒绝")
+		st.unload_current_save()
+		_check(mgr.open_profile(CONFIG) and mgr.get_weapon_rack_snapshot().total_owned == 3, "06A-E 多型号武器独立实例读档完整")
+
+	# 历史超容量存档（6 把 > 初始 5）正常读取、保留全部武器、允许直接换装但拒绝新增接收。
+	var six_uids := _seed_rack_weapons(6)
+	_check(_reload() and _player.get_weapon_rack_snapshot().total_owned == 6, "06A-E 超容量旧档 6 把武器正常读档不拒绝")
+	var over_snap := _player.get_weapon_rack_snapshot()
+	_check(over_snap != null and over_snap.rack_used == 5 and over_snap.rack_capacity == 4 and not over_snap.can_accept_weapon and over_snap.can_equip and not _player.can_accept_weapon(), "06A-E 超容量旧档限制新增但允许换装")
+	var over_equip := _player.equip_weapon(RackContracts.WeaponEquipRequest.new(six_uids[4], six_uids[0], int(_player._revision)))
+	_check(over_equip.success and over_equip.snapshot != null and over_equip.snapshot.total_owned == 6 and over_equip.snapshot.rack_used == 5, "06A-E 超容量状态下换装不删不截断武器")
+	_check(_reload() and _player.get_weapon_rack_snapshot().total_owned == 6 and _uid_list(_player._module.current.owned_weapons) == six_uids, "06A-E 超容量 6 把重读档全部保留")
+
+	# 存档 schema 仍为 v3、format_version 1，无新增武器架字段；v2 多武器旧档迁移保留实例与牌组。
+	var env: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(_path))
+	_check(int(env.get("format_version", 0)) == 1 and int(env.modules_data.player_profile.get("schema_version", 0)) == 3, "06A-E format_version=1 与 player_profile schema=3 不变")
+	var expected_keys: Array = ["backpack_consumables", "carried_limit_grams", "current_weapon_uid", "expedition_was_active", "materials", "owned_weapons", "prototype_gold", "quick_slots", "schema_version", "soul", "storage_limit_grams", "warehouse_consumables", "warehouse_limit_grams", "warehouse_loot"]
+	var actual_keys: Array = env.modules_data.player_profile.keys()
+	actual_keys.sort()
+	expected_keys.sort()
+	_check(actual_keys == expected_keys, "06A-E 存档 JSON 键集合未新增武器架字段")
+
+	var v2_env: Dictionary = env.duplicate(true)
+	var v2_mod: Dictionary = v2_env.modules_data.player_profile
+	v2_mod["schema_version"] = 2
+	v2_mod.erase("warehouse_consumables")
+	v2_mod.erase("backpack_consumables")
+	v2_mod.erase("quick_slots")
+	_storage.unload_current_save()
+	_write(JSON.stringify(v2_env))
+	var v2_text := FileAccess.get_file_as_string(_path)
+	_check(_player.open_profile(CONFIG) and _all_cards_signature(_player._module.current) == _all_cards_signature_from_env(v2_env), "06A-E v2 多武器旧档迁移保留全部武器与牌组")
+	_check(_module_uid() == six_uids[4] and FileAccess.get_file_as_string(_path) == v2_text, "06A-E v2 迁移后当前装备不变且不立即写盘")
+	_check(_reload() and _player.get_weapon_rack_snapshot().total_owned == 6, "06A-E v2 迁移后下次正常保存与读档稳定")
+
+	# 旧活动远征存档存在空实战牌组：恢复兼容、不补卡、不清标记、不销毁存档。
+	var recovery_w := _new_formal_weapon()
+	for card in recovery_w.combat_deck.get_cards():
+		recovery_w.combat_deck.transfer_to(recovery_w.reserve_deck, card.unique_id)
+	var recovery_profile := _make_rack_candidate([recovery_w], recovery_w.unique_id)
+	recovery_profile.expedition_was_active = true
+	_check(_player._commit(recovery_profile), "06A-E 提交活动标记 + 0 张实战牌旧状态")
+	var recovery_file := FileAccess.get_file_as_string(_path)
+	_check(_reload() and _player.was_expedition_active(), "06A-E 重读活动存档保留活动标记")
+	var recovery_deck: Weapon = _player.get_weapon_snapshot()
+	_check(recovery_deck != null and recovery_deck.combat_deck.get_cards().is_empty() and recovery_deck.reserve_deck.get_cards().size() == 30, "06A-E 活动存档空实战牌组不被自动补牌")
+	var recovery_req := _player.prepare_expedition()
+	_check(recovery_req != null and recovery_req.source_weapon.combat_deck.get_cards().is_empty(), "06A-E 新出征限制不拦截活动远征恢复 prepare")
+	_check(_player.save_with_expedition_marker(true) and FileAccess.file_exists(_path), "06A-E 活动恢复路径可重复保存 active 且不销毁存档")
+	_check(_player.save_with_expedition_marker(false), "06A-E 清理恢复活动标记")
+
+
+func _all_cards_signature_from_env(env: Dictionary) -> Dictionary:
+	var out := {}
+	for raw in env.modules_data.player_profile.owned_weapons:
+		var combat_ids: Array = []
+		var reserve_ids: Array = []
+		for c in raw.combat_deck.cards:
+			combat_ids.append(String(c.unique_id))
+		for c in raw.reserve_deck.cards:
+			reserve_ids.append(String(c.unique_id))
+		out[String(raw.unique_id)] = {
+			"weapon_id": int(raw.weapon_id),
+			"combat": combat_ids,
+			"reserve": reserve_ids,
+		}
+	# 与 _all_cards_signature 比较公共子集。
+	var model_sig := _all_cards_signature(_player._module.current)
+	if model_sig.size() != out.size():
+		return {}
+	for key in out:
+		if not model_sig.has(key) or model_sig[key]["weapon_id"] != out[key]["weapon_id"] or model_sig[key]["combat"] != out[key]["combat"] or model_sig[key]["reserve"] != out[key]["reserve"]:
+			return {}
+	return model_sig
+
+
+func _test_rack_entry_boundary() -> void:
+	var entry := root.get_node("PlayerLoadoutSystem")
+	var original_manager = entry._manager
+	entry._manager = _player
+	var uids := _seed_rack_weapons(2)
+	var rack_snap: RackContracts.WeaponRackSnapshot = entry.get_weapon_rack_snapshot()
+	_check(rack_snap != null and rack_snap.total_owned == 2 and rack_snap.rack_capacity == 4 and entry.get_weapon_rack_capacity() == 4 and entry.can_accept_weapon(), "06A-Entry 武器架快照与容量查询委托")
+	_check(entry.get_owned_weapon_snapshot(uids[1]) != null and entry.get_owned_weapon_snapshot(uids[1]).unique_id == uids[1] and entry.get_owned_weapon_snapshot("nope") == null, "06A-Entry 按 UID 查询持有武器副本委托")
+	var eq_result: RackContracts.WeaponEquipResult = entry.equip_weapon(RackContracts.WeaponEquipRequest.new(uids[1], uids[0], int(_player._revision)))
+	_check(eq_result.success and eq_result.snapshot != null and eq_result.snapshot.current_weapon_uid == uids[1] and entry.get_weapon_snapshot().unique_id == uids[1], "06A-Entry equip_weapon 换装后 get_weapon_snapshot 同步读取新装备")
+	var card_uid: String = entry.get_owned_weapon_snapshot(uids[1]).combat_deck.get_cards()[0].unique_id
+	var tr: Manager.TransferResult = entry.transfer_card(Manager.TransferRequest.new(uids[1], "combat_deck", card_uid, int(_player._revision)))
+	_check(tr.success and tr.weapon != null and tr.weapon.unique_id == uids[1] and _module_uid() == uids[1], "06A-Entry transfer_card 编辑当前装备返回同一武器副本")
+	var prep: RackContracts.ExpeditionPreparationSnapshot = entry.get_expedition_preparation_snapshot()
+	_check(
+		prep != null and prep.current_weapon_uid == uids[1]
+		and prep.weapon_name == "testweapon" and tr.weapon != null and prep.combat_count == tr.weapon.combat_deck.get_cards().size()
+		and prep.combat_capacity == 20 and prep.reserve_count == tr.weapon.reserve_deck.get_cards().size()
+		and prep.consumable_capacity == 8 and prep.carried_limit_grams == 2000 and prep.storage_limit_grams == 5000
+		and prep.can_depart and prep.block_reason == "" and prep.revision == int(_player._revision),
+		"06A-Entry 出征准备摘要数值与同一正式状态一致"
+	)
+	_check(not entry.equip_weapon(null).success, "06A-Entry 拒绝 null 换装请求")
+
+	entry._manager = null
+	_check(
+		entry.get_weapon_rack_snapshot() == null and entry.get_owned_weapon_snapshot(uids[0]) == null
+		and not entry.equip_weapon(RackContracts.WeaponEquipRequest.new(uids[0], uids[1], 1)).success
+		and entry.get_expedition_preparation_snapshot() == null and entry.get_weapon_rack_capacity() == 0
+		and not entry.can_accept_weapon(),
+		"06A-Entry 无 Manager 时武器架与出征摘要接口安全失败"
+	)
+	entry._manager = original_manager
+	_check(entry._manager == original_manager, "06A-Entry 测试后恢复原 Manager 引用")
+
+	# 出征资格边界：武器异常、1 张实战牌放行、超重仍阻止。
+	var model_ref: Profile = _player._module.current
+	var broken_uid: Profile = model_ref.clone()
+	broken_uid.current_weapon_uid = "dangling_weapon_uid"
+	_player._module.current = broken_uid
+	_check(_player.get_expedition_block_reason().contains("数据异常") and _player.prepare_expedition() == null and not _player.get_expedition_preparation_snapshot().can_depart, "06A-出征资格 装备 UID 悬空报武器数据异常")
+	var broken_struct: Profile = model_ref.clone()
+	broken_struct.get_current_weapon().combat_deck.capacity = 25
+	_player._module.current = broken_struct
+	_check(_player.get_expedition_block_reason().contains("数据异常") and _player.prepare_expedition() == null, "06A-出征资格 武器牌组结构异常阻止出征")
+	var heavy_mem: Profile = model_ref.clone()
+	heavy_mem.warehouse_loot[SHIELD] = 9
+	_player._module.current = heavy_mem
+	_check(_player.get_expedition_block_reason().contains("超重") and not _player.get_expedition_preparation_snapshot().can_depart and _player.prepare_expedition() == null, "06A-出征资格 仓库超重仍阻止且摘要原因一致")
+	_player._module.current = model_ref
+	_check(_player.get_expedition_block_reason() == "" and _player.prepare_expedition() != null, "06A-出征资格 还原正式模型引用后可出征")
+
+	var one_card_w := _new_formal_weapon()
+	while one_card_w.combat_deck.get_cards().size() > 1:
+		one_card_w.combat_deck.transfer_to(one_card_w.reserve_deck, one_card_w.combat_deck.get_cards()[0].unique_id)
+	_check(_player._commit(_make_rack_candidate([one_card_w], one_card_w.unique_id)), "06A-出征资格 提交 1 张实战牌档案")
+	_check(_player.get_expedition_block_reason() == "" and _player.prepare_expedition() != null and _player.prepare_expedition().source_weapon.combat_deck.get_cards().size() == 1, "06A-出征资格 实战牌组 1 张允许新出征")
+
+
+func _commit_single_default_profile() -> bool:
+	var w := _new_formal_weapon()
+	return _player._commit(_make_rack_candidate([w], w.unique_id if w != null else ""))
 
 
 # 读取仓库快照里指定完整 ID 的件数，缺失返回零。

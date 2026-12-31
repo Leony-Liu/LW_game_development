@@ -2,6 +2,8 @@
 ## 只适配输入和等比缩放，不创建卡面或修改卡牌实例。
 extends Control
 
+const InkStyle = preload("res://UI/InkTextStyle.gd")
+
 signal transfer_requested(container_id: String, uid: String)
 signal card_dropped(data: Dictionary, destination_id: String)
 signal selection_requested(container_id: String, uid: String, request_session: int)
@@ -68,6 +70,7 @@ func _get_drag_data(_position: Vector2) -> Variant:
 	var preview := Label.new()
 	preview.text = _display_name
 	preview.custom_minimum_size = Vector2(160, 50)
+	InkStyle.apply_label(preview, &"body")
 	set_drag_preview(preview)
 	return {"kind": "weapon_deck_card", "session_id": session_id, "source_id": container_id, "card_uid": card_uid}
 

@@ -1,10 +1,17 @@
-## 保存一次远征中一个独立逻辑房间的占格、边状态与敌人实例集合。
+## 保存一次远征中一个独立逻辑房间的占格、边状态、敌人实例集合与医疗补给运行状态。
 ## 每个实例只表示当前房间运行数据，不作为静态内容模板共享或落盘。
 class_name RoomData
 extends Resource
 
+const Chest = preload("res://ExpeditionSystem/WorldSystem/RoomSystem/Scripts/Resource/LootChestData.gd")
+var _chests: Array[Chest] = []
+
 const Grid = preload("res://ExpeditionSystem/WorldSystem/Scripts/DungeonGrid.gd")
 const EnemyInstanceData = preload("res://ExpeditionSystem/WorldSystem/RoomSystem/Scripts/Resource/EnemyInstanceData.gd")
+
+# 医疗设施免费补给档位 ID 与首轮整数概率区间（0～39 无、40～84 小、85～99 中）
+const FREE_SUPPLY_SMALL_ID: StringName = &"core:consumable/small_syringe"
+const FREE_SUPPLY_MEDIUM_ID: StringName = &"core:consumable/medium_syringe"
 
 # 房间类型（枚举值保持稳定）
 enum RoomType {
@@ -38,10 +45,31 @@ var _cell_set: Dictionary = {}
 var _edge_states: Dictionary = {}
 var _enemy_instances: Array[EnemyInstanceData] = []
 
+# 医疗运行状态私有字段；_medical_state_initialized 区分尚未建立状态与无补给结果
+var _medical_state_initialized: bool = false
+var _has_medical_facility: bool = false
+var _medical_supply_id: StringName = &""
+var _medical_supply_claimed: bool = false
+
 # 派生只读属性：当前是否仍有存活敌人（含战斗中实例）
 var has_enemies: bool:
 	get:
 		return get_alive_enemy_count() > 0
+
+# 本房是否已挂载并建立医疗设施（外部只读）
+var has_medical_facility: bool:
+	get:
+		return _has_medical_facility
+
+# 本处医疗设施确定的免费补给内容 ID（空字符串表示无免费补给或尚无设施）
+var medical_supply_id: StringName:
+	get:
+		return _medical_supply_id
+
+# 本处免费补给是否已成功领取
+var medical_supply_claimed: bool:
+	get:
+		return _medical_supply_claimed
 
 
 # 初始化逻辑房身份与占格集合；校验无重复格且锚点属于占格，成功后重置附属集合。
@@ -64,7 +92,32 @@ func configure_identity(p_room_id: int, p_anchor_cell: Vector2i, p_type: int, p_
 	room_position = Grid.cell_to_world_xz(p_anchor_cell)
 	_edge_states.clear()
 	_enemy_instances.clear()
+	_chests.clear()
+	_reset_medical_state()
 	return true
+
+
+# 整批检查身份、合法墙段和槽位，拒绝覆盖或重复位置。
+func set_loot_chests(entries: Array[Chest]) -> bool:
+	if not _chests.is_empty() or (room_type != RoomType.NORMAL and not entries.is_empty()):
+		return false
+	var seen := {}
+	for entry in entries:
+		if entry == null or entry.room_id != room_id or not has_cell(entry.cell) or not entry.local_transform.is_finite():
+			return false
+		var edge := get_edge_type(entry.cell, entry.direction)
+		if edge not in [EdgeType.DOOR_WALL, EdgeType.SOLID_WALL] or entry.slot not in [-1, 0, 1]:
+			return false
+		if (edge == EdgeType.DOOR_WALL and entry.slot == 0) or seen.has(entry.get_id()):
+			return false
+		seen[entry.get_id()] = true
+	_chests.assign(entries)
+	return true
+
+
+# 返回独立集合供表现装配。
+func get_loot_chests() -> Array[Chest]:
+	return _chests.duplicate()
 
 
 # 写入一个已占格的四向边状态字典（需包含 N/S/E/W 四个合法 EdgeType）。
@@ -189,6 +242,60 @@ func release_enemy_engagement(instance_id: int) -> bool:
 func mark_enemy_defeated(instance_id: int) -> bool:
 	var instance := get_enemy_instance(instance_id)
 	return instance != null and instance._mark_dead()
+
+
+# 将 0～99 整数抽取映射为免费补给内容 ID；非法区间值返回空补给。
+static func medical_supply_for_roll(roll: int) -> StringName:
+	if roll >= 0 and roll <= 39:
+		return &""
+	if roll >= 40 and roll <= 84:
+		return FREE_SUPPLY_SMALL_ID
+	if roll >= 85 and roll <= 99:
+		return FREE_SUPPLY_MEDIUM_ID
+	return &""
+
+
+# 首次生成时建立本房医疗与免费补给状态；拒绝重复初始化导致的重抽或覆盖。
+func initialize_medical_supply(content_id: Variant) -> bool:
+	if _medical_state_initialized:
+		return false
+	if content_id != null and not (content_id is String or content_id is StringName):
+		return false
+	var id := StringName(content_id) if content_id != null else &""
+	_has_medical_facility = true
+	_medical_supply_id = id
+	_medical_supply_claimed = false
+	_medical_state_initialized = true
+	return true
+
+
+# 查询医疗状态是否已在本房建立（与无免费补给结果区分）。
+func is_medical_state_initialized() -> bool:
+	return _medical_state_initialized
+
+
+# 是否存在可领取且尚未领取的免费补给。
+func can_claim_medical_supply() -> bool:
+	return (
+		_medical_state_initialized and _has_medical_facility
+		and _medical_supply_id != &"" and not _medical_supply_claimed
+	)
+
+
+# 在已验证领取流程内一次性标记已领取；无补给或已领取时拒绝且不改状态。
+func mark_medical_supply_claimed() -> bool:
+	if not can_claim_medical_supply():
+		return false
+	_medical_supply_claimed = true
+	return true
+
+
+# 仅由本房身份重建或 RoomSet 失败回滚调用，清空本房医疗运行状态。
+func _reset_medical_state() -> void:
+	_medical_state_initialized = false
+	_has_medical_facility = false
+	_medical_supply_id = &""
+	_medical_supply_claimed = false
 
 
 # 规范化占格排序函数：先 y 后 x 升序。

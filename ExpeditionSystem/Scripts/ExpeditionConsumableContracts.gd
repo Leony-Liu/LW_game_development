@@ -100,3 +100,170 @@ class BattleConsumableUseResult:
 		healed_amount = healed
 		slot_index = used_slot
 		current_time = logic_time
+
+# 远征医疗设施单条可制作配方展示视图，每次快照独立创建。
+class MedicalRecipeView:
+	extends RefCounted
+	var content_id: StringName = &""
+	var display_name: String = ""
+	var icon: Texture2D = null
+	var heal_amount: int = 0
+	var cooldown_duration: int = 0
+	var cooldown_group: StringName = &""
+	var unit_soul_cost: int = 0
+	var max_craftable: int = 0
+	var recipe_valid: bool = false
+	var error: String = ""
+
+	# 由快照构建器写入已校验的静态定义与权威单价，不暴露可变业务容器。
+	func _init(
+		id_value: StringName = &"",
+		label_value: String = "",
+		item_icon: Texture2D = null,
+		heal_value: int = 0,
+		cooldown_value: int = 0,
+		group_value: StringName = &"",
+		cost_value: int = 0,
+		max_value: int = 0,
+		is_valid: bool = false,
+		reason: String = ""
+	) -> void:
+		content_id = id_value
+		display_name = label_value
+		icon = item_icon
+		heal_amount = heal_value
+		cooldown_duration = cooldown_value
+		cooldown_group = group_value
+		unit_soul_cost = cost_value
+		max_craftable = max_value
+		recipe_valid = is_valid
+		error = reason
+
+# 医疗付费制作请求：保留原始 Variant 供严格校验，不携带 UI 计算的总费用。
+class MedicalCraftRequest:
+	extends RefCounted
+	var content_id: Variant = null
+	var quantity: Variant = null
+	var expected_revision: Variant = 0
+	var context_id: int = 0
+
+	# context_id 由 ExpeditionManager 分配，用于拒绝旧面板或跨设施过期请求。
+	func _init(
+		id_value: Variant = null,
+		amount_value: Variant = null,
+		revision_value: Variant = 0,
+		p_context_id: int = 0
+	) -> void:
+		content_id = id_value
+		quantity = amount_value
+		expected_revision = revision_value
+		context_id = p_context_id
+
+# 医疗付费制作只读预览结果（total_soul_cost 为 -1 表示费用乘法溢出）。
+class MedicalCraftPreview:
+	extends RefCounted
+	var content_id: StringName = &""
+	var display_name: String = ""
+	var unit_soul_cost: int = 0
+	var quantity: int = 0
+	var total_soul_cost: int = 0
+	var max_craftable: int = 0
+	var can_craft: bool = false
+	var error: String = ""
+	var revision: int = 0
+
+	# 兼容 valid 命名的只读别名。
+	var valid: bool:
+		get:
+			return can_craft
+
+	# 记录一次预览计算结果，不持有或修改任何玩家业务状态。
+	func _init(
+		id_value: StringName = &"",
+		label_value: String = "",
+		cost_value: int = 0,
+		qty_value: int = 0,
+		total_value: int = 0,
+		max_value: int = 0,
+		is_valid: bool = false,
+		reason: String = "",
+		rev_value: int = 0
+	) -> void:
+		content_id = id_value
+		display_name = label_value
+		unit_soul_cost = cost_value
+		quantity = qty_value
+		total_soul_cost = total_value
+		max_craftable = max_value
+		can_craft = is_valid
+		error = reason
+		revision = rev_value
+
+# 医疗设施面板独立展示快照：只含基础类型与每次新建的配方视图列表。
+class MedicalFacilitySnapshot:
+	extends RefCounted
+	var current_hp: float = 0.0
+	var max_hp: float = 0.0
+	var soul_balance: int = 0
+	var carried_count: int = 0
+	var capacity: int = 0
+	var recipes: Array[MedicalRecipeView] = []
+	var free_supply_id: StringName = &""
+	var free_supply_display_name: String = ""
+	var free_supply_quantity: int = 0
+	var free_supply_claimed: bool = false
+	var free_supply_can_claim: bool = false
+	var free_supply_state: StringName = &"none"
+	var free_supply_status: String = ""
+	var can_operate: bool = false
+	var operation_status: String = ""
+	var revision: int = 0
+	var context_id: int = 0
+
+	# 由模型与协调器共同组装，recipes 仅复制外层数组引用（元素本身每次新建）。
+	func _init(recipe_views: Array[MedicalRecipeView] = []) -> void:
+		recipes = recipe_views.duplicate()
+
+	# 按完整消耗品 ID 查询本快照中的配方视图，不存在返回 null。
+	func get_recipe(id: StringName) -> MedicalRecipeView:
+		for item in recipes:
+			if item != null and item.content_id == id:
+				return item
+		return null
+
+# 医疗设施操作结果：成败、原因/反馈、操作类型、实际数量、实际扣魂与最新快照。
+class MedicalOperationResult:
+	extends RefCounted
+	var success: bool = false
+	var error: String = ""
+	var message: String = ""
+	var operation_type: StringName = &""
+	var content_id: StringName = &""
+	var actual_quantity: int = 0
+	var soul_spent: int = 0
+	var snapshot: MedicalFacilitySnapshot
+
+	# 制作语义的只读别名。
+	var crafted_quantity: int:
+		get:
+			return actual_quantity
+
+	# 失败时 actual_quantity 与 soul_spent 恒为 0，snapshot 尽量携带最新展示数据。
+	func _init(
+		is_success: bool = false,
+		reason: String = "",
+		feedback: String = "",
+		op_type: StringName = &"",
+		id_value: StringName = &"",
+		count_value: int = 0,
+		soul_value: int = 0,
+		latest: MedicalFacilitySnapshot = null
+	) -> void:
+		success = is_success
+		error = reason
+		message = feedback
+		operation_type = op_type
+		content_id = id_value
+		actual_quantity = count_value
+		soul_spent = soul_value
+		snapshot = latest

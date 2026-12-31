@@ -62,7 +62,8 @@ func _generate_internal(blueprint: MapBlueprint, rng: RandomNumberGenerator, pla
 
 	if check_budgets:
 		var count_range := _resolve_room_count_range(blueprint)
-		var forced_total := 2 + blueprint.boss_count
+		# 强制单格预算：初始房 + 工作台安全房 + 医疗安全房 + Boss 单格配额
+		var forced_total := 3 + blueprint.boss_count
 		var budget := _pick_target_budget(blueprint, rng, count_range.x, count_range.y, forced_total)
 		if not bool(budget.get("ok", false)):
 			return _failure(str(budget.get("error", "预算无解。")), rng)
@@ -95,7 +96,10 @@ func _generate_internal(blueprint: MapBlueprint, rng: RandomNumberGenerator, pla
 
 	if check_budgets:
 		var w_slot_id := _role_index_by_name(forced_roles, "workbench")
-		plan_res = _plan_random_enemies(blueprint, rooms, w_slot_id, topo["adjacency"], rng)
+		var m_slot_id := _role_index_by_name(forced_roles, "medical")
+		if w_slot_id <= 0 or m_slot_id <= 0 or w_slot_id == m_slot_id:
+			return _failure("内部工作台或医疗安全单格预留槽无效。", rng)
+		plan_res = _plan_random_enemies(blueprint, rooms, w_slot_id, m_slot_id, topo["adjacency"], rng)
 	else:
 		plan_res = _plan_fixed_enemies(blueprint, rooms, ordered_specs, rng)
 
@@ -224,16 +228,21 @@ func _pick_target_budget(bp: MapBlueprint, rng: RandomNumberGenerator, min_r: in
 	return {"ok": true, "room_count": r_target, "total_cells": c_target, "error": ""}
 
 
-# 为非初始房随机挑选 1 个安全工作台单格槽与 boss_count 个候选单格槽，并附第 0 房初始槽。
+# 为非初始房随机挑选互不重叠的工作台、医疗安全单格槽与 boss_count 个预留单格槽，并附第 0 房初始槽。
 func _select_forced_single_roles(target_r: int, boss_count: int, rng: RandomNumberGenerator) -> Dictionary:
 	var candidates: Array[int] = []
 	for i in range(1, target_r):
 		candidates.append(i)
 	_shuffle_ints(candidates, rng)
 	var result := {0: "initial"}
-	var pool_needed := 1 + boss_count
+	var pool_needed := 2 + boss_count
 	for i in mini(pool_needed, candidates.size()):
-		result[int(candidates[i])] = "workbench" if i == 0 else "reserve_single"
+		var role := "workbench"
+		if i == 1:
+			role = "medical"
+		elif i >= 2:
+			role = "reserve_single"
+		result[int(candidates[i])] = role
 	return result
 
 
@@ -569,8 +578,8 @@ func _derive_cell_edges(rooms: Array[RoomData], owner_by_cell: Dictionary, doors
 	return ""
 
 
-# 在逻辑门图上做 BFS 深度、死胡同与跨分支打分，从单格非初始非工作台安全候选中选 Boss 房。
-func _pick_boss_room_ids(rooms: Array[RoomData], adjacency: Dictionary, w_slot_room_id: int, boss_count: int) -> Array[int]:
+# 在逻辑门图上做 BFS 深度、死胡同与跨分支打分，从单格非初始非工作台/医疗安全候选中选 Boss 房。
+func _pick_boss_room_ids(rooms: Array[RoomData], adjacency: Dictionary, w_slot_room_id: int, m_slot_room_id: int, boss_count: int) -> Array[int]:
 	var result: Array[int] = []
 	if boss_count <= 0:
 		return result
@@ -593,7 +602,7 @@ func _pick_boss_room_ids(rooms: Array[RoomData], adjacency: Dictionary, w_slot_r
 
 	var candidates: Array = []
 	for rd in rooms:
-		if rd.room_id == start_id or rd.room_id == w_slot_room_id or rd.get_cell_count() != 1:
+		if rd.room_id == start_id or rd.room_id == w_slot_room_id or rd.room_id == m_slot_room_id or rd.get_cell_count() != 1:
 			continue
 		if rd.room_type == RoomData.RoomType.INITIAL:
 			continue
@@ -628,9 +637,9 @@ func _pick_boss_room_ids(rooms: Array[RoomData], adjacency: Dictionary, w_slot_r
 	return result
 
 
-# 随机布局的房型与按格敌人计划（返回未提交的 planned 列表，统一排序后提交实例 ID）。
-func _plan_random_enemies(bp: MapBlueprint, rooms: Array[RoomData], w_slot_room_id: int, adjacency: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
-	var boss_ids := _pick_boss_room_ids(rooms, adjacency, w_slot_room_id, bp.boss_count)
+# 随机布局的房型与按格敌人计划（返回未提交的 planned 列表，统一排序后提交实例 ID）；工作台与医疗安全房保持无敌。
+func _plan_random_enemies(bp: MapBlueprint, rooms: Array[RoomData], w_slot_room_id: int, m_slot_room_id: int, adjacency: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
+	var boss_ids := _pick_boss_room_ids(rooms, adjacency, w_slot_room_id, m_slot_room_id, bp.boss_count)
 	if boss_ids.size() != bp.boss_count:
 		return {"ok": false, "error": "单格 Boss 候选池不足，无法满足 boss_count=%d。" % bp.boss_count}
 	var boss_set := {}
@@ -640,7 +649,7 @@ func _plan_random_enemies(bp: MapBlueprint, rooms: Array[RoomData], w_slot_room_
 	for rd in rooms:
 		if rd.room_id == 0:
 			continue
-		if rd.room_id == w_slot_room_id:
+		if rd.room_id == w_slot_room_id or rd.room_id == m_slot_room_id:
 			rd.room_type = RoomData.RoomType.NORMAL
 			continue
 		if boss_set.has(rd.room_id):
@@ -1008,12 +1017,16 @@ func validate_map_data(mapdata: Dictionary, blueprint: MapBlueprint = null, chec
 	if check_budgets and blueprint != null and level2_count != blueprint.boss_count:
 		return "level 2 Boss 敌人数量 %d 与 boss_count=%d 不一致。" % [level2_count, blueprint.boss_count]
 
+	# 候选均已通过上方全图连通与敌人归属检查；正式随机图须有两个独立单格安全房供工作台与医疗分房。
 	var workbench_candidates := 0
 	for rd_value: Variant in rooms_dict.values():
 		var rd: RoomData = rd_value
-		if rd.room_type == RoomData.RoomType.NORMAL and rd.get_cell_count() == 1 and rd.get_configured_enemy_count() == 0:
+		if rd.room_type == RoomData.RoomType.NORMAL and rd.get_cell_count() == 1 and rd.get_configured_enemy_count() == 0 and visited_rooms.has(rd.room_id):
 			workbench_candidates += 1
-	if workbench_candidates < 1:
+	if check_budgets:
+		if workbench_candidates < 2:
+			return "正式随机地图缺少两个独立且可达的单格、无配置敌人 NORMAL 安全房（工作台与医疗各需一间，实际 %d）。" % workbench_candidates
+	elif workbench_candidates < 1:
 		return "缺少可放置工作台的单格、无配置敌人 NORMAL 房间。"
 	return ""
 

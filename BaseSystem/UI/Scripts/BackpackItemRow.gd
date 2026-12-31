@@ -56,8 +56,7 @@ func _refresh_visual_state(animate: bool) -> void:
 	var changed := _selection.visible != selected
 	_selection.visible = selected
 	for label: Label in [%ItemName, %Quantity, %TotalWeight]:
-		label.add_theme_color_override("font_color", Color("191917") if selected else Color.WHITE)
-		label.add_theme_constant_override("outline_size", 0 if selected else 5)
+		InkTextStyle.set_inverse_text(label, selected, Color.WHITE)
 	_selection.scale.x = 1.0
 	if selected or not animate:
 		_line.modulate.a = 0.0

@@ -34,7 +34,10 @@ const MEDIUM_C := &"core:consumable/medium_syringe"
 const LARGE_C := &"core:consumable/large_syringe"
 const SPECIAL_C := &"core:consumable/special_syringe"
 const ConsumableContracts = preload("res://PlayerLoadoutSystem/consumable_contracts.gd")
+const RackContracts06 = preload("res://PlayerLoadoutSystem/weapon_rack_contracts.gd")
 const ExpConsumableContracts = preload("res://ExpeditionSystem/Scripts/ExpeditionConsumableContracts.gd")
+const MapContracts = preload("res://ExpeditionSystem/Scripts/WorldMapContracts.gd")
+const ConsumableCalcScript = preload("res://PlayerLoadoutSystem/consumable_calculator.gd")
 
 const BASELINE_MATERIALS := {WOOD: 3, IRON: 5, STEEL: 7, LEATHER: 11, CLOTH: 13}
 const BASELINE_GOLD := 42
@@ -73,6 +76,8 @@ var _placed_meta: StringName = &"_expedition_test_loot_placed"
 var _loot_y := 0.1
 var _base_recipes: Dictionary = {}
 var _med_loop_completed := false
+var _med_05d_done := false
+var _w06_completed := false
 
 
 func _initialize() -> void:
@@ -181,6 +186,16 @@ func _run() -> void:
 	if flow_ok:
 		flow_ok = await _scenario_medical_station_loop()
 		_check(_med_loop_completed, "05C 医疗制作全链路场景完整执行至末尾未被脚本错误中断")
+	if flow_ok:
+		flow_ok = await _scenario_medical_facility_05d()
+		_check(_med_05d_done, "05D 远征医疗设施专项场景完整执行至末尾未被脚本错误中断")
+	if flow_ok:
+		flow_ok = await _scenario_chests()
+		_check(flow_ok, "E04 物资箱流程执行完整")
+	if flow_ok:
+		_w06_completed = false
+		flow_ok = await _scenario_weapon_rack_expedition_06()
+		_check(flow_ok and _w06_completed, "06 武器架与远征入口全链路场景执行完整至末尾")
 	if not flow_ok:
 		_note("关键流程失败，后续场景未执行（详见上方失败断言）。")
 	await _cleanup()
@@ -190,6 +205,134 @@ func _run() -> void:
 		and not DirAccess.dir_exists_absolute(_path + ".tmp") and not DirAccess.dir_exists_absolute(_path + ".bak"), "清理独占测试槽位与临时/备份路径")
 	print("EXPEDITION_LOOT_RESULT checks=%d failures=%d" % [_checks, _failures])
 	quit(0 if _failures == 0 else 1)
+
+
+# 在无敌人的格内靠近实体，走真实提示、按键与模态路径。
+func _open_chest(body: StaticBody3D) -> bool:
+	var pos := body.to_global(Vector3(0, 0, 1.5))
+	await _move_player_to_xz(pos.x, pos.z)
+	_check(_exp_manager.world_manager.get_active_interaction_target() == body and _prompt_text().contains("打开物资箱"), "E04 F 提示定位箱体")
+	_press_key(KEY_F)
+	await process_frame
+	return _exp_manager._chest_body == body and _exp_manager.conversion_storage_panel.visible
+
+
+# 隔离地图强制两档掉落边界，检查重开、跨箱、部分取出、满包与实际撤离。
+func _scenario_chests() -> bool:
+	_note("E04 普通物资箱")
+	if not await _seed_and_start_med_expedition({}, {SMALL_C: 8}, []):
+		return false
+	var em = _exp_manager
+	var world = em.world_manager
+	var boxes: Array[StaticBody3D] = []
+	for seed_id in range(1, 21):
+		if not world.init_map(_med_fixed_bp(), _med_fixed_placements(), seed_id):
+			return false
+		boxes.clear()
+		for data in world.get_logical_rooms():
+			if data.get_enemy_instances().is_empty():
+				var room: BattleRoom = world.room_set.get_room_instance(data)
+				for body in room.chest_root.get_children():
+					boxes.append(body)
+		if boxes.size() >= 2:
+			break
+	if boxes.size() < 2:
+		return false
+	_check(em.chest_second_percent == 20 and em.chest_supply_percent == 5 and em.chest_loot_pool.size() == 20, "E04 首轮场景参数")
+	for id in _loot_ids:
+		_check(em.chest_loot_pool.has(id), "E04 正式池 " + str(id))
+	em.chest_loot_pool.assign([SHIELD])
+	em.chest_second_percent = 100
+	em.chest_supply_percent = 100
+	var position := boxes[0].to_global(Vector3(0, 0, 1.65))
+	await _move_player_to_xz(position.x, position.z)
+	var foreign := boxes[1].get_parent().get_parent().get_chest_data(boxes[1]) as RoomData.Chest
+	world.chest_requested.emit(boxes[0], foreign)
+	_check(em._chest == null and foreign.cargo_id == 0, "E04 拒绝箱体与逻辑记录不匹配的请求")
+	var wall := StaticBody3D.new()
+	var collision := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(2, 3, 0.1)
+	collision.shape = shape
+	wall.add_child(collision)
+	world.add_child(wall)
+	wall.global_transform = boxes[0].global_transform.translated_local(Vector3(0, 1, 0.85))
+	for i in 4:
+		await physics_frame
+	_check(not world.is_chest_location_valid(boxes[0]) and world.get_active_interaction_target() != boxes[0], "E04 实体遮挡阻止交互")
+	wall.queue_free()
+	await process_frame
+	if not await _open_chest(boxes[0]):
+		return false
+	var chest: RoomData.Chest = em._chest
+	var ids := chest.instances.keys()
+	var panel: Control = em.conversion_storage_panel
+	var rows := panel.get_node("%StorageRows")
+	var carried := panel.get_node("%CarriedRows")
+	var all_button := panel.get_node("%DepositAll") as Button
+	_check(ids.size() == 2 and chest.supply_pending and rows.get_child_count() == 3, "E04 两件独立实例和额外血针")
+	_check(panel.get_node("%CarriedSide/Body/Caption/Title").text == "容器"
+		and panel.get_node("%StorageSide/Body/Caption/Title").text == "箱子"
+		and panel.get_node("%CarriedSide").position.x < panel.get_node("%StorageSide").position.x, "E04 左容器右箱子")
+	var version: int = em._chest_version
+	rows.get_child(0).pressed.emit()
+	_check(_carried().instances.has(ids[0]) and chest.instances.size() == 1, "E04 指定实例领取")
+	panel.chest_transfer_requested.emit(LootContracts.ChestAction.STORE, ids[0], version)
+	panel.deposit_all_requested.emit()
+	_check(_carried().instances.has(ids[0]) and _storage_box().instances.is_empty(), "E04 旧按钮和转化箱请求无效")
+	carried.get_child(0).pressed.emit()
+	_check(chest.instances.has(ids[0]) and _carried().weight_grams == 0, "E04 存回释放承重且保持编号")
+	_press_key(KEY_ESCAPE)
+	await process_frame
+	_check(not panel.visible and world.can_interact_in_exploration(), "E04 关闭恢复探索")
+	em.chest_loot_pool.assign([BOWL])
+	em.chest_second_percent = 0
+	em.chest_supply_percent = 0
+	if not await _open_chest(boxes[1]):
+		return false
+	var other: RoomData.Chest = em._chest
+	_check(other.instances.size() == 1 and not other.supply_pending, "E04 第二箱独立生成")
+	var bowl: int = other.instances.keys()[0]
+	all_button.pressed.emit()
+	_press_key(KEY_ESCAPE)
+	await process_frame
+	if not await _open_chest(boxes[0]):
+		return false
+	_check(em._chest == chest and chest.instances.size() == 2 and chest.supply_pending, "E04 重开不重抽")
+	carried.get_child(0).pressed.emit()
+	_check(chest.instances.get(bowl) == BOWL and other.instances.is_empty(), "E04 跨箱保留同一实例")
+	all_button.pressed.emit()
+	_check(_carried().instances.has(ids[1]) and _carried().instances.has(bowl) and chest.instances.has(ids[0])
+		and chest.supply_pending and panel.get_node("%Status").text.contains("承重"), "E04 依序跳过超重再取轻物，满包保留血针")
+	_press_key(KEY_ESCAPE)
+	await process_frame
+	await _ensure_runtime_free_slots(1)
+	if not await _open_chest(boxes[0]):
+		return false
+	rows.get_child(1).pressed.emit()
+	_check(not chest.supply_pending and em.get_expedition_consumable_snapshot().consumables.total_carried_count == 8, "E04 血针腾空后成功入包")
+	var revision: int = em._expedition_player_data.get_consumable_revision()
+	panel.chest_transfer_requested.emit(LootContracts.ChestAction.CLAIM, 0, em._chest_version)
+	_check(revision == em._expedition_player_data.get_consumable_revision(), "E04 拒绝重复领取")
+	world.player_visual.player.global_position = Vector3(0, 0.1, 2.2)
+	carried.get_child(0).pressed.emit()
+	_check(_carried().instances.size() == 2, "E04 离开范围后拒绝存入")
+	await _reset_player_to_initial_room()
+	_check(not panel.visible and world.can_interact_in_exploration(), "E04 自动关闭")
+	if not await _open_chest(boxes[1]):
+		return false
+	_check(other.instances.is_empty() and all_button.disabled, "E04 空箱不刷新")
+	_press_key(KEY_ESCAPE)
+	await _reset_player_to_initial_room()
+	await _move_to_extraction()
+	_press_key(KEY_F)
+	if not await _wait_scene(BASE_PATH):
+		return false
+	_base = current_scene as Node3D
+	_exp_manager = null
+	_exp = null
+	_check(_warehouse().items.is_empty() and _entry.get_consumable_snapshot().total_carried_count == 8, "E04 普通箱和随身物品不带回，血针按消耗品结算")
+	return true
 
 
 # 纯契约检查：空箱成功、失败不带收益与独立副本。
@@ -680,7 +823,52 @@ func _move_player_to_loot(pickup: Node3D) -> void:
 
 # 走到撤离设施交互范围（避开储物箱与平台实体）。
 func _move_to_extraction() -> void:
+	# 旧撤离用例补足胜利奖励并花掉等额魂，保留原有钱包和物资断言。
+	var data = _exp_manager._expedition_player_data
+	var remaining: int = _exp_manager.extraction_soul_requirement - data.get_earned_soul()
+	if remaining > 0:
+		_check(data.grant_encounter_soul(remaining) and _exp_manager.try_spend_soul(remaining), "补足撤离资格且不改变随身余额")
+	_check(data.is_extraction_unlocked(), "撤离夹具已解锁")
 	await _move_player_to_xz(0.0, 2.2)
+
+
+# 独立验证正式地图奖励池、锁定时的真实 F、支出与退款及解锁后的零余额。
+func _test_extraction_gate() -> void:
+	var world = _exp_manager.world_manager
+	var data = _exp_manager._expedition_player_data
+	var enemies := root.get_node("AllEnemyData")
+	var minimum := 9223372036854775807
+	for seed_id in range(1, 501):
+		var generated: Dictionary = world.world_generator.generate(world.default_blueprint, seed_id)
+		if not generated.get("ok", false):
+			_check(false, "正式地图生成失败 seed=%d" % seed_id)
+			continue
+		var total := 0
+		for room in generated.rooms.values():
+			for instance in room.get_enemy_instances():
+				total += int(enemies.get_enemy(instance.enemy_id).soul_reward)
+		minimum = mini(minimum, total)
+		_check(generated.ok and total >= _exp_manager.extraction_soul_requirement, "正式地图可达撤离门槛 seed=%d" % seed_id)
+	_note("E02 正式地图 500 种子最低总魂 %d" % minimum)
+	_check(data.get_earned_soul() == 0 and _exp_manager.get_soul_balance() == 0, "初始无魂且无撤离进度")
+	_check(_exp_manager.add_soul(15) and _exp_manager.try_spend_soul(15) and data.get_earned_soul() == 0, "调试和退款共用的钱包收入不计入进度")
+	_check(_exp_manager.add_soul(9223372036854775807), "钱包上限夹具")
+	_check(not data.grant_encounter_soul(1) and data.get_earned_soul() == 0, "钱包拒绝入账时不累计")
+	_check(_exp_manager.try_spend_soul(9223372036854775807), "恢复测试钱包")
+	_check(data.grant_encounter_soul(9) and _exp_manager.try_spend_soul(9), "消费不退回进度")
+	_check(not data.grant_encounter_soul(9223372036854775807) and data.get_earned_soul() == 9, "累计溢出时拒绝入账")
+	await _move_player_to_xz(0.0, 2.2)
+	_check(_prompt_text().contains("9 / 10"), "未解锁升降梯显示进度")
+	var op: int = _exp_manager._extraction_operation_id
+	_press_key(KEY_F)
+	await process_frame
+	_check(_exp_manager._terminal_state == _terminal_active and _exp_manager._extraction_operation_id == op, "差一魂不发起撤离")
+	_exp_manager._open_player_menu()
+	_check(_exp_manager.player_menu.get_node("%ExtractionProgress").is_visible_in_tree()
+		and _exp_manager.player_menu.get_node("%ExtractionProgress").text.contains("9 / 10"), "背包显示实际撤离进度")
+	_exp_manager._close_player_menu(true)
+	_check(data.grant_encounter_soul(1) and data.is_extraction_unlocked(), "恰好十魂解锁")
+	_check(_exp_manager.try_spend_soul(1) and data.is_extraction_unlocked() and _exp_manager.get_soul_balance() == 0, "花光仍可撤离")
 
 
 # 走到转化储物箱交互范围。
@@ -852,6 +1040,7 @@ func _scenario_empty_box_extraction() -> bool:
 	if not layout_ok:
 		return false
 	_check(_warehouse().items.is_empty() and _warehouse().total_weight_grams == 0, "空箱撤离前仓库为空")
+	await _test_extraction_gate()
 	# 真实 F 撤离：空箱必须成功切回 Base，且不改变仓库、材料与黄金。
 	await _move_to_extraction()
 	var world = _exp_manager.world_manager
@@ -934,6 +1123,8 @@ func _scenario_core_loot_cycle() -> bool:
 	if not await _wait_expedition_ready(_exp):
 		_check(false, "第二次进入初始房就绪")
 		return false
+	_check(_exp_manager._expedition_player_data.get_earned_soul() == 0
+		and not _exp_manager._expedition_player_data.is_extraction_unlocked(), "再次出征清空上局累计和资格")
 	_check(_pickups(_exp_manager).size() == 20, "新地图重新摆放 20 件正式战利品")
 	var world = _exp_manager.world_manager
 	var cargo = _cargo()
@@ -1164,6 +1355,7 @@ func _scenario_core_loot_cycle() -> bool:
 			and _prompt_text().contains("保存失败"))
 	, 90)
 	_check(failed_recovered, "写盘失败后撤回 EXTRACTING 并显示失败原因")
+	_check(_exp_manager._expedition_player_data.is_extraction_unlocked(), "撤离写盘失败保留解锁资格")
 	_check(failed_op > 0 and current_scene == _exp and current_scene.scene_file_path == EXPEDITION_PATH, "保存失败后仍停留在远征场景")
 	_check(_exp_manager._terminal_state == _terminal_active and not _exp.is_extraction_pending(failed_op), "失败操作已释放，可原地重试")
 	if is_instance_valid(facility):
@@ -1665,6 +1857,15 @@ func _scenario_death_return_discards_loot() -> bool:
 	_check(before_ws.total_weight_grams == 9150 and _item_count(before_ws, SHIELD) == 7 and _item_count(before_ws, HAMMER) == 1 and _item_count(before_ws, BOWL) == 0, "死亡返回前仓库 9150 g")
 	var pre_c = _exp.get_expedition_consumable_snapshot().consumables
 	_check(pre_c != null and pre_c.get_backpack_unequipped_quantity(SMALL_C) == 2 and pre_c.slots == [MEDIUM_C, &"", &"", &""] and pre_c.total_carried_count == 4, "死亡前远征持有出征消耗品副本")
+	# 在当前地图的普通箱保留一件战利品，后续死亡回基地核对仓库未增加。
+	var pending: RoomData.Chest
+	for room in world.get_logical_rooms():
+		if not room.get_loot_chests().is_empty():
+			pending = room.get_loot_chests()[0]
+			break
+	if pending != null:
+		var loot: Array[StringName] = [BOWL]
+		_check(_cargo().initialize_chest(pending, loot, true) == 0, "E04 死亡前普通箱另有木碗和未领取血针")
 	# 构造与真实战斗失败一致的结果终局（DEAD + 战斗结果 DEFEAT + HP=0），再点真实 RestartButton 走完整信号链。
 	var bm = _exp_manager.battle_manager
 	bm.battle_result = bm.BattleResult.DEFEAT
@@ -2507,6 +2708,9 @@ func _enter_real_battle(room: RoomData) -> bool:
 
 
 func _win_current_battle() -> bool:
+	var data = _exp_manager._expedition_player_data
+	var earned: int = data.get_earned_soul()
+	var reward: int = _exp_manager._encounter_soul_reward
 	var bm = _exp_manager.battle_manager
 	var pe = bm.entity_manager.player_entity
 	var expected_hp: float = pe.attribute_set.get_attribute("hp").computed_value
@@ -2524,6 +2728,9 @@ func _win_current_battle() -> bool:
 		and is_equal_approx(_exp_manager._expedition_player_data.get_current_hp(), expected_hp),
 		"真实击杀敌方触发胜利结算并写回当前 HP"
 	)
+	_check(reward > 0 and data.get_earned_soul() == earned + reward, "胜利累计本场模板奖励")
+	_check(not _exp_manager.settle_active_encounter_reward() and data.get_earned_soul() == earned + reward, "重复胜利请求不累计")
+	_check(_exp_manager.result_ui.get_node("%VictoryProgress").text.contains("+%d" % reward), "胜利界面展示实际获魂")
 	_check_exp_ops_blocked("胜利结算面板未确认")
 	var confirm_btn: Button = _exp_manager.result_ui.get("confirm_button")
 	confirm_btn.pressed.emit()
@@ -3688,3 +3895,1713 @@ func _find_wh_consumable_row(container: Node, id: StringName) -> Control:
 		if child.has_meta("consumable_id") and StringName(child.get_meta("consumable_id")) == id:
 			return child as Control
 	return null
+
+
+# ---------------------------------------------------------------------------
+# 05D 远征医疗设施与补给专项：纯计算/模型/Entry、免费补给、批量制作、UI 模态、战斗与结算联动。
+# ---------------------------------------------------------------------------
+
+const MED_SMALL := &"core:consumable/small_syringe"
+const MED_MEDIUM := &"core:consumable/medium_syringe"
+const MED_LARGE := &"core:consumable/large_syringe"
+const MED_SPECIAL := &"core:consumable/special_syringe"
+
+
+# 从正式 ContentCatalog 读取远征配方副本（测试不硬编码单价用于交易构造，只读取权威目录）。
+func _med_official_recipes() -> Dictionary:
+	var recipes := {}
+	for id: StringName in _catalog.get_expedition_recipe_ids():
+		recipes[StringName(id)] = int(_catalog.get_expedition_soul_cost(StringName(id)))
+	return recipes
+
+
+func _med_official_defs() -> Dictionary:
+	var defs := {}
+	for id: StringName in _catalog.get_consumable_ids():
+		defs[StringName(id)] = _catalog.get_consumable(StringName(id))
+	return defs
+
+
+# 构造已初始化的独立纯 ExpeditionPlayerData（默认注入正式配方与定义）。
+func _make_pure_med_epd(soul: int, hp_now: float, bag: Dictionary, slots: Array, custom_recipes: Variant = "default") -> Variant:
+	var epd_script: GDScript = load("res://Scripts/RefCounted/ExpeditionPlayerData.gd") as GDScript
+	var epd = epd_script.new()
+	var weapon: WeaponInstance = _player.get_weapon_snapshot()
+	var is_default: bool = custom_recipes is String and String(custom_recipes) == "default"
+	var rec: Variant = _med_official_recipes() if is_default else custom_recipes
+	var ok: bool = epd.initialize_from_weapon(
+		weapon, soul, Callable(root.get_node("AllCardData"), "get_card_pool"),
+		100.0, hp_now, _loot_defs, 2000, 5000, _med_official_defs(), bag, slots, rec
+	)
+	_check(ok, "纯模型远征玩家数据初始化成功（bag=%s，soul=%d）" % [str(bag), soul])
+	return epd if ok else null
+
+
+# 设置运行中远征钱包余额（通过钱包正式收入/支出方法，不触碰长期存档）。
+func _set_runtime_med_soul(target: int) -> void:
+	if not is_instance_valid(_exp_manager):
+		return
+	var cur: int = int(_exp_manager.get_soul_balance())
+	if cur < target:
+		_exp_manager.add_soul(target - cur)
+	elif cur > target:
+		_exp_manager.try_spend_soul(cur - target)
+
+
+# 纯计算器 apply_add_carried 与纯 ExpeditionPlayerData 交易/容量/溢出/重入测试（不依赖场景切换）。
+func _test_05d_calculator_and_pure_model() -> void:
+	_note("05D 纯计算：apply_add_carried、配方预览、原子制作与免费领取边界")
+	var calc: Variant = ConsumableCalcScript.new(_med_official_defs())
+	var s1: Dictionary[StringName, int] = {}
+	var sl1: Array[StringName] = [&"", &"", &"", &""]
+	_check(calc.apply_add_carried(s1, sl1, SMALL_C, 2) == "" and s1.get(SMALL_C, 0) == 2 and sl1 == [&"", &"", &"", &""], "apply_add_carried 空包新增 2 件入未装备池且不动四槽")
+
+	# 4 槽全装备 + 未装备 3 = 7，最多再装 1 件
+	var s2: Dictionary[StringName, int] = {SMALL_C: 3}
+	var sl2: Array[StringName] = [SMALL_C, MEDIUM_C, LARGE_C, SMALL_C]
+	_check(calc.apply_add_carried(s2, sl2, MEDIUM_C, 1) == "" and s2.get(MEDIUM_C, 0) == 1, "apply_add_carried 混合计数 7/8 时允许再装 1 件")
+	var bag2_before := s2.duplicate()
+	var slots2_before := sl2.duplicate()
+	_check(calc.apply_add_carried(s2, sl2, SMALL_C, 1) != "" and s2 == bag2_before and sl2 == slots2_before, "apply_add_carried 8/8 满容量拒绝且容器零变化")
+	s2.erase(MEDIUM_C) # 回到 7/8
+	var s2b: Dictionary[StringName, int] = s2.duplicate()
+	_check(calc.apply_add_carried(s2, sl2, SMALL_C, 2) != "" and s2 == s2b, "apply_add_carried 剩 1 容量请求 2 件整批拒绝不部分添加")
+	s2 = s2b
+
+	# 非法 ID / 非法数量 / 异常容器原状态不变
+	for bad_id: Variant in [&"core:consumable/nope", &"core:loot/iron_bound_shield", 123, "", null, &""]:
+		var b0: Dictionary[StringName, int] = {SMALL_C: 1}
+		var sl0: Array[StringName] = [SMALL_C, &"", &"", &""]
+		_check(calc.apply_add_carried(b0, sl0, bad_id, 1) != "" and b0 == {SMALL_C: 1} and sl0 == [SMALL_C, &"", &"", &""], "apply_add_carried 拒绝非法 ID %s 且零写入" % str(bad_id))
+	for bad_qty: Variant in [0, -1, -50, 1.5, 2.0, "2", true, null, 9223372036854775807]:
+		var b0: Dictionary[StringName, int] = {SMALL_C: 1}
+		var sl0: Array[StringName] = [&"", &"", &"", &""]
+		_check(calc.apply_add_carried(b0, sl0, SMALL_C, bad_qty) != "" and b0 == {SMALL_C: 1}, "apply_add_carried 拒绝非法数量 %s 且零写入" % str(bad_qty))
+	var bad_bag: Dictionary[StringName, int] = {SMALL_C: 8}
+	var bad_slots: Array[StringName] = [SMALL_C, &"", &"", &""] # 合计 9 超上限的异常输入
+	_check(calc.apply_add_carried(bad_bag, bad_slots, SMALL_C, 1) != "" and bad_bag == {SMALL_C: 8}, "apply_add_carried 拒绝已违规的容器且不改原容器")
+	var short_slots: Array[StringName] = [&"", &""]
+	_check(calc.apply_add_carried(bad_bag, short_slots, SMALL_C, 1) != "", "apply_add_carried 拒绝非四槽容器")
+
+	# 正式配方与目录约束核对
+	_check(_catalog.get_expedition_recipe_ids().size() == 3 and _catalog.has_expedition_recipe(SMALL_C) and _catalog.has_expedition_recipe(MEDIUM_C) and _catalog.has_expedition_recipe(LARGE_C), "正式远征配方恰有前三档血针")
+	_check(not _catalog.has_expedition_recipe(SPECIAL_C) and _catalog.get_expedition_soul_cost(SPECIAL_C) == -1, "特制血针不在远征配方目录中且查询费用为 -1")
+	_check(int(_catalog.get_expedition_soul_cost(SMALL_C)) == 2 and int(_catalog.get_expedition_soul_cost(MEDIUM_C)) == 5 and int(_catalog.get_expedition_soul_cost(LARGE_C)) == 9, "正式远征单价为小 2 / 中 5 / 大 9")
+
+	# 负责人指定算例：魂 14、携带 5/8 -> 小 max 3、中 max 2、大 max 1
+	var epd = _make_pure_med_epd(14, 60.0, {SMALL_C: 3, MEDIUM_C: 2}, [&"", &"", &"", &""])
+	_check(epd != null, "算例模型非空")
+	if epd != null:
+		var p_small = epd.preview_medical_craft(ExpConsumableContracts.MedicalCraftRequest.new(SMALL_C, 1, epd.get_consumable_revision()))
+		var p_med = epd.preview_medical_craft(ExpConsumableContracts.MedicalCraftRequest.new(MEDIUM_C, 1, epd.get_consumable_revision()))
+		var p_large = epd.preview_medical_craft(ExpConsumableContracts.MedicalCraftRequest.new(LARGE_C, 1, epd.get_consumable_revision()))
+		_check(p_small.max_craftable == 3 and p_small.unit_soul_cost == 2, "魂14/携带5/8 小型最大可制作 3")
+		_check(p_med.max_craftable == 2 and p_med.unit_soul_cost == 5, "魂14/携带5/8 中型最大可制作 2")
+		_check(p_large.max_craftable == 1 and p_large.unit_soul_cost == 9, "魂14/携带5/8 大型最大可制作 1")
+
+	# 重新用干净实例跑完整制作矩阵（不共享上面 preview 之外的任何状态）
+	epd = _make_pure_med_epd(14, 60.0, {MEDIUM_C: 1}, [SMALL_C, LARGE_C, &"", &""]) # 携带 3（1 未装备 + 2 槽内）
+	if epd == null:
+		return
+	var rev0: int = epd.get_consumable_revision()
+	var slots0: Array = epd.get_quick_slots_snapshot()
+	var hp0: float = epd.get_current_hp()
+	# 单件小型制作：扣 2 魂、未装备 +1、槽位与 HP 不变、revision +1
+	var err: String = epd.craft_medical_consumable(ExpConsumableContracts.MedicalCraftRequest.new(SMALL_C, 1, rev0))
+	_check(err == "" and epd.get_wallet().get_soul_balance() == 12 and epd.get_backpack_consumables_snapshot().get(SMALL_C, 0) == 1 and epd.get_consumable_revision() == rev0 + 1, "小型单件制作成功：扣 2 魂、未装备 +1、revision +1")
+	_check(epd.get_quick_slots_snapshot() == slots0 and is_equal_approx(epd.get_current_hp(), hp0), "小型制作后四槽原样保留且不自动使用/治疗")
+	# 单件中型 5 魂、单件大型 9 魂（分开精确核对扣费）
+	var epd_m = _make_pure_med_epd(5, 50.0, {}, [&"", &"", &"", &""])
+	_check(epd_m != null and epd_m.craft_medical_consumable(ExpConsumableContracts.MedicalCraftRequest.new(MEDIUM_C, 1, 0)) == "" and epd_m.get_wallet().get_soul_balance() == 0 and epd_m.get_backpack_consumables_snapshot().get(MEDIUM_C, 0) == 1, "中型单件恰好扣 5 魂至 0 余额且入未装备池")
+	var epd_l = _make_pure_med_epd(9, 50.0, {}, [&"", &"", &"", &""])
+	_check(epd_l != null and epd_l.craft_medical_consumable(ExpConsumableContracts.MedicalCraftRequest.new(LARGE_C, 1, 0)) == "" and epd_l.get_wallet().get_soul_balance() == 0 and epd_l.get_backpack_consumables_snapshot().get(LARGE_C, 0) == 1, "大型单件恰好扣 9 魂至 0 余额且入未装备池")
+
+	# 批量制作恰好用完魂 & 恰好填满背包
+	var epd_batch = _make_pure_med_epd(20, 80.0, {SMALL_C: 4}, [&"", &"", &"", &""]) # 携带 4，剩 4 容量，20 魂最多买 4 中（20 魂）或 4 小（8 魂）
+	if epd_batch != null:
+		_check(epd_batch.craft_medical_consumable(ExpConsumableContracts.MedicalCraftRequest.new(MEDIUM_C, 4, epd_batch.get_consumable_revision())) == "", "批量制作 4 支中型血针成功")
+		_check(epd_batch.get_wallet().get_soul_balance() == 0 and epd_batch.get_backpack_consumables_snapshot().get(MEDIUM_C, 0) == 4 and epd_batch.build_consumable_snapshot().total_carried_count == 8, "批量 4 支中型恰好扣 20 魂且恰好填满 8/8 背包")
+	# 批量部分不足不自动减量：魂 14 携带 5，请求中型 3 支（需 15 魂）整批失败不降为 2 支
+	var epd_no_down = _make_pure_med_epd(14, 100.0, {SMALL_C: 5}, [&"", &"", &"", &""])
+	if epd_no_down != null:
+		var b_before: Dictionary = epd_no_down.get_backpack_consumables_snapshot()
+		var r_before: int = epd_no_down.get_consumable_revision()
+		var r_soul: String = epd_no_down.craft_medical_consumable(ExpConsumableContracts.MedicalCraftRequest.new(MEDIUM_C, 3, r_before))
+		_check(r_soul != "" and r_soul.contains("魂不足") and epd_no_down.get_wallet().get_soul_balance() == 14 and epd_no_down.get_backpack_consumables_snapshot() == b_before and epd_no_down.get_consumable_revision() == r_before, "魂不足批量 3 支（需 15 有 14）整批拒绝不自动减量且零变更")
+		# 背包满拒绝：4 槽全装备 + 4 未装备 = 8
+		var epd_full = _make_pure_med_epd(50, 100.0, {SMALL_C: 4}, [SMALL_C, MEDIUM_C, LARGE_C, SMALL_C])
+		if epd_full != null:
+			var fb: Dictionary = epd_full.get_backpack_consumables_snapshot()
+			var fslots: Array = epd_full.get_quick_slots_snapshot()
+			var ferr: String = epd_full.craft_medical_consumable(ExpConsumableContracts.MedicalCraftRequest.new(SMALL_C, 1, epd_full.get_consumable_revision()))
+			_check(ferr != "" and ferr.contains("随身消耗品已满") and epd_full.get_wallet().get_soul_balance() == 50 and epd_full.get_backpack_consumables_snapshot() == fb and epd_full.get_quick_slots_snapshot() == fslots, "四槽全满+未装备满 8/8 时制作拒绝且不扣魂、不改槽")
+
+	# 特制血针 / 未知 ID / 非法 ID / 非法数量 / 非法请求对象类型 / 过期版本 / 重复请求
+	var epd_inv = _make_pure_med_epd(50, 70.0, {SMALL_C: 1}, [&"", &"", &"", &""])
+	if epd_inv != null:
+		var base_bag: Dictionary = epd_inv.get_backpack_consumables_snapshot()
+		var base_rev: int = epd_inv.get_consumable_revision()
+		var bad_ids: Array = [SPECIAL_C, &"core:consumable/unknown", SHIELD, WOOD, 123, "", &"", null, true, 2.5]
+		var all_bad_rejected := true
+		for bid in bad_ids:
+			var e1: String = epd_inv.craft_medical_consumable(ExpConsumableContracts.MedicalCraftRequest.new(bid, 1, base_rev))
+			if e1 == "":
+				all_bad_rejected = false
+		_check(all_bad_rejected and epd_inv.get_wallet().get_soul_balance() == 50 and epd_inv.get_backpack_consumables_snapshot() == base_bag and epd_inv.get_consumable_revision() == base_rev, "特制/未知/战利品/材料/错类型 ID 制作全部拒绝且库存魂不变")
+		var bad_qs: Array = [0, -1, -999, 1.5, 2.0, "1", "2", true, false, null, 9223372036854775807, 9007199254740992]
+		all_bad_rejected = true
+		for bq in bad_qs:
+			var e2: String = epd_inv.craft_medical_consumable(ExpConsumableContracts.MedicalCraftRequest.new(SMALL_C, bq, base_rev))
+			if e2 == "":
+				all_bad_rejected = false
+		_check(all_bad_rejected and epd_inv.get_wallet().get_soul_balance() == 50 and epd_inv.get_backpack_consumables_snapshot() == base_bag, "数量 0/负/浮点/字符串/布尔/null/超上限制作全部拒绝")
+		for bad_req in [null, 5, "request", {}, [1], RefCounted.new()]:
+			var er: String = epd_inv.craft_medical_consumable(bad_req)
+			_check(er != "", "非法请求对象类型 %s 被安全拒绝而不抛脚本错误" % str(bad_req))
+			_check(epd_inv.preview_medical_craft(bad_req).can_craft == false and epd_inv.preview_medical_craft(bad_req).error != "", "非法请求对象预览返回 can_craft=false 与原因")
+		for bad_rev in [base_rev - 1, base_rev + 1, "0", 1.0, null]:
+			var eb: String = epd_inv.craft_medical_consumable(ExpConsumableContracts.MedicalCraftRequest.new(SMALL_C, 1, bad_rev))
+			_check(eb != "" and (eb.contains("请求过期") or eb.contains("当前数据已变化")), "过期/非整数 expected_revision %s 制作拒绝" % str(bad_rev))
+		_check(epd_inv.get_backpack_consumables_snapshot() == base_bag and epd_inv.get_consumable_revision() == base_rev, "全部非法与过期请求后库存与 revision 完全不变")
+		# 重复请求：首次成功推进 revision，同一请求对象第二次提交失败
+		var dup_req = ExpConsumableContracts.MedicalCraftRequest.new(SMALL_C, 2, base_rev)
+		var first_e: String = epd_inv.craft_medical_consumable(dup_req)
+		var second_e: String = epd_inv.craft_medical_consumable(dup_req)
+		_check(first_e == "" and second_e != "" and epd_inv.get_wallet().get_soul_balance() == 46 and epd_inv.get_backpack_consumables_snapshot().get(SMALL_C, 0) == 3, "同一请求对象重放第二次被 revision 拒绝、只扣一次魂只入一次货")
+
+	# 单价异常与溢出（通过运行时注入副本注入异常，验证事务内复核）
+	var epd_cost = _make_pure_med_epd(9223372036854775807, 100.0, {}, [&"", &"", &"", &""])
+	if epd_cost != null:
+		for bad_cost in [0, -5, 1.5, "2", null, 9223372036854775807]:
+			epd_cost._medical_recipes[SMALL_C] = bad_cost
+			var ec: String = epd_cost.craft_medical_consumable(ExpConsumableContracts.MedicalCraftRequest.new(SMALL_C, 1, epd_cost.get_consumable_revision()))
+			_check(ec != "", "运行时单价异常 %s 被拒绝" % str(bad_cost))
+		# 单价 MAX_COUNT * qty 2 -> int64 乘法溢出保护
+		epd_cost._medical_recipes[SMALL_C] = 9007199254740991
+		var ov_prev = epd_cost.preview_medical_craft(ExpConsumableContracts.MedicalCraftRequest.new(SMALL_C, 2000000000000000, epd_cost.get_consumable_revision()))
+		_check(not ov_prev.can_craft and ov_prev.total_soul_cost == -1, "超大数量×单价导致费用溢出时预览拦截且 total_soul_cost=-1")
+		epd_cost._medical_recipes.erase(SMALL_C)
+		_check(epd_cost.craft_medical_consumable(ExpConsumableContracts.MedicalCraftRequest.new(SMALL_C, 1, epd_cost.get_consumable_revision())) != "", "配方被移除后制作明确拒绝（无默认费用）")
+
+	# 同步信号回调一致性与重入保护：balance_changed 回调内观察背包/revision/余额已是最终态，且重入 craft 被拒
+	var epd_re = _make_pure_med_epd(20, 65.0, {}, [&"", &"", &"", &""])
+	if epd_re != null:
+		var observed: Array = []
+		var reenter_err := [""]
+		var wallet: Variant = epd_re.get_wallet()
+		var cb := func(new_balance: int) -> void:
+			observed.append({
+				"balance": new_balance, "wallet_now": epd_re.get_wallet().get_soul_balance(),
+				"bag_small": epd_re.get_backpack_consumables_snapshot().get(SMALL_C, 0),
+				"rev": epd_re.get_consumable_revision(),
+			})
+			reenter_err[0] = epd_re.craft_medical_consumable(ExpConsumableContracts.MedicalCraftRequest.new(SMALL_C, 1, epd_re.get_consumable_revision()))
+		wallet.balance_changed.connect(cb)
+		var main_err: String = epd_re.craft_medical_consumable(ExpConsumableContracts.MedicalCraftRequest.new(SMALL_C, 3, epd_re.get_consumable_revision()))
+		wallet.balance_changed.disconnect(cb)
+		_check(main_err == "" and observed.size() == 1, "付费制作仅触发一次钱包余额通知")
+		if observed.size() == 1:
+			var row_o: Dictionary = observed[0]
+			_check(int(row_o["balance"]) == 14 and int(row_o["wallet_now"]) == 14 and int(row_o["bag_small"]) == 3 and int(row_o["rev"]) == 1, "balance_changed 同步回调中观察到余额、背包、revision 均已是提交后完整状态（无半完成态）")
+		_check(reenter_err[0] != "" and epd_re.get_wallet().get_soul_balance() == 14 and epd_re.get_backpack_consumables_snapshot().get(SMALL_C, 0) == 3 and epd_re.get_consumable_revision() == 1, "balance_changed 回调内重入制作被交易锁拒绝且未二次扣费")
+
+	# 纯模型免费领取：入未装备、不扣魂、不装备、不治 HP、满包拒绝保留
+	var epd_rc = _make_pure_med_epd(14, 40.0, {SMALL_C: 2}, [SMALL_C, MEDIUM_C, &"", &""]) # 携带 4
+	if epd_rc != null:
+		var rc_rev: int = epd_rc.get_consumable_revision()
+		var rc_slots: Array = epd_rc.get_quick_slots_snapshot()
+		_check(epd_rc.receive_medical_supply(SMALL_C, rc_rev) == "" and epd_rc.get_backpack_consumables_snapshot().get(SMALL_C, 0) == 3, "receive_medical_supply 成功向未装备池 +1 小型血针")
+		_check(epd_rc.get_wallet().get_soul_balance() == 14 and is_equal_approx(epd_rc.get_current_hp(), 40.0) and epd_rc.get_quick_slots_snapshot() == rc_slots and epd_rc.get_consumable_revision() == rc_rev + 1, "免费领取不扣魂、不恢复 HP、不自动装备四槽且 revision 递增")
+		_check(epd_rc.receive_medical_supply(SMALL_C, rc_rev) != "" and epd_rc.get_backpack_consumables_snapshot().get(SMALL_C, 0) == 3, "领取后使用旧 revision 重放被拒")
+		# 满包领取拒绝：填到 8 件
+		epd_rc = _make_pure_med_epd(14, 40.0, {SMALL_C: 3, MEDIUM_C: 1}, [SMALL_C, MEDIUM_C, LARGE_C, SMALL_C]) # 4 + 4 = 8
+		if epd_rc != null:
+			var fb0: Dictionary = epd_rc.get_backpack_consumables_snapshot()
+			var frv: int = epd_rc.get_consumable_revision()
+			var ferr2: String = epd_rc.receive_medical_supply(MEDIUM_C, frv)
+			_check(ferr2 != "" and ferr2.contains("随身消耗品已满") and epd_rc.get_backpack_consumables_snapshot() == fb0 and epd_rc.get_consumable_revision() == frv and epd_rc.get_wallet().get_soul_balance() == 14, "满包免费领取失败且背包、revision、魂全部不变")
+		# 非法补给 ID 拒绝
+		var frv_clean: int = epd_rc.get_consumable_revision()
+		_check(epd_rc.receive_medical_supply(SHIELD, frv_clean) != "" and epd_rc.receive_medical_supply(null, frv_clean) != "" and epd_rc.receive_medical_supply(123, frv_clean) != "", "免费领取拒绝战利品/空/非字符串非法道具 ID")
+
+	# 配方副本隔离与清理：修改注入字典或外部改结果快照不影响内部；clear 后配方清空；再初始化无残留
+	var external_rec := {SMALL_C: 2}
+	var epd_iso = _make_pure_med_epd(10, 50.0, {}, [&"", &"", &"", &""], external_rec)
+	if epd_iso != null:
+		external_rec[SMALL_C] = 999
+		_check(epd_iso.preview_medical_craft(ExpConsumableContracts.MedicalCraftRequest.new(SMALL_C, 1, 0)).unit_soul_cost == 2, "注入配方字典被外部修改不影响内部独立副本")
+		var snap_a = epd_iso.build_medical_snapshot(true, "", 1)
+		snap_a.recipes[0].unit_soul_cost = 888
+		snap_a.recipes.clear()
+		var snap_b = epd_iso.build_medical_snapshot(true, "", 2)
+		_check(snap_b.recipes.size() == 1 and snap_b.get_recipe(SMALL_C) != null and snap_b.get_recipe(SMALL_C).unit_soul_cost == 2, "修改返回快照配方数组或元素不影响下一次快照（每次新建视图）")
+		epd_iso.clear()
+		_check(epd_iso._medical_recipes.is_empty() and epd_iso.get_wallet() == null and epd_iso.craft_medical_consumable(ExpConsumableContracts.MedicalCraftRequest.new(SMALL_C, 1, 0)) != "", "EPD.clear 清空配方副本与钱包并拒绝后续交易")
+		# 失败初始化不残留旧配方：再次初始化传入非法配方应失败且不覆盖旧完整数据？initialize_from_weapon 先 clear 再校验 -> 失败后内部保持清空
+		var ok_bad_init: bool = epd_iso.initialize_from_weapon(
+			_player.get_weapon_snapshot(), 10, Callable(root.get_node("AllCardData"), "get_card_pool"),
+			100.0, 100.0, _loot_defs, 2000, 5000, _med_official_defs(), {}, [&"", &"", &"", &""], {SPECIAL_C: -1}
+		)
+		_check(not ok_bad_init and epd_iso._medical_recipes.is_empty() and epd_iso._wallet == null, "非法配方初始化明确失败且不发布旧配方或半初始化状态")
+
+
+# Entry 配方注入与异常失败边界（在独立未入树实例与临时只读目录覆盖下同步执行并立即恢复目录）。
+func _test_05d_entry_recipe_boundaries() -> void:
+	_note("05D Entry：正式配方注入、特制拒绝与异常配方初始化明确失败")
+	var packed: PackedScene = load(EXPEDITION_PATH) as PackedScene
+	var weapon: WeaponInstance = _entry.get_weapon_snapshot()
+	var ok_inst: Node = packed.instantiate()
+	var req := ExpeditionInitializationRequest.new(weapon, 2000, 5000, {SMALL_C: 1}, [MEDIUM_C, &"", &"", &""])
+	var res = ok_inst.initialize_player_data(req)
+	_check(res != null and res.succeeded, "Entry 正常请求注入正式远征配方成功")
+	if res.succeeded and res != null:
+		var em = ok_inst._expedition_manager
+		var epd = em.get("_expedition_player_data")
+		var snap = epd.build_medical_snapshot(true, "", 0)
+		_check(snap.recipes.size() == 3 and snap.get_recipe(SPECIAL_C) == null, "远征快照仅含小/中/大三档，特制血针不在列表")
+		var r0 = snap.get_recipe(SMALL_C)
+		var r1 = snap.get_recipe(MEDIUM_C)
+		var r2 = snap.get_recipe(LARGE_C)
+		_check(
+			r0 != null and r1 != null and r2 != null
+			and r0.unit_soul_cost == 2 and r0.heal_amount == 15 and r0.cooldown_duration == 20 and r0.display_name == "小型血针"
+			and r1.unit_soul_cost == 5 and r1.heal_amount == 30 and r1.cooldown_duration == 40 and r1.display_name == "中型血针"
+			and r2.unit_soul_cost == 9 and r2.heal_amount == 50 and r2.cooldown_duration == 60 and r2.display_name == "大型血针",
+			"远征配方展示数据（名称/恢复/冷却/单价）全部来自正式定义与正式 CSV"
+		)
+		_check(String(snap.recipes[0].content_id) == String(SMALL_C) and String(snap.recipes[1].content_id) == String(MEDIUM_C) and String(snap.recipes[2].content_id) == String(LARGE_C), "远征配方顺序与 CSV 一致（小→中→大）")
+	ok_inst.free()
+
+	# 临时覆盖 ContentCatalog 内存配方字典（同步无 await，立即恢复原字典）
+	var cc: Node = root.get_node("ContentCatalog")
+	var original: Dictionary = cc.get("_expedition_recipes")
+	var orig_copy: Dictionary = original.duplicate()
+	var fail_cases: Array = []
+	var c_empty: Dictionary[StringName, int] = {}
+	fail_cases.append(c_empty)
+	var c_zero: Dictionary[StringName, int] = {SMALL_C: 0, MEDIUM_C: 5, LARGE_C: 9}
+	fail_cases.append(c_zero)
+	var c_neg: Dictionary[StringName, int] = {SMALL_C: -2, MEDIUM_C: 5, LARGE_C: 9}
+	fail_cases.append(c_neg)
+	var c_unknown: Dictionary[StringName, int] = {&"core:consumable/not_exist": 2, MEDIUM_C: 5, LARGE_C: 9}
+	fail_cases.append(c_unknown)
+	for idx in fail_cases.size():
+		var ov: Dictionary[StringName, int] = fail_cases[idx]
+		cc.set("_expedition_recipes", ov)
+		var inst: Node = packed.instantiate()
+		var r = inst.initialize_player_data(req)
+		var pub_snap = inst.get_expedition_consumable_snapshot()
+		inst.free()
+		cc.set("_expedition_recipes", orig_copy.duplicate())
+		_check(r != null and not r.succeeded and pub_snap.consumables == null, "Entry 异常配方用例 #%d 明确失败且不发布玩家数据" % idx)
+	# 恢复后立即验证目录未受影响且再次初始化成功
+	_check(cc.get_expedition_soul_cost(SMALL_C) == 2 and cc.get_expedition_soul_cost(MEDIUM_C) == 5 and cc.get_expedition_soul_cost(LARGE_C) == 9 and cc.get_expedition_recipe_ids().size() == 3, "临时异常覆盖已精确恢复 ContentCatalog 原配方表")
+	var verify_inst: Node = packed.instantiate()
+	var verify_res = verify_inst.initialize_player_data(req)
+	verify_inst.free()
+	_check(verify_res != null and verify_res.succeeded, "恢复目录后 Entry 初始化恢复成功")
+
+
+# 5 房固定布局：0 初始(0,0)、1 安全单格(0,1)、2 安全单格(1,0)、3 单敌房(2,0 敌 1001)、4 安全单格(2,1)。
+# 已用公式预算并将在测试中运行断言核对：seed 1 医疗房 2 无补给（工作台房 4）；seed 5 医疗房 2 小型补给（工作台房 1）；seed 2 医疗房 1 中型补给（工作台房 4）。
+func _med_fixed_placements() -> Array:
+	var raw := [
+		[0, Vector2i.ZERO, -1],
+		[1, Vector2i(0, 1), -1],
+		[1, Vector2i(1, 0), -1],
+		[1, Vector2i(2, 0), 1001],
+		[1, Vector2i(2, 1), -1],
+	]
+	var specs: Array = []
+	for entry: Array in raw:
+		var cells: Array[Vector2i] = [entry[1] as Vector2i]
+		specs.append(MapContracts.RoomPlacementSpec.new(int(entry[0]), cells, entry[1], {(entry[1] as Vector2i): int(entry[2])}))
+	return specs
+
+
+func _med_fixed_bp() -> MapBlueprint:
+	var bp: MapBlueprint = (load("res://ExpeditionSystem/WorldSystem/Scripts/test_mapblueprint.tres") as MapBlueprint).duplicate() as MapBlueprint
+	bp.enemy_spawn_chance = 0.0
+	bp.extra_connection_chance = 1.0
+	return bp
+
+
+# 在当前已初始化玩家数据的远征场景内重建固定医疗测试地图并把玩家放回初始房安全点。
+func _setup_med_fixed_map(seed_value: int, expected_supply: StringName, expected_med_room_id: int, label: String, expected_wb_room_id: int = -1) -> bool:
+	var em = _exp_manager
+	if not is_instance_valid(em):
+		_check(false, label + "：远征 Manager 无效")
+		return false
+	if bool(em.get("_medical_open")):
+		em._close_medical_panel(false)
+	var world = em.world_manager
+	var ok: bool = world.init_map(_med_fixed_bp(), _med_fixed_placements(), seed_value)
+	_check(ok, label + "：固定布局 init_map 成功（seed=%d）" % seed_value)
+	if not ok:
+		return false
+	# 玩家放到初始房远离升降梯与储物箱的位置
+	var player: CharacterBody3D = world.player_visual.player
+	player.global_position = Vector3(-2.5, player.global_position.y, -2.5)
+	player.velocity = Vector3.ZERO
+	for i in 10:
+		await physics_frame
+	player.velocity = Vector3.ZERO
+	var med_rooms: Array = world.room_set.get_medical_rooms()
+	var wb_rooms: Array = world.room_set.get_workbench_rooms()
+	_check(
+		med_rooms.size() == 1 and wb_rooms.size() == 1
+		and (med_rooms[0] as RoomData).room_id == expected_med_room_id
+		and med_rooms[0] != wb_rooms[0]
+		and (expected_wb_room_id < 0 or (wb_rooms[0] as RoomData).room_id == expected_wb_room_id)
+		and (med_rooms[0] as RoomData).medical_supply_id == expected_supply,
+		label + "：固定种子实际生成期望的医疗房 ID、工作台房 ID 与免费补给结果"
+	)
+	return med_rooms.size() == 1 and (med_rooms[0] as RoomData).room_id == expected_med_room_id and (med_rooms[0] as RoomData).medical_supply_id == expected_supply
+
+
+# 把玩家传送到指定设施交互范围内并等待物理重叠与最近目标刷新。
+func _move_to_med_facility(facility: Node3D, offset_x: float = 0.6) -> void:
+	if not is_instance_valid(facility) or not is_instance_valid(_exp_manager):
+		return
+	var world = _exp_manager.world_manager
+	var player: CharacterBody3D = world.player_visual.player
+	var fp: Vector3 = facility.global_position
+	player.global_position = Vector3(fp.x + offset_x, player.global_position.y, fp.z)
+	player.velocity = Vector3.ZERO
+	for i in 20:
+		await physics_frame
+		if facility.is_player_in_range(player) and world.get_player_room() != null:
+			break
+	for i in 4:
+		await physics_frame
+	player.velocity = Vector3.ZERO
+	world.update_interaction_targets(_exp_manager._can_begin_terminal_operation())
+	for i in 3:
+		await process_frame
+
+
+func _med_05d_row(panel: Control, id: StringName) -> Button:
+	if panel == null:
+		return null
+	for child in panel.get_node("%RecipeList").get_children():
+		if child is Button and child.has_meta("consumable_id") and StringName(child.get_meta("consumable_id")) == id:
+			return child as Button
+	return null
+
+
+# 干净重置隔离档并返回 Base（供各 05D 子场景之间切换）。
+func _seed_clean_med_base(wh_map: Dictionary, bag_map: Dictionary, slots_arr: Array) -> bool:
+	var candidate: Profile = _player._module.current.clone()
+	if candidate == null:
+		return false
+	candidate.warehouse_consumables.clear()
+	for k in wh_map:
+		candidate.warehouse_consumables[StringName(k)] = int(wh_map[k])
+	candidate.backpack_consumables.clear()
+	for k in bag_map:
+		candidate.backpack_consumables[StringName(k)] = int(bag_map[k])
+	candidate.quick_slots = [&"", &"", &"", &""]
+	for i in mini(4, slots_arr.size()):
+		candidate.quick_slots[i] = StringName(slots_arr[i])
+	candidate.warehouse_loot.clear()
+	candidate.materials = {WOOD: 7, IRON: 9, STEEL: 5, LEATHER: 6, CLOTH: 11}
+	candidate.soul = 0
+	candidate.prototype_gold = 0
+	candidate.expedition_was_active = false
+	return _player._commit(candidate)
+
+
+# 结束当前远征并回到有效 Base 供下一次出征（只走既有调试/切场路径，不伪造成主动放弃结算）。
+func _return_clean_to_base() -> bool:
+	if current_scene != null and current_scene.scene_file_path == BASE_PATH:
+		_base = current_scene as Node3D
+		_exp = null
+		_exp_manager = null
+		return true
+	if not is_instance_valid(_exp_manager):
+		_check(_gm.start_game(), "无有效远征 Manager 时通过 start_game 回基地/恢复")
+		await _wait_scene(BASE_PATH)
+		_exp = null
+		_exp_manager = null
+		_base = current_scene as Node3D
+		return _base != null
+	var world = _exp_manager.world_manager
+	if _exp_manager.get("_medical_open"):
+		_exp_manager._close_medical_panel(false)
+	if is_instance_valid(world) and int(world.current_state) != _world_explore and not _exp_manager.battle_manager.is_battle_active:
+		world.enter_explore_mode()
+		for i in 4:
+			await physics_frame
+	if _gm.get("_transition_in_progress"):
+		await _wait_until(func() -> bool: return not bool(_gm.get("_transition_in_progress")), 180, true)
+	_check(_gm.return_to_base(), "子场景结束调试返回调用成功")
+	if not await _wait_scene(BASE_PATH):
+		return false
+	_exp = null
+	_exp_manager = null
+	_base = current_scene as Node3D
+	return _base != null
+
+
+# 05D 场景 A：真实远征固定双安全房地图上的 F 提示、模态、免费补给三态、领取保留与 UI 批量制作。
+func _scenario_05d_facility_and_free_supply() -> bool:
+	_note("05D 场景 A：真实设施 F 交互、面板制作、免费补给与模态生命周期")
+	if not await _seed_and_start_med_expedition({SMALL_C: 5, MEDIUM_C: 4, LARGE_C: 3, SPECIAL_C: 2}, {SMALL_C: 2, MEDIUM_C: 2}, [LARGE_C, &"", &"", &""]):
+		return false
+
+	# seed 5：医疗在房 2（格 (1,0)，世界 (15.2, 0)），工作台在房 1
+	if not await _setup_med_fixed_map(5, SMALL_C, 2, "seed5-small", 1):
+		return false
+	var em = _exp_manager
+	var world = em.world_manager
+	_set_runtime_med_soul(14)
+	_check(em.get_soul_balance() == 14 and em.get_expedition_consumable_snapshot().consumables.total_carried_count == 5, "场景 A 初始准备：魂 14、携带 5/8")
+	var med_rd: RoomData = world.room_set.get_medical_rooms()[0]
+	var wb_rd: RoomData = world.room_set.get_workbench_rooms()[0]
+	var med_fac: Node3D = world.get_medical_facility_for_room(med_rd)
+	_check(med_fac != null and med_rd != wb_rd and med_rd.get_configured_enemy_count() == 0 and med_rd.room_type == RoomData.RoomType.NORMAL and med_rd.get_cell_count() == 1, "场景 A 医疗房与工作台分房且医疗房为单格无敌普通房")
+
+	await _move_to_med_facility(med_fac)
+	_check(world.get_active_interaction_target() == med_fac, "靠近医疗设施后统一 F 最近目标为医疗设施")
+	var prompt_ctrl: Control = em.interaction_prompt
+	_check(
+		prompt_ctrl.visible and prompt_ctrl.get_node("%Action").text == "[F]  使用临时医疗设施"
+		and not prompt_ctrl.get_node("%ItemName").visible and _prompt_text().contains("使用临时医疗设施") and not _prompt_text().contains("使用卡牌工作台"),
+		"医疗设施屏幕提示精确显示 [F]  使用临时医疗设施 且不显示为工作台"
+	)
+
+	# 最近目标不被医疗抢占：同范围更近的掉落物优先，移除后回到医疗设施
+	var med_ri: BattleRoom = world.room_set.get_room_instance(med_rd)
+	var player_body: CharacterBody3D = world.player_visual.player
+	var loot_local: Vector3 = med_ri.to_local(player_body.global_position)
+	loot_local.y = 0.1
+	var lview = em._make_loot_view(SHIELD, 1)
+	var overlap_loot: Node3D = world.place_loot_pickup(med_rd, LootContracts.ExpeditionLootPlacementRequest.new(lview, loot_local))
+	_check(overlap_loot != null, "在医疗房玩家脚边放置测试战利品用于最近目标仲裁")
+	if overlap_loot != null:
+		for i in 10:
+			await physics_frame
+		world.update_interaction_targets(em._can_begin_terminal_operation())
+		await process_frame
+		_check(world.get_active_interaction_target() == overlap_loot, "更近掉落物与医疗范围重叠时仍按最近目标优先选中掉落物")
+		med_ri.remove_child(overlap_loot)
+		overlap_loot.queue_free()
+		await _move_to_med_facility(med_fac)
+		_check(world.get_active_interaction_target() == med_fac and prompt_ctrl.get_node("%Action").text == "[F]  使用临时医疗设施", "更近掉落物移除后恢复选中医疗设施")
+
+	# F 打开面板：模态、鼠标、移动/视角锁、提示隐藏、半透明遮罩、左手持灯保留
+	var lantern_ctrl = world.player_visual.lantern_controller
+	var lit_before: bool = lantern_ctrl.get_light_visual_state().lit
+	_press_key(KEY_F)
+	await process_frame
+	await process_frame
+	var med_panel: Control = em.medical_panel
+	_check(em._medical_open and med_panel.visible and med_panel.is_visible_in_tree() and med_panel.validate_configuration(), "真实 F 打开医疗面板且配置校验通过")
+	_check(
+		not player_body.is_active and not world.player_visual.head.is_active
+		and world.player_visual.current_mode == "modal" and not world.can_interact_in_exploration()
+		and not world.call("_is_idle_exploration_active") and not em._can_accept_encounter_now(),
+		"面板打开后玩家移动与视角停用、普通探索与距离遇敌门闩关闭"
+	)
+	_check(Input.mouse_mode == Input.MOUSE_MODE_VISIBLE and not prompt_ctrl.visible and em.page_dimmer.visible and is_equal_approx(em.page_dimmer.color.a, 0.5), "面板打开显示鼠标、隐藏探索 F 提示并启用现有 0.5 透明度遮罩")
+	var hands: Node = world.player_visual.get_node_or_null("FirstPersonHands")
+	_check(
+		hands != null and hands.get_node("Motion").visible and not hands.get_node("RightMotion").visible
+		and bool(lantern_ctrl.get_light_visual_state().lit) == lit_before,
+		"医疗模态保留左手持灯与火焰、右手剑不显示且真实提灯点灭状态未变"
+	)
+	_check(
+		String(med_panel.get_node("%CarryLabel").text).contains("5 / 8")
+		and String(med_panel.get_node("%SoulLabel").text).contains("14")
+		and String(med_panel.get_node("%HpLabel").text).contains("100"),
+		"面板顶部正确显示当前 HP、持有魂 14 与携带 5 / 8"
+	)
+
+	# 初始免费补给为小型血针 ×1 可领取状态（此时尚未领取）
+	_check(med_panel.get("_snapshot").free_supply_state == &"available" and med_panel.get("_snapshot").free_supply_id == SMALL_C and not med_panel.get_node("%ClaimButton").disabled, "小型免费补给初始为可领取状态")
+
+	# 重复 F 不叠加面板、不重置当前选择与上下文
+	_click_control(_med_05d_row(med_panel, MEDIUM_C))
+	await process_frame
+	var ctx_after_open: int = int(em.get("_medical_context_id"))
+	_press_key(KEY_F)
+	_press_key(KEY_TAB)
+	_press_key(KEY_M)
+	_press_key(KEY_QUOTELEFT)
+	for i in 3:
+		await process_frame
+	var panel_count := 0
+	for child in med_panel.get_parent().get_children():
+		if child.name == &"ExpeditionMedicalPanel":
+			panel_count += 1
+	_check(panel_count == 1 and em._medical_open and med_panel.visible, "重复 F 不产生多层面板且面板保持打开")
+	_check(int(em.get("_medical_context_id")) == ctx_after_open and StringName(med_panel.get("_selected_id")) == MEDIUM_C, "重复 F 不重建上下文也不重置当前选中配方")
+	_check(not em._player_menu_open and not em._map_open and not em._workbench_open and not em._storage_panel_open and not em.runtime_tuner.visible and not paused, "医疗模态期间 Tab/M/反引号/直接工作台菜单地图转存均被阻止且不暂停 SceneTree")
+
+	# 直接方法调用其他模态入口也拒绝（不依赖按键路由）
+	_check(not em.open_workbench(), "医疗期间 open_workbench 直接调用返回 false")
+	em._open_player_menu()
+	em._open_expedition_map()
+	em._on_conversion_storage_requested(world.room_set.get_extraction_facility(world.get_initial_room()).conversion_storage)
+	_check(not em._player_menu_open and not em._map_open and not em._storage_panel_open, "医疗期间直接调用菜单/地图/转存入口均不打开其他模态")
+
+	# 移动与视角输入不产生位移或转向
+	var xz_before := Vector2(player_body.global_position.x, player_body.global_position.z)
+	var yaw_before := player_body.rotation.y
+	for down in [true, false]:
+		if not down:
+			continue
+		var ev := InputEventKey.new()
+		ev.keycode = KEY_W
+		ev.physical_keycode = KEY_W
+		ev.pressed = true
+		root.push_input(ev, true)
+	var mev := InputEventMouseMotion.new()
+	mev.relative = Vector2(35.0, 12.0)
+	root.push_input(mev, true)
+	for i in 10:
+		await physics_frame
+	var up_ev := InputEventKey.new()
+	up_ev.keycode = KEY_W
+	up_ev.physical_keycode = KEY_W
+	up_ev.pressed = false
+	root.push_input(up_ev, true)
+	var xz_after := Vector2(player_body.global_position.x, player_body.global_position.z)
+	_check(xz_before.distance_to(xz_after) < 0.05 and absf(angle_difference(yaw_before, player_body.rotation.y)) < 0.001, "面板打开后投递 W 与鼠标移动均未移动位置或转动视角")
+
+	# 最大数量算例与加减按钮：小 3、中 2、大 1；加减禁用边界正确
+	_click_control(_med_05d_row(med_panel, SMALL_C))
+	await process_frame
+	_click_control(med_panel.get_node("%MaxButton"))
+	_check(int(med_panel.get("_quantity")) == 3 and String(med_panel.get_node("%MaxLabel").text).contains("3") and String(med_panel.get_node("%TotalCostLabel").text).contains("6"), "小型点击最大 -> 数量 3 合计 6 魂")
+	_click_control(_med_05d_row(med_panel, MEDIUM_C))
+	await process_frame
+	_check(int(med_panel.get("_quantity")) == 1 and med_panel.get_node("%MinusButton").disabled, "切换配方默认数量重置为 1 且减号禁用")
+	_click_control(med_panel.get_node("%MaxButton"))
+	_check(int(med_panel.get("_quantity")) == 2 and String(med_panel.get_node("%TotalCostLabel").text) == "合计费用  10 魂", "中型点击最大 -> 数量 2 合计 10 魂")
+	_click_control(_med_05d_row(med_panel, LARGE_C))
+	await process_frame
+	_click_control(med_panel.get_node("%MaxButton"))
+	_check(int(med_panel.get("_quantity")) == 1 and String(med_panel.get_node("%TotalCostLabel").text).contains("9") and String(med_panel.get_node("%HealLabel").text).contains("50") and String(med_panel.get_node("%CooldownLabel").text).contains("60"), "大型点击最大 -> 数量 1 合计 9 魂且详情显示恢复 50 HP、冷却 60")
+
+	# 数量加减：中型最大 2，+ 到 2 后加号禁用，- 回到 1
+	_click_control(_med_05d_row(med_panel, MEDIUM_C))
+	await process_frame
+	_click_control(med_panel.get_node("%PlusButton"))
+	_check(int(med_panel.get("_quantity")) == 2 and med_panel.get_node("%PlusButton").disabled, "数量 + 按钮加到 2 后加号在最大值处禁用")
+	_click_control(med_panel.get_node("%MinusButton"))
+	_check(int(med_panel.get("_quantity")) == 1 and not med_panel.get_node("%PlusButton").disabled, "数量 - 按钮减回 1 且加号恢复可用")
+
+	# 0 数量输入预览拒绝、禁用制作按钮（模型层拒绝已在纯模型测试中覆盖）
+	med_panel._apply_quantity_text("0")
+	_check(med_panel.get_node("%CraftButton").disabled and String(med_panel.get_node("%PreviewHintLabel").text).contains("制作数量无效"), "面板输入数量 0 时预览给出制作数量无效且禁用制作按钮")
+	_click_control(_med_05d_row(med_panel, MEDIUM_C))
+	await process_frame
+
+	# 真实鼠标点击制作中型 ×2：无二次确认、面板保持打开、扣 10 魂、入未装备、不占槽、不治疗、刷新反馈与版本
+	var rev_pre_craft: int = em.get_expedition_consumable_snapshot().consumables.revision
+	_click_control(med_panel.get_node("%MaxButton"))
+	_check(int(med_panel.get("_quantity")) == 2 and not med_panel.get_node("%CraftButton").disabled, "制作前预览有效且制作按钮可用")
+	_click_control(med_panel.get_node("%CraftButton"))
+	await process_frame
+	await process_frame
+	var cs_after_craft = em.get_expedition_consumable_snapshot()
+	_check(em._medical_open and med_panel.visible and not _has_visible_confirmation_dialog(), "点击制作后面板保持打开且没有额外二次确认弹窗")
+	_check(
+		em.get_soul_balance() == 4 and cs_after_craft.consumables.get_backpack_unequipped_quantity(MEDIUM_C) == 4
+		and cs_after_craft.consumables.total_carried_count == 7 and cs_after_craft.consumables.revision == rev_pre_craft + 1
+		and _slots_equal(cs_after_craft.consumables.slots, [LARGE_C, &"", &"", &""]) and is_equal_approx(cs_after_craft.current_hp, 100.0),
+		"UI 点击制作中型 ×2 精确扣 10 魂（14→4）、未装备 2→4、携带 5→7、槽位不变、HP 不变、revision +1"
+	)
+	_check(String(med_panel.get_node("%FeedbackLabel").text) == "已制作中型血针 ×2，消耗 10 魂。" and String(med_panel.get_node("%SoulLabel").text).contains("4") and String(med_panel.get_node("%CarryLabel").text).contains("7 / 8"), "面板反馈精确显示已制作中型血针 ×2，消耗 10 魂 并刷新魂与携带文本")
+
+	# 魂不足时按钮禁用，直接绕过按钮提交也被权威拒绝且零变更
+	_click_control(_med_05d_row(med_panel, MEDIUM_C))
+	await process_frame
+	if int(med_panel.get("_quantity")) > 1:
+		_click_control(med_panel.get_node("%MinusButton"))
+		await process_frame
+	_check(int(med_panel.get("_quantity")) == 1 and med_panel.get_node("%CraftButton").disabled and String(med_panel.get_node("%PreviewHintLabel").text).contains("魂不足"), "魂 4 选中型（数量 1）时预览提示魂不足并禁用制作按钮")
+	var bag_before_reject: Dictionary = _uneq_dict(em.get_expedition_consumable_snapshot().consumables)
+	em._on_medical_craft_requested(ExpConsumableContracts.MedicalCraftRequest.new(MEDIUM_C, 1, med_panel.get("_snapshot").revision, em.get("_medical_context_id")))
+	await process_frame
+	_check(em.get_soul_balance() == 4 and _uneq_dict(em.get_expedition_consumable_snapshot().consumables) == bag_before_reject and String(med_panel.get_node("%FeedbackLabel").text).contains("魂不足"), "按钮禁用下直接提交魂不足请求仍被权威拒绝且零扣费零入包")
+
+	# 用小型血针填满最后 1 容量（魂 4 -> 2，携带 7 -> 8），满包后免费补给保留待领取
+	_click_control(_med_05d_row(med_panel, SMALL_C))
+	await process_frame
+	_click_control(med_panel.get_node("%MaxButton"))
+	_click_control(med_panel.get_node("%CraftButton"))
+	await process_frame
+	_check(em.get_soul_balance() == 2 and em.get_expedition_consumable_snapshot().consumables.total_carried_count == 8, "再制作小型 ×1 后魂剩 2、携带满 8/8")
+	_check(med_panel.get("_snapshot").free_supply_state == &"full" and med_panel.get_node("%ClaimButton").disabled and String(med_panel.get_node("%SupplyTextLabel").text).contains("背包已满"), "满包时面板显示免费补给与背包已满并禁用领取按钮")
+	var rev_full: int = med_panel.get("_snapshot").revision
+	em._on_medical_claim_requested(rev_full)
+	await process_frame
+	_check(not med_rd.medical_supply_claimed and em.get_expedition_consumable_snapshot().consumables.total_carried_count == 8 and em.get_soul_balance() == 2 and med_rd.medical_supply_id == SMALL_C, "满包直接提交领取仍失败且领取资格完整保留、魂与库存未变")
+
+	# Esc 关闭恢复探索、提示与鼠标；再用探索 API 消耗 1 支刚制作的小型血针腾出 1 格并验证恢复 15 HP
+	_press_key(KEY_ESCAPE)
+	for i in 4:
+		await process_frame
+	_check(not em._medical_open and not med_panel.visible and not em.page_dimmer.visible, "Esc 关闭医疗面板并隐藏遮罩")
+	_check(
+		player_body.is_active and world.player_visual.head.is_active and world.player_visual.current_mode == "explore"
+		and world.can_interact_in_exploration() and world.get_active_interaction_target() == med_fac
+		and prompt_ctrl.get_node("%Action").text == "[F]  使用临时医疗设施",
+		"Esc 正常关闭后恢复移动、视角、鼠标探索交互、F 目标与提示"
+	)
+	if DisplayServer.get_name() != "headless":
+		_check(Input.mouse_mode == Input.MOUSE_MODE_CAPTURED, "非 headless 下 Esc 关闭恢复鼠标捕获")
+	em._expedition_player_data.commit_battle_health(50.0)
+	var use_after = em.use_exploration_consumable(ExpConsumableContracts.ExpeditionConsumableUseRequest.for_unequipped(SMALL_C, em.get_expedition_consumable_snapshot().consumables.revision))
+	_check(use_after.success and is_equal_approx(use_after.snapshot.current_hp, 65.0) and use_after.snapshot.consumables.total_carried_count == 7, "探索使用刚制作的小型血针恢复 50→65 HP 并使携带回到 7/8")
+
+	# 重开同一设施：免费补给未被重抽仍为小型未领取；外部增加魂后空闲面板自动刷新 SoulLabel
+	_press_key(KEY_F)
+	await process_frame
+	await process_frame
+	_check(em._medical_open and med_panel.get("_snapshot").free_supply_id == SMALL_C and not med_rd.medical_supply_claimed and med_panel.get("_snapshot").free_supply_state == &"available", "满包失败并腾位后重开同一设施，免费补给仍是原小型血针且可领取（未重抽）")
+	_set_runtime_med_soul(7) # 触发 balance_changed -> Manager 空闲刷新医疗面板
+	await process_frame
+	_check(em.get_soul_balance() == 7 and String(med_panel.get_node("%SoulLabel").text).contains("7"), "外部魂变化时打开中的医疗面板自动同步最新魂余额")
+	# 记录领取前权威数量、仓库与 HP，执行真实鼠标点击领取
+	var small_before_claim: int = em.get_expedition_consumable_snapshot().consumables.get_backpack_unequipped_quantity(SMALL_C)
+	var wh_small_before: int = _entry.get_consumable_snapshot().get_warehouse_quantity(SMALL_C)
+	var wh_all_before = _entry.get_consumable_snapshot()
+	_click_control(med_panel.get_node("%ClaimButton"))
+	await process_frame
+	await process_frame
+	var cs_after_claim = em.get_expedition_consumable_snapshot()
+	_check(
+		cs_after_claim.consumables.get_backpack_unequipped_quantity(SMALL_C) == small_before_claim + 1
+		and cs_after_claim.consumables.total_carried_count == 8
+		and med_rd.medical_supply_claimed and med_rd.medical_supply_id == SMALL_C
+		and em.get_soul_balance() == 7 and is_equal_approx(cs_after_claim.current_hp, 65.0)
+		and _slots_equal(cs_after_claim.consumables.slots, [LARGE_C, &"", &"", &""]),
+		"鼠标点击领取小型免费补给：未装备 +1、携带回 8/8、房间标记已领取，魂仍 7、HP 仍 65、四槽不变"
+	)
+	_check(String(med_panel.get_node("%SupplyTextLabel").text).contains("已领取") and med_panel.get_node("%ClaimButton").disabled and String(med_panel.get_node("%FeedbackLabel").text).contains("已领取小型血针"), "领取成功后面板显示已领取并禁用领取按钮")
+	var cs_wh_now = _entry.get_consumable_snapshot()
+	_check(cs_wh_now.get_warehouse_quantity(SMALL_C) == wh_small_before and cs_wh_now.get_warehouse_quantity(MEDIUM_C) == wh_all_before.get_warehouse_quantity(MEDIUM_C) and cs_wh_now.get_warehouse_quantity(LARGE_C) == wh_all_before.get_warehouse_quantity(LARGE_C) and _material_map(_warehouse()) == _material_map(_warehouse()), "免费领取不修改基地仓库消耗品与材料")
+
+	# 快速重复领取与已领取后携带新 revision 重复提交均不能复制
+	var small_after_once: int = cs_after_claim.consumables.get_backpack_unequipped_quantity(SMALL_C)
+	em._on_medical_claim_requested(em.get_expedition_consumable_snapshot().consumables.revision)
+	em._on_medical_claim_requested(med_panel.get("_snapshot").revision)
+	await process_frame
+	_check(em.get_expedition_consumable_snapshot().consumables.get_backpack_unequipped_quantity(SMALL_C) == small_after_once and em.get_expedition_consumable_snapshot().consumables.total_carried_count == 8 and em.get_soul_balance() == 7 and String(med_panel.get_node("%FeedbackLabel").text).contains("免费补给已领取"), "快速重复/新 revision 重复提交领取均拒绝且不复制补给、提示免费补给已领取")
+
+	# 关闭离开房间再重访不重抽：补给内容与已领取标记保持
+	_press_key(KEY_ESCAPE)
+	await process_frame
+	await _move_player_to_xz(-2.5, -2.5) # 初始房内远离设施处（房 0）
+	_check(world.get_player_room() == world.get_initial_room() and med_rd.medical_supply_id == SMALL_C and med_rd.medical_supply_claimed, "离开医疗房到初始房后补给内容与已领取标记不变")
+	await _move_to_med_facility(med_fac)
+	_press_key(KEY_F)
+	await process_frame
+	await process_frame
+	_check(em._medical_open and med_rd.medical_supply_id == SMALL_C and med_rd.medical_supply_claimed and med_panel.get_node("%ClaimButton").disabled and med_panel.get("_snapshot").free_supply_state == &"claimed", "离开重访重开面板仍显示已领取且不重新生成免费补给")
+	# 关闭按钮真实鼠标点击关闭
+	_click_control(med_panel.get_node("%CloseButton"))
+	for i in 3:
+		await process_frame
+	_check(not em._medical_open and not med_panel.visible and player_body.is_active and world.player_visual.current_mode == "explore", "鼠标点击关闭按钮关闭面板并恢复探索控制")
+
+	# SpinBox 输入框聚焦时按 Esc 也只关闭本面板且不穿透
+	_press_key(KEY_F)
+	await process_frame
+	await process_frame
+	var spin_edit: LineEdit = (med_panel.get_node("%QuantitySpin") as SpinBox).get_line_edit()
+	spin_edit.grab_focus()
+	_press_key(KEY_ESCAPE)
+	for i in 3:
+		await process_frame
+	_check(not em._medical_open and not med_panel.visible and player_body.is_active and world.can_interact_in_exploration() and not em._player_menu_open, "数量输入框聚焦时 Esc 关闭面板恢复探索且不穿透打开其他界面")
+
+	# medium 与 none 免费种子地图验证（同一场 Expedition 内 init_map 重建，同时验证设施数不叠加）
+	if not await _setup_med_fixed_map(2, MEDIUM_C, 1, "seed2-medium", 4):
+		return false
+	_check(world.room_set.get_medical_facility_count() == 1 and world.room_set.get_workbench_facility_count() == 1, "多次 init_map 重建后医疗与工作台实例仍各恰好 1（未成倍增加）")
+	med_rd = world.room_set.get_medical_rooms()[0]
+	med_fac = world.get_medical_facility_for_room(med_rd)
+	_ensure_runtime_free_slots(2) # 腾出背包容量供领取中型
+	await _move_to_med_facility(med_fac)
+	_press_key(KEY_F)
+	await process_frame
+	await process_frame
+	_check(med_panel.get("_snapshot").free_supply_id == MEDIUM_C and String(med_panel.get_node("%SupplyTextLabel").text).contains("中型血针") and not med_panel.get_node("%ClaimButton").disabled, "seed 2 免费补给显示中型血针且可领取")
+	var med_bag_before: int = em.get_expedition_consumable_snapshot().consumables.get_backpack_unequipped_quantity(MEDIUM_C)
+	var soul_before_med_claim: int = em.get_soul_balance()
+	_click_control(med_panel.get_node("%ClaimButton"))
+	await process_frame
+	_check(em.get_expedition_consumable_snapshot().consumables.get_backpack_unequipped_quantity(MEDIUM_C) == med_bag_before + 1 and med_rd.medical_supply_claimed and em.get_soul_balance() == soul_before_med_claim, "中型免费补给领取 +1 中型到未装备且不消耗魂")
+	_press_key(KEY_ESCAPE)
+	await process_frame
+
+	if not await _setup_med_fixed_map(1, &"", 2, "seed1-none", 4):
+		return false
+	med_rd = world.room_set.get_medical_rooms()[0]
+	med_fac = world.get_medical_facility_for_room(med_rd)
+	await _move_to_med_facility(med_fac)
+	_press_key(KEY_F)
+	await process_frame
+	await process_frame
+	_check(med_panel.get("_snapshot").free_supply_state == &"none" and String(med_panel.get_node("%SupplyTextLabel").text) == "此处没有免费补给" and med_panel.get_node("%ClaimButton").disabled, "seed 1 无免费补给状态显示此处没有免费补给并禁用领取")
+	em._on_medical_claim_requested(med_panel.get("_snapshot").revision)
+	await process_frame
+	_check(not med_rd.medical_supply_claimed and String(med_panel.get_node("%FeedbackLabel").text).contains("没有免费补给"), "无免费补给时直接提交领取被拒且不标记已领取")
+	_press_key(KEY_ESCAPE)
+	await process_frame
+
+	# 上下文与身份复核：过期 revision、旧面板 context_id、错房间/错实例窄接口、玩家离开范围同帧提交
+	if not await _setup_med_fixed_map(5, SMALL_C, 2, "context-checks", 1):
+		return false
+	med_rd = world.room_set.get_medical_rooms()[0]
+	med_fac = world.get_medical_facility_for_room(med_rd)
+	wb_rd = world.room_set.get_workbench_rooms()[0]
+	_ensure_runtime_free_slots(2)
+	await _move_to_med_facility(med_fac)
+	_press_key(KEY_F)
+	await process_frame
+	await process_frame
+	_check(em._medical_open, "上下文复核用例打开医疗面板")
+	var rev_ctx: int = med_panel.get("_snapshot").revision
+	var bag_ctx_before: Dictionary = _uneq_dict(em.get_expedition_consumable_snapshot().consumables)
+	em._on_medical_claim_requested(rev_ctx + 5)
+	em._on_medical_claim_requested("bad-rev")
+	await process_frame
+	_check(not med_rd.medical_supply_claimed and _uneq_dict(em.get_expedition_consumable_snapshot().consumables) == bag_ctx_before, "过期或错类型 expected_revision 免费领取被拒且领取资格保留")
+
+	var ctx_old: int = int(em.get("_medical_context_id"))
+	var old_ctx_req := ExpConsumableContracts.MedicalCraftRequest.new(SMALL_C, 1, em.get_expedition_consumable_snapshot().consumables.revision, ctx_old)
+	_press_key(KEY_ESCAPE)
+	await process_frame
+	await process_frame
+	_press_key(KEY_F)
+	await process_frame
+	await process_frame
+	_check(em._medical_open and int(em.get("_medical_context_id")) != ctx_old, "关闭重开后分配新的上下文 ID")
+	var soul_ctx_before: int = em.get_soul_balance()
+	em._on_medical_craft_requested(old_ctx_req)
+	await process_frame
+	_check(em.get_soul_balance() == soul_ctx_before and String(med_panel.get_node("%FeedbackLabel").text).contains("已切换"), "旧面板 context_id 的制作请求在新面板中被拒且不扣魂")
+
+	# 玩家同帧离开设施范围（不先等 _process 自动关窗）：提交时复核立即拒绝
+	var rev_leave: int = em.get_expedition_consumable_snapshot().consumables.revision
+	player_body.global_position = Vector3(-2.5, player_body.global_position.y, -2.5)
+	player_body.velocity = Vector3.ZERO
+	em._on_medical_claim_requested(rev_leave)
+	em._on_medical_craft_requested(ExpConsumableContracts.MedicalCraftRequest.new(SMALL_C, 1, rev_leave, int(em.get("_medical_context_id"))))
+	# 同一同步帧立即确认提交已被拒且标记未变；随后跨完整帧让 _process 自动关窗并恢复控制
+	_check(not med_rd.medical_supply_claimed and em.get_soul_balance() == soul_ctx_before, "离开有效范围同帧领取与制作均被权威拒绝且领取资格与魂未变")
+	for i in 3:
+		await process_frame
+	_check(not em._medical_open and player_body.is_active, "离开范围后自动关闭面板并恢复有效探索控制（未卡输入锁）")
+	# WorldManager 窄领取接口对错误房间或错误设施实例均拒绝
+	_check(not world.mark_medical_supply_claimed(wb_rd, med_fac) and not med_rd.medical_supply_claimed, "用其他房间配对本医疗设施调用窄标记接口被拒且不污染本房领取状态")
+	_check(not world.mark_medical_supply_claimed(med_rd, world.room_set.get_workbench_facility(wb_rd)) and not med_rd.medical_supply_claimed, "给本医疗房传工作台设施实例调用窄标记接口被拒")
+
+	# 设施实例在面板打开期间被释放：自动安全关闭、旧请求不能再交易、重新 init_map 后干净恢复恰 1 设施
+	if em._medical_open:
+		em._close_medical_panel(true)
+		await process_frame
+	await _move_to_med_facility(med_fac)
+	_check(world.get_active_interaction_target() == med_fac and not em._medical_open, "重新靠近医疗设施后 F 最近目标为医疗设施且面板处于关闭态")
+	_press_key(KEY_F)
+	for i in 3:
+		await process_frame
+	await process_frame
+	await process_frame
+	_check(em._medical_open, "重新靠近后打开面板用于设施释放测试")
+	var stale_fac_req := ExpConsumableContracts.MedicalCraftRequest.new(SMALL_C, 1, em.get_expedition_consumable_snapshot().consumables.revision, int(em.get("_medical_context_id")))
+	world.room_set.get_room_instance(med_rd).clear_medical_facility()
+	for i in 3:
+		await process_frame
+	_check(not em._medical_open and not med_panel.visible and em.get("_medical_facility") == null and em.get("_medical_room") == null, "医疗设施实例释放后自动关闭面板并清空房间/设施引用")
+	var soul_before_stale: int = em.get_soul_balance()
+	em._on_medical_craft_requested(stale_fac_req)
+	_check(em.get_soul_balance() == soul_before_stale and not med_rd.medical_supply_claimed, "已释放设施的旧面板请求无法继续交易或领取")
+	_check(await _setup_med_fixed_map(5, SMALL_C, 2, "after-free-rebuild", 1), "设施释放后重新 init_map 恢复干净唯一医疗设施与免费补给")
+
+	# 切场门闩与 INIT 阶段强制关闭不恢复探索控制且禁止交易
+	med_rd = world.room_set.get_medical_rooms()[0]
+	med_fac = world.get_medical_facility_for_room(med_rd)
+	await _move_to_med_facility(med_fac)
+	_press_key(KEY_F)
+	await process_frame
+	await process_frame
+	_check(em._medical_open, "切场强制关闭测试前面板已打开")
+	_gm.set("_transition_in_progress", true)
+	for i in 3:
+		await process_frame
+	_check(not em._medical_open and not med_panel.visible and not player_body.is_active and not world.player_visual.head.is_active, "切场门闩生效时医疗面板被强制关闭且不错误恢复移动/视角控制")
+	_gm.set("_transition_in_progress", false)
+	world.enter_explore_mode()
+	for i in 6:
+		await physics_frame
+	_check(player_body.is_active and world.current_state == _world_explore, "解除切场并进入 explore 后探索控制正常恢复")
+
+	# INIT 世界阶段下提交制作被拒且不扣魂
+	world.set("current_state", 0)
+	_press_key(KEY_F)
+	await process_frame
+	# INIT 下 F 不能打开（can_interact_in_exploration=false）
+	_check(not em._medical_open, "World INIT 状态下按 F 不能打开医疗面板")
+	world.enter_explore_mode()
+	for i in 6:
+		await physics_frame
+	_check(world.current_state == _world_explore and player_body.is_active, "INIT 测试后恢复 EXPLORE 探索")
+
+	_check(await _return_clean_to_base(), "05D 场景 A 结束后干净返回 Base")
+	return true
+
+
+# 场景 A 辅助修正：场景 B 与编排入口。
+func _scenario_medical_facility_05d() -> bool:
+	_test_05d_calculator_and_pure_model()
+	_test_05d_entry_recipe_boundaries()
+	if not await _scenario_05d_facility_and_free_supply():
+		return false
+	if not await _scenario_05d_battle_and_settlement():
+		return false
+	_med_05d_done = true
+	return _failures == 0
+
+
+# 确保从 Base 用隔离长期档出征并进入有效探索。
+func _seed_and_start_med_expedition(wh_map: Dictionary, bag_map: Dictionary, slots_arr: Array) -> bool:
+	if not await _return_clean_to_base():
+		return false
+	if not _seed_clean_med_base(wh_map, bag_map, slots_arr):
+		_check(false, "预置医疗测试长期档失败")
+		return false
+	if not await _start_expedition_from_base() or not await _wait_expedition_ready(_exp):
+		_check(false, "从 Base 真实出征并进入探索就绪失败")
+		return false
+	return true
+
+
+# 通过真实 Entry 探索用药腾出指定数量的随身容量（每轮把 HP 置为非满再使用未装备血针，绝不改仓库或四槽数量以外字段）。
+func _ensure_runtime_free_slots(free_count: int) -> void:
+	var em = _exp_manager
+	if not is_instance_valid(em):
+		return
+	var target_max: int = maxi(0, 8 - free_count)
+	for _guard in 20:
+		var cs = em.get_expedition_consumable_snapshot().consumables
+		if cs == null or cs.total_carried_count <= target_max:
+			return
+		var items: Array = cs.backpack_unequipped_items
+		if items.is_empty():
+			# 未装备为空时先卸下一件到未装备池（总携带不变），下轮再使用
+			for idx in 4:
+				if cs.slots[idx] != &"":
+					em.unequip_exploration_consumable(ConsumableContracts.ConsumableUnequipRequest.new(idx, cs.revision))
+					break
+			continue
+		em._expedition_player_data.commit_battle_health(20.0)
+		em.use_exploration_consumable(ExpConsumableContracts.ExpeditionConsumableUseRequest.for_unequipped(items[0].content_id, cs.revision))
+
+
+func _has_visible_confirmation_dialog() -> bool:
+	var stack: Array = [root]
+	while not stack.is_empty():
+		var node: Node = stack.pop_back()
+		if node is ConfirmationDialog and (node as ConfirmationDialog).visible:
+			return true
+		for child in node.get_children():
+			stack.append(child)
+	return false
+
+
+# 05D 场景 B：探索背包展示/装备/用药、战斗窗口用药与共享冷却、战斗中禁补、撤离/死亡/底层损失/调试 L 边界。
+func _scenario_05d_battle_and_settlement() -> bool:
+	_note("05D 场景 B：血针装备、探索与战斗使用、撤离与死亡结算联动")
+	# 初始携带：未装备 MEDIUM 1 + 槽 0 SMALL 1 = 2；仓库备 4/3/2/2 作不变对照
+	if not await _seed_and_start_med_expedition({SMALL_C: 4, MEDIUM_C: 3, LARGE_C: 2, SPECIAL_C: 2}, {MEDIUM_C: 1}, [SMALL_C, &"", &"", &""]):
+		return false
+	if not await _setup_med_fixed_map(5, SMALL_C, 2, "scenarioB-seed5", 1):
+		return false
+	var em = _exp_manager
+	var world = em.world_manager
+	var med_rd: RoomData = world.room_set.get_medical_rooms()[0]
+	var med_fac: Node3D = world.get_medical_facility_for_room(med_rd)
+	var med_panel: Control = em.medical_panel
+
+	await _move_to_med_facility(med_fac)
+	_press_key(KEY_F)
+	await process_frame
+	await process_frame
+	_check(em._medical_open, "场景 B F 打开医疗设施面板")
+	_set_runtime_med_soul(20)
+	await process_frame
+	_click_control(_med_05d_row(med_panel, MEDIUM_C))
+	await process_frame
+	_click_control(med_panel.get_node("%PlusButton")) # 数量 1 -> 2
+	_check(int(med_panel.get("_quantity")) == 2, "场景 B 选择中型后加号调到 2 支")
+	_click_control(med_panel.get_node("%CraftButton"))
+	await process_frame
+	_click_control(med_panel.get_node("%ClaimButton")) # 领取免费小型 1 支
+	await process_frame
+	_check(
+		em.get_soul_balance() == 10
+		and em.get_expedition_consumable_snapshot().consumables.get_backpack_unequipped_quantity(MEDIUM_C) == 3
+		and em.get_expedition_consumable_snapshot().consumables.get_backpack_unequipped_quantity(SMALL_C) == 1
+		and em.get_expedition_consumable_snapshot().consumables.total_carried_count == 5
+		and med_rd.medical_supply_claimed,
+		"场景 B 制作中型 ×2（20→10 魂）并领取免费小型 ×1 后运行时未装备计数正确"
+	)
+	_press_key(KEY_ESCAPE)
+	for i in 3:
+		await process_frame
+
+	# Tab 探索背包展示新制作与领取血针，手动装备到空快捷槽 2，原槽 1 不被自动覆盖
+	_press_key(KEY_TAB)
+	await process_frame
+	await process_frame
+	var menu = em.player_menu
+	_check(em._player_menu_open and menu.visible, "场景 B Tab 打开探索菜单")
+	_click_control(menu.get_node("%ConsumableCategoryButton"))
+	await process_frame
+	_check(
+		_find_menu_row(menu, MEDIUM_C) != null and _find_menu_row(menu, SMALL_C) != null
+		and String(menu.get_node("%Weight").text) == "5 / 8 件",
+		"新制作的中型与新领取的小型血针均在探索消耗品背包列表展示且计数为 5/8"
+	)
+	_click_control(_find_menu_row(menu, MEDIUM_C))
+	await process_frame
+	_click_control(menu.get_node("%Slot2"))
+	await process_frame
+	_click_control(menu.get_node("%EquipSlotButton"))
+	await process_frame
+	var cs_eq = em.get_expedition_consumable_snapshot().consumables
+	_check(cs_eq.slots[1] == MEDIUM_C and cs_eq.slots[0] == SMALL_C and cs_eq.get_backpack_unequipped_quantity(MEDIUM_C) == 2 and cs_eq.total_carried_count == 5, "手动装备新制中型到空槽 2：槽 1 不变、总携带不变、未装备 MEDIUM 3→2")
+	_press_key(KEY_TAB)
+	await process_frame
+	await process_frame
+	_check(not em._player_menu_open and world.player_visual.current_mode == "explore", "Tab 关闭探索背包恢复探索")
+
+	# 探索受伤后使用未装备新制血针恢复正确 HP（40 + 30 = 70）
+	em._expedition_player_data.commit_battle_health(40.0)
+	var ex_heal = em.use_exploration_consumable(ExpConsumableContracts.ExpeditionConsumableUseRequest.for_unequipped(MEDIUM_C, em.get_expedition_consumable_snapshot().consumables.revision))
+	_check(ex_heal.success and is_equal_approx(ex_heal.snapshot.current_hp, 70.0) and ex_heal.snapshot.consumables.total_carried_count == 4, "探索使用新制中型血针恢复 40→70 HP（+30）")
+
+	# 真实战斗：选牌窗口点击 Slot2 使用装备的新血针、共享冷却 40、战斗中不能经医疗补充、冷却不被制作重置
+	var room_b: RoomData = _find_enemy_room([])
+	_check(room_b != null and room_b.get_cell_count() == 1 and room_b.get_configured_enemy_count() == 1, "场景 B 找到独立单敌房进入真实战斗")
+	if room_b == null or not await _enter_real_battle(room_b):
+		return false
+	var bm = em.battle_manager
+	_check(not em._medical_open and not med_panel.visible and world.get_active_interaction_target() == null, "战斗中医疗面板关闭且无探索交互目标")
+	_check(await _wait_until(func() -> bool: return bm.is_battle_consumable_window_open(), 600, false), "战斗选牌窗口开放可用药")
+
+	# 战斗中直接调用医疗交易与领取（绕过按钮）均拒绝且零变更
+	var bag_battle_before: Dictionary = _uneq_dict(em.get_expedition_consumable_snapshot().consumables)
+	var slots_battle_before: Array = em.get_expedition_consumable_snapshot().consumables.slots.duplicate()
+	var soul_battle_before: int = em.get_soul_balance()
+	var rev_battle: int = em.get_expedition_consumable_snapshot().consumables.revision
+	em._on_medical_craft_requested(ExpConsumableContracts.MedicalCraftRequest.new(SMALL_C, 1, rev_battle, 0))
+	em._on_medical_claim_requested(rev_battle)
+	_check(_uneq_dict(em.get_expedition_consumable_snapshot().consumables) == bag_battle_before and em.get_expedition_consumable_snapshot().consumables.slots == slots_battle_before and em.get_soul_balance() == soul_battle_before and not em._medical_open, "战斗中提交医疗制作与领取均被拒且库存/魂/槽位完全不变")
+	_check_exp_ops_blocked("05D 场景 B 战斗中禁止快捷栏补装备与探索用药")
+
+	_set_combat_hp_direct(bm.entity_manager.player_entity, 40.0)
+	await process_frame
+	var medium_def = _catalog.get_consumable(MEDIUM_C)
+	var medium_cd: int = medium_def.get_cooldown_duration()
+	var t_before_slot: int = bm.timeline.current_time
+	_click_control(bm.combat_hud.quick_slot_bar.get_node("Slot2"))
+	_check(
+		is_equal_approx(_combat_hp(bm), 70.0)
+		and em.get_expedition_consumable_snapshot().consumables.slots[1] == &""
+		and em.get_expedition_consumable_snapshot().consumables.slots[0] == SMALL_C
+		and bm.get_battle_cooldown_remaining(&"healing") == medium_cd and medium_cd == 40
+		and bm.timeline.current_time == t_before_slot,
+		"战斗中点击 Slot2 使用新装备中型血针：40→70 HP、清槽 1、共享冷却 40、不推进逻辑时间"
+	)
+	# 共享冷却期间其他槽拒绝；尝试医疗制作失败也不重置或刷新冷却
+	em._on_medical_craft_requested(ExpConsumableContracts.MedicalCraftRequest.new(SMALL_C, 1, em.get_expedition_consumable_snapshot().consumables.revision, 0))
+	var cd_after_reject: int = bm.get_battle_cooldown_remaining(&"healing")
+	_check(cd_after_reject == medium_cd and em.get_soul_balance() == soul_battle_before, "战斗中医疗制作失败不重置/刷新共享治疗冷却且不扣魂")
+	var use_slot0_cd = bm.request_battle_consumable_use(ExpConsumableContracts.BattleConsumableUseRequest.for_slot(0))
+	_check(not use_slot0_cd.success and em.get_expedition_consumable_snapshot().consumables.slots[0] == SMALL_C and bm.get_battle_cooldown_remaining(&"healing") == medium_cd, "共享冷却中槽 0 小型血针不能使用且槽位保留")
+
+	if not await _win_current_battle():
+		return false
+	var hp_post_battle: float = em.get_expedition_consumable_snapshot().current_hp
+	_check(is_equal_approx(hp_post_battle, 70.0), "场景 B 战斗胜利将治疗后 HP 70 写回远征模型（实际 %.2f）" % hp_post_battle)
+
+	# 战后重访同一医疗设施：免费补给不重抽仍为已领取；HP 快照显示 70/100；可继续消耗剩余魂制作
+	await _move_to_med_facility(med_fac)
+	_press_key(KEY_F)
+	await process_frame
+	await process_frame
+	_check(em._medical_open and String(med_panel.get_node("%HpLabel").text).contains("70 / 100") and med_panel.get("_snapshot").free_supply_state == &"claimed" and med_rd.medical_supply_id == SMALL_C, "战后重访同一医疗设施：HP 显示 70/100 且免费补给仍为已领取不重抽")
+	# 剩余 10 魂全用于小型批量制作（当前携带 3/8，小 max = min(5 容量, 5 魂数) = 5）
+	_click_control(_med_05d_row(med_panel, SMALL_C))
+	await process_frame
+	_click_control(med_panel.get_node("%MaxButton"))
+	_check(int(med_panel.get("_quantity")) == 5, "战后剩余 10 魂、携带 3/8 时小型最大可制作 5 支")
+	var soul_before_post_craft: int = em.get_soul_balance()
+	_click_control(med_panel.get_node("%CraftButton"))
+	await process_frame
+	_check(em.get_soul_balance() == soul_before_post_craft - 10 and em.get_expedition_consumable_snapshot().consumables.total_carried_count == 8 and em.get_expedition_consumable_snapshot().consumables.get_backpack_unequipped_quantity(SMALL_C) == 6, "战后继续用剩余魂批量制作 5 支小型：精确扣除 10 魂、携带满 8/8、未装备小型达 6（魂 %d→%d）" % [soul_before_post_craft, em.get_soul_balance()])
+	_press_key(KEY_ESCAPE)
+	for i in 3:
+		await process_frame
+
+	# 成功撤离：新制与领取且未使用的血针随背包带回，无需放入转化储物箱；仓库不增发；重复结算不重复发放
+	var cs_pre_ext = em.get_expedition_consumable_snapshot().consumables
+	var exp_bag: Dictionary = _uneq_dict(cs_pre_ext)
+	var exp_slots: Array = cs_pre_ext.slots.duplicate()
+	_check(cs_pre_ext.total_carried_count == 8 and int(_storage_box()["quantities"].get(SMALL_C, 0)) == 0 and int(_storage_box()["quantities"].get(MEDIUM_C, 0)) == 0, "撤离前最终携带 8 件且转化储物箱内没有任何血针（无需转存）")
+	await _reset_player_to_initial_room()
+	await _move_to_extraction()
+	_check(world.get_active_interaction_target() == world.get_current_extraction_facility(), "撤离设施成为当前 F 目标")
+	_press_key(KEY_F)
+	if not await _wait_scene(BASE_PATH):
+		_check(false, "05D 成功撤离切回 Base")
+		return false
+	_exp = null
+	_exp_manager = null
+	_base = current_scene as Node3D
+	var cs_ext = _entry.get_consumable_snapshot()
+	_check(not _entry.was_expedition_active() and _uneq_dict(cs_ext) == exp_bag and _slots_equal(cs_ext.slots, exp_slots) and cs_ext.total_carried_count == 8, "成功撤离把包含远征新制作与领取血针的最终背包和四槽写回长期档（槽 1 已用不恢复）")
+	_check(cs_ext.get_warehouse_quantity(SMALL_C) == 4 and cs_ext.get_warehouse_quantity(MEDIUM_C) == 3 and cs_ext.get_warehouse_quantity(LARGE_C) == 2 and cs_ext.get_warehouse_quantity(SPECIAL_C) == 2, "成功撤离不额外增加基地仓库消耗品库存")
+	_check(_material_map(_warehouse()) == {WOOD: 7, IRON: 9, STEEL: 5, LEATHER: 6, CLOTH: 11}, "成功撤离不改动基地仓库材料")
+	var dup_s = Settlement.new(777777, "", {}, exp_bag, exp_slots)
+	_check(not _entry.commit_extraction(dup_s) and _uneq_dict(_entry.get_consumable_snapshot()) == exp_bag, "撤离提交完成后重复 commit_extraction 被拒且不重复发放血针")
+	_check(_reload() and _uneq_dict(_entry.get_consumable_snapshot()) == exp_bag and _slots_equal(_entry.get_consumable_snapshot().slots, exp_slots), "成功撤离结果写盘后重读保持一致")
+
+	# 死亡：本次新制作与领取且剩余的随身血针按既有规则全部失去，已使用不返还，仓库不变
+	_check(await _seed_and_start_med_expedition({SMALL_C: 4, MEDIUM_C: 3, LARGE_C: 2, SPECIAL_C: 2}, {SMALL_C: 1}, [MEDIUM_C, &"", &"", &""]), "死亡用例重新预置并出征")
+	if not await _setup_med_fixed_map(5, SMALL_C, 2, "death-seed5", 1):
+		return false
+	em = _exp_manager
+	world = em.world_manager
+	med_rd = world.room_set.get_medical_rooms()[0]
+	med_fac = world.get_medical_facility_for_room(med_rd)
+	med_panel = em.medical_panel
+	_set_runtime_med_soul(12)
+	await _move_to_med_facility(med_fac)
+	_press_key(KEY_F)
+	await process_frame
+	await process_frame
+	_click_control(_med_05d_row(med_panel, LARGE_C))
+	await process_frame
+	_click_control(med_panel.get_node("%CraftButton"))
+	await process_frame
+	_click_control(med_panel.get_node("%ClaimButton"))
+	await process_frame
+	_check(
+		em.get_soul_balance() == 3 and em.get_expedition_consumable_snapshot().consumables.get_backpack_unequipped_quantity(LARGE_C) == 1
+		and em.get_expedition_consumable_snapshot().consumables.get_backpack_unequipped_quantity(SMALL_C) == 2
+		and med_rd.medical_supply_claimed,
+		"死亡用例在远征内制作 1 支大型并领取 1 支小型备用（总携带 4/8）"
+	)
+	_press_key(KEY_ESCAPE)
+	for i in 3:
+		await process_frame
+	var room_d: RoomData = _find_enemy_room([])
+	_check(room_d != null and await _enter_real_battle(room_d), "死亡用例真实进入战斗")
+	if not await _lose_current_battle():
+		return false
+	_click_control(em.result_ui.get("restart_button"))
+	if not await _wait_scene(BASE_PATH):
+		_check(false, "死亡确认后切回 Base")
+		return false
+	_exp = null
+	_exp_manager = null
+	_base = current_scene as Node3D
+	var cs_dead = _entry.get_consumable_snapshot()
+	_check(
+		not _entry.was_expedition_active() and cs_dead.total_carried_count == 0 and cs_dead.backpack_unequipped_items.is_empty()
+		and _slots_equal(cs_dead.slots, [&"", &"", &"", &""]),
+		"死亡结算清空全部随身消耗品（本次制作大型与领取小型及出征余针均不带回、已用不返还）"
+	)
+	_check(cs_dead.get_warehouse_quantity(SMALL_C) == 4 and cs_dead.get_warehouse_quantity(MEDIUM_C) == 3 and cs_dead.get_warehouse_quantity(LARGE_C) == 2 and cs_dead.get_warehouse_quantity(SPECIAL_C) == 2 and _material_map(_warehouse()) == {WOOD: 7, IRON: 9, STEEL: 5, LEATHER: 6, CLOTH: 11}, "死亡只清空随身消耗品，基地仓库血针与材料完全不变")
+	_check(not _entry.commit_expedition_loss() and _reload() and _entry.get_consumable_snapshot().total_carried_count == 0, "死亡损失落盘后重复 commit_expedition_loss 被拒且重读一致")
+
+	# 主动放弃边界：当前工程尚无正式主动放弃玩家入口；分别验证底层共享损失提交与既有开发调试 L（不混同）
+	# 1) 底层 PlayerLoadoutSystem.commit_expedition_loss()（死亡与未来正式放弃共用的底层结算）：
+	#    在含本次新制血针的运行中直接提交，清空长期档出征背包/槽并清 active，仓库与材料不变且不可重复提交。
+	_check(await _seed_and_start_med_expedition({SMALL_C: 6, MEDIUM_C: 2}, {SMALL_C: 2}, [SMALL_C, &"", &"", &""]), "底层损失边界用例预置并出征")
+	_check(await _setup_med_fixed_map(5, SMALL_C, 2, "loss-layer-seed5", 1), "底层损失边界用例地图就绪")
+	var soul_saved_loss: int = _warehouse().soul
+	# 在局内用掉/制作部分消耗品使运行时不同于出征值
+	_exp_manager.add_soul(4)
+	_exp_manager._expedition_player_data.craft_medical_consumable(ExpConsumableContracts.MedicalCraftRequest.new(SMALL_C, 1, _exp_manager._expedition_player_data.get_consumable_revision()))
+	_check(_entry.was_expedition_active(), "底层损失提交前 active=true")
+	_check(_entry.commit_expedition_loss(), "底层 commit_expedition_loss 首次提交成功（正式放弃未来复用此规则）")
+	_check(not _entry.was_expedition_active() and _entry.get_consumable_snapshot().total_carried_count == 0 and _entry.get_consumable_snapshot().slots == [&"", &"", &"", &""], "底层损失提交清空长期随身背包与四槽并清 active")
+	_check(not _entry.commit_expedition_loss() and _entry.get_consumable_snapshot().get_warehouse_quantity(SMALL_C) == 6 and _entry.get_consumable_snapshot().get_warehouse_quantity(MEDIUM_C) == 2 and _warehouse().soul == soul_saved_loss, "重复底层损失提交被拒且仓库血针与魂不变")
+	_check(await _return_clean_to_base(), "底层损失用例调试返回 Base 清理场景")
+
+	# 2) 既有开发调试 L（明确非正式主动放弃）：保留出征背包/槽快照、仅清 active、不带入局内新制血针、不结算战利品。
+	_check(await _seed_and_start_med_expedition({SMALL_C: 4, MEDIUM_C: 2}, {SMALL_C: 2}, [MEDIUM_C, &"", &"", &""]), "调试 L 用例预置并出征")
+	var dep_bag_l: Dictionary = {SMALL_C: 2}
+	var dep_slots_l: Array = [MEDIUM_C, &"", &"", &""]
+	_check(await _setup_med_fixed_map(5, SMALL_C, 2, "debugL-seed5", 1), "调试 L 用例地图就绪")
+	_exp_manager.add_soul(4)
+	_exp_manager._expedition_player_data.craft_medical_consumable(ExpConsumableContracts.MedicalCraftRequest.new(SMALL_C, 1, _exp_manager._expedition_player_data.get_consumable_revision()))
+	_check(_exp_manager.get_expedition_consumable_snapshot().consumables.get_backpack_unequipped_quantity(SMALL_C) == 3, "调试 L 前局内新制 1 支小型使运行时未装备小型为 3（区别于出征 2）")
+	_press_key(KEY_L)
+	if not await _wait_scene(BASE_PATH):
+		_check(false, "调试 L 切回 Base")
+		return false
+	_exp = null
+	_exp_manager = null
+	_base = current_scene as Node3D
+	var cs_debug_l = _entry.get_consumable_snapshot()
+	_check(
+		not _entry.was_expedition_active() and _uneq_dict(cs_debug_l) == dep_bag_l and _slots_equal(cs_debug_l.slots, dep_slots_l)
+		and cs_debug_l.get_warehouse_quantity(SMALL_C) == 4 and cs_debug_l.get_warehouse_quantity(MEDIUM_C) == 2,
+		"调试 L（开发调试路径，非正式主动放弃）只清 active 并保留出征快照，不带入局内新增血针、不改仓库"
+	)
+	return true
+
+
+# ---------------------------------------------------------------------------
+# 第 06 批 06C：多武器武器架整备 -> 出征配置摘要 -> 正式确认 -> 真实战斗牌组来源 -> 返回基地保留
+# 以及新出征门禁、确认期间变更复核、写盘失败重试和活动标记恢复兼容。
+# ---------------------------------------------------------------------------
+
+func _make_ordered_weapon06(combat_ids: Array, reserve_ids: Array) -> WeaponInstance:
+	var tpl: WeaponData = root.get_node("AllWeaponData").get_weapon(3001)
+	var cards_db: Dictionary = root.get_node("AllCardData").get_cards()
+	var w := WeaponInstance.new(3001, tpl)
+	for id_value in combat_ids:
+		w.combat_deck.add_card(CardInstance.new(int(id_value), cards_db[int(id_value)]))
+	for id_value in reserve_ids:
+		w.reserve_deck.add_card(CardInstance.new(int(id_value), cards_db[int(id_value)]))
+	return w
+
+
+func _weapon_deck_uids06(weapon: WeaponInstance, combat: bool) -> Array[String]:
+	var out: Array[String] = []
+	if weapon == null:
+		return out
+	var deck: CardContainer = weapon.combat_deck if combat else weapon.reserve_deck
+	for c in deck.get_cards():
+		out.append(c.unique_id)
+	return out
+
+
+func _saved_weapon_entry06(weapon_uid: String) -> Dictionary:
+	for entry in _saved_module().get("owned_weapons", []):
+		if entry is Dictionary and String(entry.get("unique_id", "")) == weapon_uid:
+			return entry
+	return {}
+
+
+func _saved_deck_uids06(weapon_uid: String, deck_key: String) -> Array:
+	var raw_w := _saved_weapon_entry06(weapon_uid)
+	var out: Array = []
+	if raw_w.is_empty():
+		return out
+	var deck: Dictionary = raw_w.get(deck_key, {})
+	for entry in deck.get("cards", []):
+		out.append(String(entry.get("unique_id", "")))
+	return out
+
+
+func _commit_06_profile(
+	weapons_list: Array, current_uid: String, loot_map: Dictionary = {},
+	bag_map: Dictionary = {}, slots_arr: Array = [&"", &"", &"", &""], active_flag: bool = false
+) -> bool:
+	var candidate := Profile.new()
+	candidate.warehouse_limit_grams = CONFIG.initial_warehouse_limit_grams
+	candidate.carried_limit_grams = 2000
+	candidate.storage_limit_grams = 5000
+	candidate.current_weapon_uid = current_uid
+	candidate.expedition_was_active = active_flag
+	for w in weapons_list:
+		candidate.owned_weapons.append(w.clone())
+	for k in loot_map:
+		candidate.warehouse_loot[StringName(k)] = int(loot_map[k])
+	for k in bag_map:
+		candidate.backpack_consumables[StringName(k)] = int(bag_map[k])
+	candidate.quick_slots = [&"", &"", &"", &""]
+	for i in mini(slots_arr.size(), 4):
+		candidate.quick_slots[i] = StringName(slots_arr[i])
+	return _player._commit(candidate)
+
+
+func _enter_base_for_06() -> bool:
+	if current_scene != null and current_scene.scene_file_path == BASE_PATH:
+		_base = current_scene as Node3D
+		_exp = null
+		_exp_manager = null
+		return true
+	var ok := await _return_clean_to_base()
+	if not ok:
+		_check(_gm.start_game(), "06 经 GameManager.start_game 进入基地")
+		ok = await _wait_scene(BASE_PATH)
+		_base = current_scene as Node3D
+		_exp = null
+		_exp_manager = null
+	return ok and _base != null
+
+
+func _rack_find_row06(panel: Control, list_name: String, weapon_uid: String) -> Button:
+	var container: Node = panel.get_node(list_name)
+	for child in container.get_children():
+		if child.has_meta("weapon_uid") and String(child.get_meta("weapon_uid")) == weapon_uid:
+			return child as Button
+	return null
+
+
+func _right_click06(view: Control) -> void:
+	if view == null or not is_instance_valid(view):
+		_check(false, "06 右键卡牌目标无效")
+		return
+	for down in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.device = 16
+		event.position = view.get_global_rect().get_center()
+		event.global_position = event.position
+		event.button_index = MOUSE_BUTTON_RIGHT
+		event.pressed = down
+		root.push_input(event, true)
+	await process_frame
+
+
+func _wait_exp_data_ready06() -> bool:
+	var ok: bool = await _wait_until(func() -> bool:
+		if not is_instance_valid(_exp) or current_scene != _exp or _exp.scene_file_path != EXPEDITION_PATH:
+			return false
+		var em = _exp.get("_expedition_manager")
+		return em != null and em.get("_expedition_player_data") != null and bool(em.get("_deck_initialized")) and em.get("world_manager") != null and int(em.get("world_manager").get("current_state")) == _world_explore
+	, 2400, true)
+	if ok:
+		_exp_manager = _exp.get("_expedition_manager")
+		await process_frame
+	return ok
+
+
+func _wait_base_ready06() -> bool:
+	var ok := await _wait_scene(BASE_PATH)
+	_base = current_scene as Node3D if ok else null
+	_exp = null
+	_exp_manager = null
+	if ok:
+		await process_frame
+		await process_frame
+	return ok
+
+
+func _scenario_weapon_rack_expedition_06() -> bool:
+	_note("第 06 批：武器架整备与真实出征战斗链路")
+	var p1 := await _part06_rack_to_battle()
+	if not p1:
+		return false
+	var p2 := await _part06_departure_gates()
+	if not p2:
+		return false
+	var p3 := await _part06_confirmation_recheck_and_retry()
+	if not p3:
+		return false
+	_w06_completed = true
+	return true
+
+
+func _part06_rack_to_battle() -> bool:
+	var w_a := _make_ordered_weapon06([1001, 1002, 1003, 1004, 1005], [2001, 2002])
+	var w_b := _make_ordered_weapon06([1005, 1003, 1001, 2001, 2002, 1002], [2001, 2002, 1004])
+	var w_c := _make_ordered_weapon06([1002, 1002, 1001], [1005])
+	_check(w_a.unique_id != w_b.unique_id and w_b.unique_id != w_c.unique_id, "06 同型号多把武器实例 UID 互不相同")
+	_check(_commit_06_profile([w_a, w_b, w_c], w_a.unique_id, {}, {SMALL_C: 2}, [SMALL_C, &"", &"", &""], false), "06 写入含 3 把独立武器的隔离档")
+	_check(await _enter_base_for_06(), "06 主链路从 Base 开始")
+
+	var a_before: Dictionary = w_a.to_dictionary()
+	var c_before: Dictionary = w_c.to_dictionary()
+	var b_orig_combat := _weapon_deck_uids06(w_b, true)
+	var b_orig_reserve := _weapon_deck_uids06(w_b, false)
+	var ui = _base.get("base_ui")
+	var editor_area: Area3D = _base.get("editor_area")
+	await _move_base_player_to(editor_area)
+	_press_key(KEY_F)
+	await process_frame
+	await process_frame
+	var panel: Control = ui.get_node("%WeaponRackPanel")
+	_check(_base.get("_modal") == _base_script.Modal.DECK_EDITOR and panel.visible, "06-1 基地武器架 F 打开武器架面板")
+	_check(panel.get_selected_weapon_uid() == w_a.unique_id and String(panel.get_node("%CapacityLabel").text) == "架位 2/4", "06-1 默认选中当前装备 A 且架位 2/4")
+
+	# 选择 B 仅查看，随后在 B 上调整双牌组（备用->实战、实战->备用）。
+	var row_b := _rack_find_row06(panel, "%RackList", w_b.unique_id)
+	_check(row_b != null, "06-1 架上列表存在武器 B 行")
+	_click_control(row_b)
+	await process_frame
+	_check(panel.get_selected_weapon_uid() == w_b.unique_id and String(_player._module.current.current_weapon_uid) == w_a.unique_id, "06-1 单击选择 B 未自动装备（装备仍为 A）")
+
+	var deck_ed: Control = panel.get_node("%DeckEditor")
+	_check(deck_ed.get_weapon_instance() != null and deck_ed.get_weapon_instance().unique_id == w_b.unique_id and deck_ed.get_node("%CombatGrid").get_child_count() == 6 and deck_ed.get_node("%ReserveRow").get_child_count() == 3, "06-1 右侧显示 B 的双牌组 6/3")
+
+	var first_reserve_view: Control = deck_ed.get_node("%ReserveRow").get_child(0)
+	var moved_res_to_combat: String = b_orig_reserve[0]
+	await _right_click06(first_reserve_view)
+	var expected_b_combat_1: Array[String] = b_orig_combat.duplicate()
+	expected_b_combat_1.append(moved_res_to_combat)
+	var expected_b_reserve_1: Array[String] = [b_orig_reserve[1], b_orig_reserve[2]]
+	_check(_weapon_deck_uids06(_player.get_owned_weapon_snapshot(w_b.unique_id), true) == expected_b_combat_1 and _weapon_deck_uids06(_player.get_owned_weapon_snapshot(w_b.unique_id), false) == expected_b_reserve_1, "06-1 B 备用移入实战成功且追加到末尾")
+
+	await _right_click06(deck_ed.get_node("%CombatGrid").get_child(0))
+	var expected_b_combat: Array[String] = []
+	for i in range(1, b_orig_combat.size()):
+		expected_b_combat.append(b_orig_combat[i])
+	expected_b_combat.append(moved_res_to_combat)
+	var expected_b_reserve: Array[String] = [b_orig_reserve[1], b_orig_reserve[2], b_orig_combat[0]]
+	var b_after_edit: WeaponInstance = _player.get_owned_weapon_snapshot(w_b.unique_id)
+	_check(_weapon_deck_uids06(b_after_edit, true) == expected_b_combat and _weapon_deck_uids06(b_after_edit, false) == expected_b_reserve, "06-1 B 实战移回备用成功且顺序精确符合预期")
+	_check(String(_player._module.current.current_weapon_uid) == w_a.unique_id and _player.get_owned_weapon_snapshot(w_a.unique_id).to_dictionary() == a_before and _player.get_owned_weapon_snapshot(w_c.unique_id).to_dictionary() == c_before, "06-1 编辑 B 不改变装备 A，也不改 A/C 牌组")
+	_check(_saved_deck_uids06(w_b.unique_id, "combat_deck") == expected_b_combat and _saved_deck_uids06(w_b.unique_id, "reserve_deck") == expected_b_reserve and String(_saved_module().get("current_weapon_uid")) == w_a.unique_id, "06-1 B 的双牌组修改与顺序已立即写盘而装备仍指向 A")
+
+	# 点击「装备所选武器」正式换装 B 并关闭武器架。
+	_click_control(panel.get_node("%EquipButton"))
+	await process_frame
+	var b_committed: Dictionary = b_after_edit.to_dictionary()
+	_check(_player.get_weapon_snapshot() != null and _player.get_weapon_snapshot().unique_id == w_b.unique_id and String(_saved_module().get("current_weapon_uid")) == w_b.unique_id, "06-1 点击装备后当前装备与存档均为 B")
+	_check(_player.get_owned_weapon_snapshot(w_b.unique_id).to_dictionary() == b_committed and _ui_owned_count06() == 3, "06-1 换装后 B 牌组与卡牌 UID 完全未重置且持有总数仍为 3")
+	_press_key(KEY_ESCAPE)
+	await process_frame
+	await process_frame
+	_check(_base.get("_modal") == _base_script.Modal.NONE and not panel.visible and _base_controls_restored(), "06-1 武器架 Esc 关闭并恢复基地探索控制")
+
+	# 真实远征入口打开确认窗并核对摘要。
+	await _move_base_player_to(_base.get("entrance_area"))
+	_press_key(KEY_F)
+	await process_frame
+	await process_frame
+	var dialog: ConfirmationDialog = ui.get_node("%ExpeditionConfirmation")
+	_check(_base.get("_modal") == _modal_from_base06("EXPEDITION") and dialog.visible, "06-2 F 打开远征入口确认窗")
+	var prep = _entry.get_expedition_preparation_snapshot()
+	_check(prep != null and prep.current_weapon_uid == w_b.unique_id and prep.weapon_display_label == "testweapon 02", "06-2 出征摘要装备武器为 B 且稳定编号 02")
+	_check(
+		dialog.dialog_text.contains(prep.weapon_display_label)
+		and dialog.dialog_text.contains("实战牌组：6 / 20") and dialog.dialog_text.contains("备用牌组：3")
+		and dialog.dialog_text.contains("携带消耗品：3 / 8") and dialog.dialog_text.contains("随身承重上限：2 kg")
+		and dialog.dialog_text.contains("转化箱上限：5 kg") and dialog.dialog_text.contains("是否确认进入远征？")
+		and not dialog.get_ok_button().disabled and prep.can_depart,
+		"06-2 出征确认摘要的武器、牌组、消耗品与 kg 上限全部来自真实快照"
+	)
+
+	dialog.get_ok_button().pressed.emit()
+	var departed := await _wait_scene(EXPEDITION_PATH)
+	_check(departed, "06-3 确认出征正式切换到 ExpeditionSystem")
+	if not departed:
+		return false
+	_exp = current_scene
+	_exp_manager = _exp.get("_expedition_manager")
+	if not await _wait_exp_data_ready06():
+		_check(false, "06-3 远征玩家数据初始化就绪")
+		return false
+
+	var exp_weapon: WeaponInstance = _exp_manager.get_expedition_weapon()
+	_check(exp_weapon != null and exp_weapon.unique_id == w_b.unique_id and exp_weapon != _player._module.current.get_current_weapon(), "06-3 远征持有 B 的武器实例 UID 且为独立副本对象")
+	_check(_weapon_deck_uids06(exp_weapon, true) == expected_b_combat and _weapon_deck_uids06(exp_weapon, false) == expected_b_reserve, "06-3 远征双牌组实例 UID 与顺序和基地调整结果完全一致")
+	var expected_card_ids: Array = []
+	for uid_value in expected_b_combat:
+		expected_card_ids.append(int(_card_id_of_uid06(b_committed, uid_value)))
+	var actual_card_ids: Array = []
+	for c in exp_weapon.combat_deck.get_cards():
+		actual_card_ids.append(c.card_id)
+	_check(actual_card_ids == expected_card_ids, "06-3 远征实战牌组 card_id 序列顺序一致")
+	var a_all_uids := _weapon_deck_uids06(w_a, true) + _weapon_deck_uids06(w_a, false)
+	var c_all_uids := _weapon_deck_uids06(w_c, true) + _weapon_deck_uids06(w_c, false)
+	var b_all_uids := expected_b_combat + expected_b_reserve
+	var foreign_in_exp := 0
+	for u in (_weapon_deck_uids06(exp_weapon, true) + _weapon_deck_uids06(exp_weapon, false)):
+		if not b_all_uids.has(u) or a_all_uids.has(u) or c_all_uids.has(u):
+			foreign_in_exp += 1
+	_check(foreign_in_exp == 0, "06-3 远征武器中没有任何 A/C 或其他来源卡牌 UID 混入")
+	_check(_player.get_owned_weapon_snapshot(w_b.unique_id).to_dictionary() == b_committed, "06-3 出征副本独立于基地长期 B 数据")
+
+	var epd = _exp_manager.get("_expedition_player_data")
+	_check(epd.get_wallet().get_soul_balance() == 0 and epd.get_earned_soul() == 0, "06-3 初始随身魂与本局累计魂均为 0")
+	var slots_now: Array = epd.get_quick_slots_snapshot()
+	_check(String(slots_now[0]) == String(SMALL_C) and int(epd.get_backpack_consumables_snapshot().get(SMALL_C, 0)) == 2, "06-3 消耗品背包与四槽副本按出征状态保留传递")
+
+	# 进入真实战斗并核对抽牌/手牌/弃牌堆全部来自 B 的实战牌组，不含备用或其他武器。
+	var room := _find_enemy_room([])
+	_check(room != null, "06-4 找到真实可战敌人房")
+	if room == null:
+		return false
+	var entered := await _enter_real_battle(room)
+	_check(entered, "06-4 进入真实战斗 BATTLE")
+	if not entered:
+		return false
+	var cm = _exp_manager.battle_manager.card_manager
+	var all_rc: Array = []
+	all_rc.append_array(cm.hand_pile)
+	all_rc.append_array(cm.draw_pile)
+	all_rc.append_array(cm.discard_pile)
+	var battle_src_uids: Array = []
+	for rc in all_rc:
+		battle_src_uids.append(String(rc.source_instance_uid))
+	var expected_sorted := expected_b_combat.duplicate()
+	expected_sorted.sort()
+	battle_src_uids.sort()
+	_check(battle_src_uids == expected_sorted and battle_src_uids.size() == expected_b_combat.size(), "06-4 战斗手牌+抽牌堆+弃牌堆精确等于 B 的实战牌组实例集合（无备用/无其他武器）")
+	var reserve_in_battle := 0
+	for u in expected_b_reserve:
+		if battle_src_uids.has(u):
+			reserve_in_battle += 1
+	_check(reserve_in_battle == 0, "06-4 备用牌组实例没有直接进入战斗抽牌池")
+
+	_check(await _win_current_battle(), "06-4 真实战斗胜利并返回探索")
+
+	# 远征工作台共享编辑器回归：调整仅写远征副本，会话校验不放松；Tab 只读页同步。
+	await _test_workbench_and_tab_in_exp06()
+
+	# 返回基地后核对非出征武器完整、B 基地长期牌组不被本批写回。
+	_check(await _return_clean_to_base(), "06-5 从远征返回基地")
+	if _base == null or current_scene != _base:
+		_check(await _wait_base_ready06(), "06-5 返回基地场景就绪")
+	_check(_ui_owned_count06() == 3 and String(_player._module.current.current_weapon_uid) == w_b.unique_id and not _player.was_expedition_active(), "06-5 回基地后 3 把武器全部保留且装备仍为 B、活动标记已清")
+	_check(_player.get_owned_weapon_snapshot(w_a.unique_id).to_dictionary() == a_before and _player.get_owned_weapon_snapshot(w_c.unique_id).to_dictionary() == c_before, "06-5 非出征武器 A/C 实例与双牌组完整保留未变")
+	_check(_player.get_owned_weapon_snapshot(w_b.unique_id).to_dictionary() == b_committed, "06-5 B 在基地的长期牌组未被远征战斗/工作台直接写回（第 08 批边界）")
+	_check(_reload(), "06-5 回基地后重读隔离档成功")
+	_check(_ui_owned_count06() == 3 and String(_player._module.current.current_weapon_uid) == w_b.unique_id and _weapon_deck_uids06(_player.get_owned_weapon_snapshot(w_b.unique_id), true) == expected_b_combat, "06-5 重读档后多武器实例与 B 牌组顺序完整")
+	return true
+
+
+func _modal_from_base06(modal_name: String) -> int:
+	return int(_base_script.Modal[modal_name])
+
+
+func _ui_owned_count06() -> int:
+	return int(_player._module.current.owned_weapons.size())
+
+
+func _card_id_of_uid06(raw_w: Dictionary, card_uid: String) -> int:
+	for key in ["combat_deck", "reserve_deck"]:
+		for entry in raw_w.get(key, {}).get("cards", []):
+			if String(entry.get("unique_id", "")) == card_uid:
+				return int(entry.get("card_id", 0))
+	return 0
+
+
+func _test_workbench_and_tab_in_exp06() -> void:
+	var em = _exp_manager
+	var opened_wb: bool = em.open_workbench()
+	_check(opened_wb and em.is_workbench_open() and em.card_workbench.visible, "06-工作台 正式工作台可正常打开")
+	if not opened_wb:
+		return
+	var wb = em.card_workbench
+	wb.get_node("%Adjust").pressed.emit()
+	var editor = wb.get_node("%DeckEditor")
+	_check(int(wb.get("screen")) == int(wb.Screen.ADJUST_EDITOR) and editor.visible and int(editor.get("display_mode")) == 2, "06-工作台 ADJUST_EDITOR 使用共享编辑器 EXPEDITION_EDIT 模式")
+	var exp_combat_before := int(em.get_player_deck().size())
+	if editor.get_node("%CombatGrid").get_child_count() > 0 and exp_combat_before > 0:
+		# 工作台内部直接调用容器转移（不经 Base 右键路径），验证原 EXPEDITION_EDIT 回调分支。
+		editor._on_transfer_requested("combat_deck", String(editor.get_node("%CombatGrid").get_child(0).get("card_uid")), int(editor.get("session_id")))
+		_check(int(em.get_player_deck().size()) == exp_combat_before - 1 and int(em.get_player_reserve_deck().size()) >= 1 and editor.get_node("%CombatGrid").get_child_count() == exp_combat_before - 1, "06-工作台 EXPEDITION_EDIT 容器转移与界面刷新正常")
+
+	# 不匹配会话的武器传入 setup_editor 必须拒绝（会话校验未削弱）。
+	var wrong_weapon: WeaponInstance = _player.get_weapon_snapshot().clone()
+	_check(wrong_weapon != em.get_workbench_session().get_weapon_instance(), "06-工作台 确认测试传入不同对象引用")
+	_check(not editor.setup_editor(wrong_weapon, 2, em.get_workbench_session()) and not editor.visible, "06-工作台 setup_editor 拒绝与当前会话不匹配的对象引用")
+	wb._back_to_menu()
+	wb.get_node("%Delete").pressed.emit()
+	_check(int(wb.get("screen")) == int(wb.Screen.DELETE_EDITOR) and editor.visible and int(editor.get("display_mode")) == 3 and editor.get_node("%CombatGrid").get_child_count() == em.get_player_deck().size(), "06-工作台 DELETE_SELECT 模式正常填充")
+	wb._back_to_menu()
+	em.close_workbench()
+	_check(not em.is_workbench_open() and not wb.visible and wb.has_valid_context() == false and em.world_manager.player_visual.current_mode == "explore", "06-工作台 关闭后释放上下文并恢复探索控制")
+
+	# 远征 Tab 菜单武器只读页显示当前远征实战牌组（工作台移牌后的 5 张）。
+	_press_key(KEY_TAB)
+	await process_frame
+	await process_frame
+	var pm_open: bool = bool(em.get("_player_menu_open"))
+	_check(pm_open and em.player_menu.visible, "06-远征 Tab 打开远征玩家菜单")
+	var menu = em.player_menu
+	menu._show_weapon()
+	await process_frame
+	await process_frame
+	var view_grid: Control = menu.get_node("%WeaponView").get_node("%CombatGrid")
+	var tab_uids: Array = []
+	for child in view_grid.get_children():
+		tab_uids.append(String(child.get("card_uid")))
+	_check(tab_uids == _weapon_deck_uids06(em.get_expedition_weapon(), true) and tab_uids.size() == em.get_player_deck().size(), "06-远征 Tab 只读页与远征实战牌组完全一致")
+	_press_key(KEY_ESCAPE)
+	await process_frame
+	await process_frame
+	if bool(em.get("_player_menu_open")):
+		em._close_player_menu(true)
+		await process_frame
+	_check(not bool(em.get("_player_menu_open")), "06-远征 Tab 菜单关闭")
+
+
+func _part06_departure_gates() -> bool:
+	_check(await _enter_base_for_06(), "06-门禁 从 Base 开始")
+	var ui = _base.get("base_ui")
+	var entrance_area: Area3D = _base.get("entrance_area")
+
+	# 1) 无武器禁止新出征，UI 禁用确认且按钮请求也不出征。
+	var w_tmp := _make_ordered_weapon06([1001, 1002], [1003])
+	_check(_commit_06_profile([], "", {}, {}, [&"", &"", &"", &""], false) and _reload(), "06-门禁 零武器档读档成功")
+	_check(_entry.get_expedition_block_reason().contains("没有可用武器") and _entry.prepare_expedition() == null and not _entry.get_expedition_preparation_snapshot().can_depart, "06-门禁 无武器业务层禁止新出征")
+	await _open_entrance_f06()
+	var dialog: ConfirmationDialog = ui.get_node("%ExpeditionConfirmation")
+	_check(dialog.get_ok_button().disabled and String(dialog.dialog_text).contains("没有可用武器"), "06-门禁 无武器确认窗禁用确认按钮并显示原因")
+	dialog.get_ok_button().pressed.emit()
+	await process_frame
+	_check(current_scene == _base and not bool(_gm.get("_transition_in_progress")) and not bool(_base.get("_entry_requested")), "06-门禁 无武器即使发出确认信号也不启动远征")
+	_base_press("ui_cancel")
+	await process_frame
+	_check(_base.get("_modal") == _base_script.Modal.NONE and _base_controls_restored(), "06-门禁 无武器确认窗 Esc 正常返回探索")
+
+	# 2) 实战牌组 0 张禁止新出征；允许在基地调整为空并保存；活动标记恢复不受阻。
+	_check(_commit_06_profile([w_tmp], w_tmp.unique_id, {}, {}, [&"", &"", &"", &""], false), "06-门禁 写入临时武器")
+	var empty_c := _make_ordered_weapon06([], [1001, 1002, 1003])
+	_check(_commit_06_profile([empty_c], empty_c.unique_id, {}, {}, [&"", &"", &"", &""], false), "06-门禁 写入 0 张实战牌档")
+	_check(_entry.get_expedition_block_reason().contains("实战牌组为空") and _entry.prepare_expedition() == null and _player.get_expedition_block_reason().contains("武器架"), "06-门禁 0 张实战牌给出武器架引导提示且 prepare 拒绝")
+	await _open_entrance_f06()
+	_check(dialog.get_ok_button().disabled and String(dialog.dialog_text).contains("实战牌组为空"), "06-门禁 0 张实战牌 UI 确认禁用并提示原因")
+	_base_press("ui_cancel")
+	await process_frame
+
+	# 恢复标记存在且实战牌组 0 张时，prepare 与标记保存不拦截（中断恢复兼容）。
+	_check(_commit_06_profile([empty_c], empty_c.unique_id, {}, {}, [&"", &"", &"", &""], true), "06-门禁 写入带活动标记且空实战牌组状态")
+	_check(_entry.prepare_expedition() != null and _entry.prepare_expedition().source_weapon.combat_deck.get_cards().is_empty() and _entry.save_with_expedition_marker(true), "06-门禁 活动标记下 0 张实战牌恢复路径不被新出征限制拦截")
+	_check(_reload() and _player.was_expedition_active() and _player.get_weapon_snapshot().combat_deck.get_cards().is_empty(), "06-门禁 活动空牌组重读不补卡、不清标记")
+
+	# 3) 1 张实战牌允许、备用为空允许、未携带消耗品允许。
+	var one_c := _make_ordered_weapon06([1001], [])
+	_check(_commit_06_profile([one_c], one_c.unique_id, {}, {}, [&"", &"", &"", &""], false), "06-门禁 写入 1 张实战 + 0 备用 + 0 消耗品档")
+	var prep1 = _entry.get_expedition_preparation_snapshot()
+	_check(_entry.get_expedition_block_reason() == "" and _entry.prepare_expedition() != null and prep1.can_depart and prep1.combat_count == 1 and prep1.reserve_count == 0 and prep1.consumable_count == 0, "06-门禁 1 实战 + 空备用 + 无消耗品允许出征")
+	_check(_entry.prepare_expedition().source_weapon.combat_deck.get_cards().size() == 1 and _entry.prepare_expedition().source_weapon.reserve_deck.get_cards().is_empty(), "06-门禁 prepare 副本准确携带 1 实战 0 备用且不自动补牌")
+
+	# 4) 仓库超重仍阻止新出征并显示克数与分解台。
+	var valid_w := _make_ordered_weapon06([1001, 1002], [])
+	_check(_commit_06_profile([valid_w], valid_w.unique_id, {SHIELD: 10}, {}, [&"", &"", &"", &""], false), "06-门禁 写入超重仓库样本")
+	_check(_entry.get_expedition_block_reason().contains("超重") and _entry.get_expedition_block_reason().contains("分解台") and _entry.prepare_expedition() == null and not _entry.get_expedition_preparation_snapshot().can_depart, "06-门禁 超重业务层阻止新出征")
+	await _open_entrance_f06()
+	_check(dialog.get_ok_button().disabled and String(dialog.dialog_text).contains("超重") and String(dialog.dialog_text).contains("分解台"), "06-门禁 超重 UI 确认禁用并显示超重与分解台")
+	dialog.get_ok_button().pressed.emit()
+	await process_frame
+	_check(current_scene == _base and _base.get("_modal") == _base_script.Modal.EXPEDITION, "06-门禁 超重确认不离开基地")
+	_base_press("ui_cancel")
+	await process_frame
+
+	# 5) 取消出征不修改武器与存档；打开确认也不保存；长按 F 不直接确认。
+	_check(_commit_06_profile([valid_w], valid_w.unique_id, {}, {SMALL_C: 1}, [&"", &"", &"", &""], false), "06-门禁 恢复可出征干净样本")
+	var file_before_cancel := FileAccess.get_file_as_string(_path)
+	var w_before_cancel: Dictionary = _player.get_weapon_snapshot().to_dictionary()
+	await _move_base_player_to(entrance_area)
+	_press_key(KEY_F)
+	await process_frame
+	await process_frame
+	_check(_base.get("_modal") == _base_script.Modal.EXPEDITION and FileAccess.get_file_as_string(_path) == file_before_cancel, "06-门禁 打开出征确认不写盘")
+	for i in 3:
+		var echo_ev := InputEventKey.new()
+		echo_ev.keycode = KEY_F
+		echo_ev.physical_keycode = KEY_F
+		echo_ev.pressed = true
+		echo_ev.echo = true
+		root.push_input(echo_ev, true)
+	_press_key(KEY_F)
+	await process_frame
+	_check(_base.get("_modal") == _base_script.Modal.EXPEDITION and current_scene == _base and not bool(_gm.get("_transition_in_progress")) and not _player.was_expedition_active(), "06-门禁 长按 F echo 与普通重复 F 均不会在确认窗直接出征")
+	dialog.get_cancel_button().pressed.emit()
+	await process_frame
+	_check(_base.get("_modal") == _base_script.Modal.NONE and _base_controls_restored(), "06-门禁 点击取消按钮关闭确认窗并恢复探索控制")
+	_check(FileAccess.get_file_as_string(_path) == file_before_cancel and _player.get_weapon_snapshot().to_dictionary() == w_before_cancel and not _player.was_expedition_active(), "06-门禁 取消出征不修改武器与磁盘存档")
+	return true
+
+
+func _confirm_dialog06() -> ConfirmationDialog:
+	return (_base.get("base_ui") as CanvasLayer).get_node("%ExpeditionConfirmation") as ConfirmationDialog
+
+
+func _open_entrance_f06() -> void:
+	if _base.get("_modal") != _base_script.Modal.NONE:
+		_base_press("ui_cancel")
+		await process_frame
+	await _move_base_player_to(_base.get("entrance_area"))
+	_press_key(KEY_F)
+	await process_frame
+	await process_frame
+
+
+func _part06_confirmation_recheck_and_retry() -> bool:
+	_check(await _enter_base_for_06(), "06-复核 从 Base 开始")
+	var w_a := _make_ordered_weapon06([1001, 1002, 1003], [1005])
+	var w_b := _make_ordered_weapon06([1005, 1004], [1002])
+	_check(_commit_06_profile([w_a, w_b], w_a.unique_id, {}, {}, [&"", &"", &"", &""], false), "06-复核 准备 A/B 双武器样本")
+	var dialog: ConfirmationDialog = _confirm_dialog06()
+
+	# 1) 打开确认窗后装备变化 -> 确认时复核刷新摘要并要求重新确认，第二次确认才真正出征新武器。
+	await _open_entrance_f06()
+	_check(_base.get("_modal") == _base_script.Modal.EXPEDITION and String(dialog.dialog_text).contains("testweapon 01"), "06-复核 初始确认摘要显示武器 A (01)")
+	# 外部通过正式 Entry 换装到 B（绕开当前确认窗 UI，模拟数据版本变化）。
+	var eq_res = _entry.equip_weapon(RackContracts06.WeaponEquipRequest.new(w_b.unique_id, w_a.unique_id, int(_player._revision)))
+	_check(eq_res.success and _entry.get_expedition_preparation_snapshot().revision != int(_base.get("_confirmation_revision")), "06-复核 外部换装使正式 revision 改变")
+	dialog.get_ok_button().pressed.emit()
+	await process_frame
+	await process_frame
+	_check(current_scene == _base and not bool(_gm.get("_transition_in_progress")) and not bool(_base.get("_entry_requested")) and dialog.visible, "06-复核 首次点击发现版本变化不直接切场")
+	_check(String(dialog.dialog_text).contains("testweapon 02") and String(dialog.dialog_text).contains("重新确认") and not dialog.get_ok_button().disabled, "06-复核 确认窗摘要已刷新为 B 并提示重新确认")
+	dialog.get_ok_button().pressed.emit()
+	var departed_recheck := await _wait_scene(EXPEDITION_PATH)
+	_check(departed_recheck, "06-复核 第二次确认后按刷新后的 B 出征")
+	if departed_recheck:
+		_exp = current_scene
+		_exp_manager = _exp.get("_expedition_manager")
+		await _wait_exp_data_ready06()
+		_check(_exp_manager.get_expedition_weapon() != null and _exp_manager.get_expedition_weapon().unique_id == w_b.unique_id, "06-复核 实际出征武器与刷新后摘要武器一致")
+		_check(await _return_clean_to_base(), "06-复核 返回基地")
+
+	# 2) 保存失败保留基地状态、允许重试；解除故障后原地再次确认成功。
+	_check(_commit_06_profile([w_a, w_b], w_a.unique_id, {}, {}, [&"", &"", &"", &""], false), "06-重试 重置可出征样本")
+	_check(await _enter_base_for_06(), "06-重试 回到基地")
+	dialog = _confirm_dialog06()
+	await _open_entrance_f06()
+	var file_before_fail := FileAccess.get_file_as_string(_path)
+	_check(DirAccess.make_dir_absolute(_path + ".tmp") == OK, "06-重试 创建 .tmp 目录模拟写盘失败")
+	dialog.get_ok_button().pressed.emit()
+	await process_frame
+	await process_frame
+	_check(current_scene == _base and _base.get("_modal") == _base_script.Modal.EXPEDITION and dialog.visible and not bool(_base.get("_entry_requested")) and not bool(_gm.get("_transition_in_progress")), "06-重试 写盘失败不切场且确认窗保留")
+	_check(not dialog.get_ok_button().disabled and String(dialog.dialog_text).contains("重试") and not _player.was_expedition_active(), "06-重试 保存失败后按钮可重试且活动标记未残留")
+	_check(FileAccess.get_file_as_string(_path) == file_before_fail and _player.get_weapon_snapshot().unique_id == w_a.unique_id, "06-重试 保存失败时磁盘文件与装备未变")
+	_check(DirAccess.remove_absolute(_path + ".tmp") == OK, "06-重试 移除 .tmp 写盘故障")
+	dialog.get_ok_button().pressed.emit()
+	var departed_retry := await _wait_scene(EXPEDITION_PATH)
+	_check(departed_retry, "06-重试 解除写盘故障后原地重试确认成功出征")
+	if departed_retry:
+		_exp = current_scene
+		_exp_manager = _exp.get("_expedition_manager")
+		await _wait_exp_data_ready06()
+		_check(_player.was_expedition_active() and _exp_manager.get_expedition_weapon().unique_id == w_a.unique_id, "06-重试 重试出征活动标记与武器正确")
+		_check(await _return_clean_to_base(), "06-重试 调试返回基地清理活动标记")
+
+	# 3) 真实应用层中断恢复：active=true 且 0 实战牌 -> start_game 直接进入恢复远征且不自动补卡。
+	_check(await _enter_base_for_06(), "06-恢复 恢复测试前回到基地")
+	var empty_w := _make_ordered_weapon06([], [1001, 2001])
+	_check(_commit_06_profile([empty_w], empty_w.unique_id, {}, {}, [&"", &"", &"", &""], true) and _reload(), "06-恢复 写入 active=true + 0 实战牌存档并重读")
+	_check(_player.was_expedition_active() and _player.get_weapon_snapshot().combat_deck.get_cards().is_empty(), "06-恢复 重读后活动标记保留且未补牌")
+	_check(_gm.start_game(), "06-恢复 GameManager.start_game 走中断恢复分支启动远征")
+	var recovered := await _wait_scene(EXPEDITION_PATH)
+	_check(recovered, "06-恢复 中断恢复成功进入真实 ExpeditionSystem（未被新出征限制破坏）")
+	if recovered:
+		_exp = current_scene
+		_exp_manager = _exp.get("_expedition_manager")
+		await _wait_exp_data_ready06()
+		_check(_exp_manager.get_expedition_weapon() != null and _exp_manager.get_expedition_weapon().unique_id == empty_w.unique_id and _exp_manager.get_player_deck().is_empty() and _player.get_weapon_snapshot().combat_deck.get_cards().is_empty(), "06-恢复 远征读取原武器且实战牌组保持 0 不自动补牌")
+		# 恢复验证后清理：直接经正式接口清除标记并切回基地（空牌组不适合再打战斗）。
+		_check(_entry.save_with_expedition_marker(false), "06-恢复 清理恢复验证的活动标记")
+		_check(_gm.return_to_base() or _gm.start_game(), "06-恢复 返回基地场景")
+		if not await _wait_scene(BASE_PATH):
+			# 调试 L 若因状态门禁未切场，直接由 GameManager 内部切场准备收尾。
+			_check(_gm.call("_return_debug_to_base"), "06-恢复 备用调试返回切场")
+			await _wait_scene(BASE_PATH)
+		_base = current_scene as Node3D
+		_exp = null
+		_exp_manager = null
+	# 归位干净的单武器非活动档案，保证后续清理与状态一致。
+	_commit_06_profile([w_a], w_a.unique_id, {}, {}, [&"", &"", &"", &""], false)
+	_check(not _player.was_expedition_active(), "06-恢复 收尾隔离档 active=false")
+	return true

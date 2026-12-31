@@ -2,6 +2,7 @@
 ## 仓库模式含战利品与消耗品两个分类；临时数量选择在关闭或刷新时清理，不直接访问业务系统。
 extends Control
 
+const InkStyle = preload("res://UI/InkTextStyle.gd")
 const Contracts = preload("res://PlayerLoadoutSystem/warehouse_contracts.gd")
 const ConsumableContracts = preload("res://PlayerLoadoutSystem/consumable_contracts.gd")
 
@@ -54,6 +55,12 @@ func _ready() -> void:
 	%TakeClearButton.pressed.connect(_on_clear_consume_pressed.bind(true))
 	%DepositSelectedButton.pressed.connect(_request_consume_transfer.bind(false))
 	%ReturnClearButton.pressed.connect(_on_clear_consume_pressed.bind(false))
+	for button: Button in [
+		%CloseButton, %LootCategoryButton, %ConsumableCategoryButton,
+		%SelectAllButton, %ClearButton, %SubmitButton,
+		%TakeSelectedButton, %TakeClearButton, %DepositSelectedButton, %ReturnClearButton,
+	]:
+		InkStyle.apply_button(button, &"button")
 
 # 初始化指定模式并展示快照副本；仓库模式默认落在战利品分类。
 func open_panel(
@@ -228,6 +235,7 @@ func _build_item_row(item: Contracts.WarehouseItemView) -> void:
 	var name_label := Label.new()
 	name_label.text = "%s  ×%d" % [item.display_name, item.quantity]
 	name_label.add_theme_font_size_override("font_size", 19)
+	InkStyle.apply_label(name_label, &"body")
 	info.add_child(name_label)
 	var detail := Label.new()
 	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -235,6 +243,7 @@ func _build_item_row(item: Contracts.WarehouseItemView) -> void:
 		item.weight_grams, item.total_weight_grams, _format_yields(item.yields)
 	]
 	detail.add_theme_font_size_override("font_size", 15)
+	InkStyle.apply_label(detail, &"compact")
 	info.add_child(detail)
 	if _mode == Mode.DISMANTLE:
 		var controls := HBoxContainer.new()
@@ -244,6 +253,7 @@ func _build_item_row(item: Contracts.WarehouseItemView) -> void:
 		var minus := Button.new()
 		minus.text = "-"
 		minus.custom_minimum_size = Vector2(36, 38)
+		InkStyle.apply_button(minus, &"button")
 		minus.pressed.connect(func() -> void: _set_quantity(item.content_id, _get_quantity(item.content_id) - 1))
 		controls.add_child(minus)
 		var spin := SpinBox.new()
@@ -253,17 +263,20 @@ func _build_item_row(item: Contracts.WarehouseItemView) -> void:
 		spin.step = 1
 		spin.update_on_text_changed = true
 		spin.value = 0
+		InkStyle.apply_spin_box(spin)
 		spin.value_changed.connect(_on_spinbox_value_changed.bind(item.content_id))
 		controls.add_child(spin)
 		_spinboxes[item.content_id] = spin
 		var plus := Button.new()
 		plus.text = "+"
 		plus.custom_minimum_size = Vector2(36, 38)
+		InkStyle.apply_button(plus, &"button")
 		plus.pressed.connect(func() -> void: _set_quantity(item.content_id, _get_quantity(item.content_id) + 1))
 		controls.add_child(plus)
 		var all := Button.new()
 		all.text = "全部"
 		all.custom_minimum_size = Vector2(56, 38)
+		InkStyle.apply_button(all, &"button")
 		all.pressed.connect(_select_item.bind(item.content_id))
 		controls.add_child(all)
 	%ItemsBox.add_child(row)
@@ -434,7 +447,7 @@ func _build_consumable_row(item: ConsumableContracts.ConsumableItemView, is_ware
 		placeholder.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		placeholder.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		placeholder.add_theme_font_size_override("font_size", 15)
-		placeholder.add_theme_color_override("font_color", Color(0.85, 0.84, 0.8))
+		InkStyle.apply_label(placeholder, &"compact")
 		line.add_child(placeholder)
 	var info := VBoxContainer.new()
 	info.name = "Info"
@@ -446,11 +459,13 @@ func _build_consumable_row(item: ConsumableContracts.ConsumableItemView, is_ware
 	name_label.name = "NameLabel"
 	name_label.text = "%s  ×%d" % [item.display_name, item.quantity] if is_warehouse else "%s  未装备×%d" % [item.display_name, item.quantity]
 	name_label.add_theme_font_size_override("font_size", 20)
+	InkStyle.apply_label(name_label, &"body")
 	info.add_child(name_label)
 	var detail_label := Label.new()
 	detail_label.name = "DetailLabel"
 	detail_label.text = "恢复 %d HP   冷却 %d 逻辑时间" % [item.heal_amount, item.cooldown_duration]
 	detail_label.add_theme_font_size_override("font_size", 17)
+	InkStyle.apply_label(detail_label, &"body")
 	info.add_child(detail_label)
 	var note_label := Label.new()
 	note_label.name = "NoteLabel"
@@ -461,7 +476,7 @@ func _build_consumable_row(item: ConsumableContracts.ConsumableItemView, is_ware
 	else:
 		note_label.text = "当前均未装备，可直接存回"
 	note_label.add_theme_font_size_override("font_size", 15)
-	note_label.add_theme_color_override("font_color", Color(0.82, 0.81, 0.78))
+	InkStyle.apply_label(note_label, &"compact")
 	info.add_child(note_label)
 	var controls := HBoxContainer.new()
 	controls.name = "Controls"
@@ -472,6 +487,7 @@ func _build_consumable_row(item: ConsumableContracts.ConsumableItemView, is_ware
 	var minus := Button.new()
 	minus.text = "-"
 	minus.custom_minimum_size = Vector2(32, 34)
+	InkStyle.apply_button(minus, &"button")
 	minus.pressed.connect(func() -> void: _set_consume_qty(is_warehouse, item.content_id, _get_consume_qty(is_warehouse, item.content_id) - 1))
 	controls.add_child(minus)
 	var spin := SpinBox.new()
@@ -482,16 +498,19 @@ func _build_consumable_row(item: ConsumableContracts.ConsumableItemView, is_ware
 	spin.update_on_text_changed = true
 	spin.value = 0
 	spin.value_changed.connect(_on_consume_spin_changed.bind(is_warehouse, item.content_id))
+	InkStyle.apply_spin_box(spin)
 	controls.add_child(spin)
 	var plus := Button.new()
 	plus.text = "+"
 	plus.custom_minimum_size = Vector2(32, 34)
+	InkStyle.apply_button(plus, &"button")
 	plus.pressed.connect(func() -> void: _set_consume_qty(is_warehouse, item.content_id, _get_consume_qty(is_warehouse, item.content_id) + 1))
 	controls.add_child(plus)
 	var quick := Button.new()
 	quick.name = "QuickButton"
 	quick.text = "取 1" if is_warehouse else "存 1"
 	quick.custom_minimum_size = Vector2(56, 34)
+	InkStyle.apply_button(quick, &"button")
 	quick.pressed.connect(_quick_consume_transfer.bind(is_warehouse, item.content_id))
 	controls.add_child(quick)
 	if is_warehouse:
@@ -506,7 +525,7 @@ func _add_bag_hint(text: String) -> void:
 	hint.text = text
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hint.add_theme_color_override("font_color", Color(0.82, 0.81, 0.78))
+	InkStyle.apply_label(hint, &"body")
 	%BagItemsBox.add_child(hint)
 
 func _clear_bag_rows() -> void:
@@ -587,7 +606,7 @@ func _set_consumable_feedback(text: String, is_error: bool) -> void:
 	_stop_consumable_feedback_tween()
 	if %ConsumableFeedback == null:
 		return
-	%ConsumableFeedback.add_theme_color_override("font_color", Color(1.0, 0.62, 0.52) if is_error else Color(0.96, 0.95, 0.92))
+	%ConsumableFeedback.add_theme_color_override("font_color", Color(1.0, 0.62, 0.52) if is_error else Color(1.0, 1.0, 1.0))
 	%ConsumableFeedback.text = text
 	%ConsumableFeedback.modulate.a = 1.0
 	if text != "" and not is_error and is_inside_tree():

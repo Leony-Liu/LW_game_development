@@ -53,6 +53,7 @@ layout_mode = 2
 [node name="WeaponName" type="Label" parent="Window/Content/Header" unique_id=300533054]
 unique_name_in_owner = true
 layout_mode = 2
+theme_type_variation = &"InkHeavyMedium"
 size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 28
 text = "武器牌组"
@@ -75,6 +76,7 @@ expand_mode = 1
 
 [node name="Help" type="Label" parent="Window/Content" unique_id=2086942695]
 layout_mode = 2
+theme_type_variation = &"InkBoldBody"
 theme_override_font_sizes/font_size = 18
 text = "拖到另一牌组或右键移动卡牌；滚轮或滚动条浏览；Esc 关闭"
 autowrap_mode = 3
@@ -109,6 +111,7 @@ theme_override_constants/separation = 10
 [node name="CombatCount" type="Label" parent="Window/Content/DeckLayers/CombatPanel/Content" unique_id=1355039365]
 unique_name_in_owner = true
 layout_mode = 2
+theme_type_variation = &"InkBoldBody"
 text = "实战牌组 0/20"
 
 [node name="CombatScroll" type="ScrollContainer" parent="Window/Content/DeckLayers/CombatPanel/Content" unique_id=1649666712]
@@ -161,6 +164,7 @@ theme_override_constants/separation = 10
 [node name="ReserveCount" type="Label" parent="Window/Content/DeckLayers/ReservePanel/Content" unique_id=109817360]
 unique_name_in_owner = true
 layout_mode = 2
+theme_type_variation = &"InkBoldBody"
 text = "备用牌组 0"
 
 [node name="ReserveScroll" type="ScrollContainer" parent="Window/Content/DeckLayers/ReservePanel/Content" unique_id=520275290]
@@ -181,6 +185,7 @@ theme_override_constants/separation = 28
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 26)
 layout_mode = 2
+theme_type_variation = &"InkBoldBody"
 theme_override_colors/font_color = Color(1, 0.72, 0.51, 1)
 theme_override_font_sizes/font_size = 18
 autowrap_mode = 3

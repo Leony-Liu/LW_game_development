@@ -2,6 +2,7 @@
 ## 交易归会话，模态控制归远征协调器，不持有业务副本。
 extends Control
 
+const InkStyle = preload("res://UI/InkTextStyle.gd")
 const Session = preload("res://Scripts/RefCounted/CardWorkbenchSession.gd")
 enum Screen { CLOSED, MAIN_MENU, DRAW_OFFER, DELETE_EDITOR, DELETE_CONFIRMATION, ADJUST_EDITOR }
 signal close_requested
@@ -24,6 +25,8 @@ func _ready() -> void:
 	%Cancel.pressed.connect(_cancel_delete)
 	%DeckEditor.close_requested.connect(_back_to_menu)
 	%DeckEditor.card_selected_for_deletion.connect(_on_card_selected)
+	for btn: Button in [%Close, %Draw, %Delete, %Adjust, %Confirm, %Cancel]:
+		InkStyle.apply_button(btn, &"button")
 	for index in 3:
 		var button := %Candidates.get_child(index) as Button
 		button.pressed.connect(_choose_candidate.bind(index))

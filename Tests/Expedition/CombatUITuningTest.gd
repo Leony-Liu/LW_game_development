@@ -1103,6 +1103,9 @@ func _test_tuner_pages_and_routing_in_explore() -> void:
 	_check(not tuner.visible, "修改器初始关闭")
 	_press_key(KEY_QUOTELEFT)
 	_check(tuner.visible and paused, "真实反引号键打开修改器并暂停 SceneTree")
+	tuner.get("_group").item_selected.emit(4)
+	tuner.get("_page").item_selected.emit(3)
+	_check(tuner.get("_combat_tuning").visible and tuner.get("_combat_tuning").current_tab == 2, "战斗下拉导航切换到手牌布局")
 	var cat: TabBar = tuner.get("_category")
 	_check(cat.tab_count == 4 and cat.get_tab_title(0) == "渲染调整" and cat.get_tab_title(1) == "手部调整"
 		and cat.get_tab_title(2) == "玩家数据" and cat.get_tab_title(3) == "战斗 UI 调整", "一级分类顺序保留原三项并追加「战斗 UI 调整」")
@@ -1387,8 +1390,14 @@ func _test_tuner_slider_and_window_drag_in_battle() -> void:
 	var tuner = _tuner()
 	var hud = _hud()
 	_check(tuner.visible and paused, "拖拽测试在修改器暂停期间执行")
+	# 先前导航测试选中了手牌页，实际拖拽前从下拉菜单进入玩家信息。
+	tuner.get("_group").item_selected.emit(4)
+	tuner.get("_page").item_selected.emit(1)
+	await process_frame
+	await process_frame
 	var r_x: Control = tuner.get("_combat_rows")["player_group_x"]
 	var slider: HSlider = r_x.get_node("Slider")
+	_check(slider.is_visible_in_tree(), "玩家信息下拉页滑块可见")
 	var info_panel: Control = hud.get("player_information")
 	var pos_start := info_panel.position
 

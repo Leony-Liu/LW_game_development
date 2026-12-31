@@ -2,6 +2,8 @@
 ## 接收明确上下文，远征复用容器转移，删除仅上报选择；不访问存档。
 extends Control
 
+const InkStyle = preload("res://UI/InkTextStyle.gd")
+
 signal close_requested
 signal transfer_requested(source_id: String, uid: String)
 
@@ -23,7 +25,11 @@ var _displayed_reserve: Array[CardInstance] = []
 		if is_node_ready():
 			_queue_card_layout()
 var session_id: int = 0
+var _embedded_mode: bool = false
+var _embedded_caption: String = ""
+var _bare_style := StyleBoxEmpty.new()
 @onready var _edit_help_text: String = $Window/Content/Help.text
+@onready var _dimmer_default_visible: bool = $Dimmer.visible
 
 # 连接稳定场景布局中的控件。
 func _ready() -> void:
@@ -33,6 +39,8 @@ func _ready() -> void:
 	%CombatScroll.resized.connect(_queue_card_layout)
 	%ReserveScroll.resized.connect(_queue_card_layout)
 	%ReserveCount.minimum_size_changed.connect(_queue_card_layout)
+	InkStyle.apply_button(%CloseButton, &"button")
+	_apply_chrome()
 
 # 每次打开建立新拖拽会话，不生成武器或卡牌。
 func open_editor(weapon: WeaponInstance) -> void:
@@ -41,14 +49,61 @@ func open_editor(weapon: WeaponInstance) -> void:
 # 保留原双牌组布局与交互，每次打开建立独立会话。
 func open_for_edit(weapon: WeaponInstance) -> void:
 	_release_context()
+	_embedded_mode = false
+	_embedded_caption = ""
+	_apply_chrome()
 	_begin_session(DisplayMode.EDIT)
 	display_weapon(weapon)
 	visible = true
 	%CloseButton.grab_focus()
 
+# 预设宿主嵌入/独立外观模式，只切换外框与附属控件显隐，不建立会话。
+func set_embedded_mode(enabled: bool) -> void:
+	_embedded_mode = enabled
+	if not enabled:
+		_embedded_caption = ""
+	_apply_chrome()
+
+# 嵌入基地武器架右栏：无独立遮罩/外框/关闭按钮，每次打开建立新编辑会话。
+func open_embedded_edit(weapon: WeaponInstance, caption: String = "") -> void:
+	_release_context()
+	_begin_session(DisplayMode.EDIT)
+	_embedded_mode = true
+	_embedded_caption = caption
+	_apply_chrome()
+	display_weapon(weapon)
+	show()
+
+# 同一把选中武器刷新牌组显示，不重置当前会话或滚动位置；实例与卡牌均取新副本。
+func refresh_embedded(weapon: WeaponInstance, caption: String = "") -> void:
+	if not _embedded_mode or display_mode != DisplayMode.EDIT or not visible:
+		open_embedded_edit(weapon, caption)
+		return
+	_embedded_caption = caption
+	var combat_scroll: int = %CombatScroll.scroll_vertical
+	var reserve_scroll: int = %ReserveScroll.scroll_horizontal
+	display_weapon(weapon)
+	%CombatScroll.set_deferred("scroll_vertical", combat_scroll)
+	%ReserveScroll.set_deferred("scroll_horizontal", reserve_scroll)
+
+# 按嵌入/独立模式切换外框、遮罩、关闭按钮与内置状态栏显隐。
+func _apply_chrome() -> void:
+	if not is_node_ready():
+		return
+	$Dimmer.visible = _dimmer_default_visible and not _embedded_mode
+	if _embedded_mode:
+		$Window.add_theme_stylebox_override("panel", _bare_style)
+	else:
+		$Window.remove_theme_stylebox_override("panel")
+	%CloseButton.visible = not _embedded_mode
+	%Status.visible = not _embedded_mode
+
 # 远征上下文必须匹配原会话，防止错误来源或结束后继续编辑。
 func setup_editor(weapon: WeaponInstance, mode: DisplayMode, workbench_session: RefCounted = null) -> bool:
 	close_editor()
+	_embedded_mode = false
+	_embedded_caption = ""
+	_apply_chrome()
 	if weapon == null or weapon.combat_deck == null or weapon.reserve_deck == null or card_scene == null or mode == DisplayMode.COMBAT_VIEW:
 		push_error("[WeaponDeckEditor] 打开失败：武器或编辑模式无效。")
 		return false
@@ -135,6 +190,9 @@ static func deck_id_for_type(deck_type: DeckType) -> String:
 # 只读展示实战牌组，嵌入玩家菜单时由外层管理关闭。
 func open_combat_view(combat_cards: Array[CardInstance], embedded: bool = false) -> void:
 	_release_context()
+	_embedded_mode = false
+	_embedded_caption = ""
+	_apply_chrome()
 	_begin_session(DisplayMode.COMBAT_VIEW)
 	_clear_cards(%CombatGrid)
 	_clear_cards(%ReserveRow)
@@ -155,7 +213,7 @@ func open_combat_view(combat_cards: Array[CardInstance], embedded: bool = false)
 # 在填充前设置模式，并使旧拖放载荷失效。
 func _begin_session(mode: DisplayMode) -> void:
 	display_mode = mode
-	%CloseButton.show()
+	%CloseButton.visible = not _embedded_mode
 	session_id += 1
 	%CombatScroll.session_id = session_id
 	%ReserveScroll.session_id = session_id
@@ -167,13 +225,15 @@ func _begin_session(mode: DisplayMode) -> void:
 	%CombatScroll.scroll_vertical = 0
 	%ReserveScroll.scroll_horizontal = 0
 
-# 关闭时移除临时卡片并恢复可预测的编辑默认状态。
+# 关闭时移除临时卡片并保持宿主当前外观模式（嵌入保持无框，独立保持外框）。
 func close_editor() -> void:
 	_release_context()
+	_embedded_caption = ""
 	hide()
 	_clear_cards(%CombatGrid)
 	_clear_cards(%ReserveRow)
 	_begin_session(DisplayMode.EDIT)
+	_apply_chrome()
 	%WeaponName.text = "武器牌组"
 	%CombatCount.text = "实战牌组 0/20"
 	%ReserveCount.text = "备用牌组 0"
@@ -202,7 +262,8 @@ func display_weapon(weapon: WeaponInstance) -> void:
 		return
 	_displayed_combat = weapon.combat_deck.get_cards()
 	_displayed_reserve = weapon.reserve_deck.get_cards()
-	%WeaponName.text = weapon.weapon_data.name if weapon.weapon_data != null else "武器模板不可用（ID %d）" % weapon.weapon_id
+	var base_title := weapon.weapon_data.name if weapon.weapon_data != null else "武器模板不可用（ID %d）" % weapon.weapon_id
+	%WeaponName.text = _embedded_caption if _embedded_mode and not _embedded_caption.is_empty() else base_title
 	%CombatCount.text = "实战牌组 %d/%d" % [weapon.combat_deck.get_cards().size(), weapon.combat_deck.capacity]
 	%ReserveCount.text = "备用牌组 %d" % weapon.reserve_deck.get_cards().size()
 	show_status("")
@@ -270,11 +331,18 @@ func _on_card_dropped(data: Dictionary, destination_id: String) -> void:
 		return
 	_on_transfer_requested(source_id, data["card_uid"], session_id)
 
-# 右键意图也必须经过模式门闩，不能绕过只读限制。
+# 右键意图也必须经过模式门闩与当前武器来源牌组核对，不能跨武器或绕过只读限制。
 func _on_transfer_requested(source_id: String, uid: String, request_session: int) -> void:
 	if not visible or request_session != session_id:
 		return
 	if display_mode == DisplayMode.EDIT:
+		var weapon := get_weapon_instance()
+		if weapon == null or source_id not in ["combat_deck", "reserve_deck"] or weapon.combat_deck == null or weapon.reserve_deck == null:
+			return
+		var source := weapon.combat_deck if source_id == "combat_deck" else weapon.reserve_deck
+		if source.find_card(uid) == null:
+			show_status("卡牌不在当前查看武器的牌组中，禁止跨武器移动。")
+			return
 		transfer_requested.emit(source_id, uid)
 	elif display_mode == DisplayMode.EXPEDITION_EDIT and _is_expedition_context_valid():
 		var weapon := get_weapon_instance()

@@ -53,6 +53,7 @@ var _enemy_action_schedule_succeeded: bool = false
 var _last_replenished_enemy_action: CombatAction = null
 var _next_execution_id: int = 0
 var _active_execution_id: int = 0
+var _pending_victory_execution_id := 0
 var _active_action: CombatAction = null
 var _transition_wait_execution_id: int = 0
 var _next_effect_id: int = 0
@@ -823,14 +824,20 @@ func _on_timeline_action_triggered(action: CombatAction) -> void:
 func _dispatch_action(action: CombatAction, execution_id: int) -> void:
 	if not _is_action_presentation_current(action, execution_id):
 		return
-	if action.is_player and action.is_player_attack and player_attack_started.has_connections():
-		player_attack_started.emit(execution_id, _register_presentation_effect(), timeline.has_enemy_action_in_current_advance())
 	if not action.is_player and action.action_type == "attack":
 		var effect_id := _register_presentation_effect() if enemy_attack_started.has_connections() else 0
 		enemy_attack_started.emit(action.source_id, execution_id, effect_id)
 	# 1. 实体数值结算：交由 EntityManager 结算护盾、生命等属性冲击与实体 Buff
 	_apply_next_attack_buffs(action)
 	entity_manager.execute_action(action)
+	# 同帧结算后才知道是否致死，普通攻击仍使用原来的命中回调。
+	if is_battle_active and action.is_player and action.is_player_attack and player_attack_started.has_connections():
+		var wait_recovery := _pending_victory_execution_id == execution_id or timeline.has_enemy_action_in_current_advance()
+		player_attack_started.emit(execution_id, _register_presentation_effect(), wait_recovery)
+	if _pending_victory_execution_id == execution_id:
+		_presentation_dispatch_open = false
+		_try_finish_action_presentation()
+		return
 
 	# 当前攻击先使用旧增伤，战斗仍在进行时再登记它授予的新效果。
 	if is_battle_active and action.is_player and not action.next_attack_buffs.is_empty():
@@ -930,6 +937,9 @@ func _wait_before_enemy_action(action: CombatAction, execution_id: int) -> void:
 func _try_finish_action_presentation() -> void:
 	if _presentation_dispatch_open or not _pending_presentation_effects.is_empty():
 		return
+	if _pending_victory_execution_id > 0 and _pending_victory_execution_id == _active_execution_id:
+		_finalize_battle_end(true)
+		return
 	var action := _active_action
 	if action == null:
 		return
@@ -993,6 +1003,7 @@ func _is_action_presentation_current(action: CombatAction, execution_id: int) ->
 
 # 战斗结束或重启时丢弃旧行动的全部视觉完成凭据。
 func _clear_action_presentation(cancel_effects: bool = false) -> void:
+	_pending_victory_execution_id = 0
 	var cancelled_execution_id := _active_execution_id if cancel_effects else 0
 	_active_action = null
 	_active_execution_id = 0
@@ -1075,10 +1086,30 @@ func _on_health_damage_applied(target_id: String, source_id: String, amount: flo
 func _on_entity_died(entity: CombatEntity) -> void:
 	if not is_battle_active:
 		return
+	if _pending_victory_execution_id > 0:
+		return
+	if not entity.is_player and _presentation_dispatch_open and _active_action != null and _active_action.is_player_attack and _active_action.is_player:
+		_pending_victory_execution_id = _active_execution_id
+		_internal_input_locked = true
+		_apply_effective_input_lock()
+		_wait_for_victory_timeout(_active_execution_id)
+		return
+	_finalize_battle_end(not entity.is_player)
+
+
+# 表现丢失时仍能结束本场战斗，旧计时器不得影响新行动。
+func _wait_for_victory_timeout(execution_id: int) -> void:
+	await get_tree().create_timer(3.0, false).timeout
+	if is_battle_active and execution_id == _pending_victory_execution_id:
+		push_warning("[BattleManager] 致死攻击表现超时，完成结算")
+		_finalize_battle_end(true)
+
+
+# 胜负只派发一次，不继续推进已结束的时间轴。
+func _finalize_battle_end(is_player_victory: bool) -> void:
 	is_battle_active = false
 	_pending_next_attack_buffs.clear()
 	clear_battle_consumable_bridge()
-	var is_player_victory := not entity.is_player
 	var player_current_hp := 0.0
 	if is_player_victory:
 		var hp := entity_manager.player_entity.attribute_set.get_attribute("hp")

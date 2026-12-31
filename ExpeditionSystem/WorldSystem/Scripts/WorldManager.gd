@@ -17,10 +17,18 @@ signal logical_room_entered(room_id: int, cell: Vector2i)
 signal world_state_changed(previous_state: int, current_state: int)
 signal extraction_requested(room: RoomData, facility: Node3D)
 signal workbench_requested(room: RoomData, facility: Node3D)
+signal medical_requested(room: RoomData, facility: Node3D)
 signal loot_pickup_requested(pickup: LootPickup)
 signal conversion_storage_requested(facility: ConversionStorage)
+signal chest_requested(body: StaticBody3D, chest: RoomData.Chest)
+
+@export_range(0.1, 5.0, 0.1) var chest_range: float = 2.0
 signal expedition_map_updated(snapshot: MapContracts.ExpeditionMapSnapshot)
 signal initial_room_assembled
+signal exploration_stamina_changed(snapshot: Dictionary)
+
+const Stamina = preload("res://ExpeditionSystem/WorldSystem/PlayerVisual/Scripts/ExplorationStamina.gd")
+var _stamina := Stamina.new()
 
 enum WorldState {
 	INIT,             # 初始化生成阶段
@@ -112,8 +120,12 @@ func _ready() -> void:
 			room_set.extraction_requested.connect(_on_extraction_requested)
 		if not room_set.workbench_requested.is_connected(_on_workbench_requested):
 			room_set.workbench_requested.connect(_on_workbench_requested)
+		if not room_set.medical_requested.is_connected(_on_medical_requested):
+			room_set.medical_requested.connect(_on_medical_requested)
 	if is_instance_valid(player_visual) and not player_visual.encounter_approach_finished.is_connected(_on_encounter_approach_finished):
 		player_visual.encounter_approach_finished.connect(_on_encounter_approach_finished)
+	if is_instance_valid(player_visual):
+		player_visual.movement_resolved.connect(_on_movement_resolved)
 	if not init_map(default_blueprint):
 		return
 
@@ -490,6 +502,14 @@ func update_interaction_targets(allowed: bool) -> void:
 	var workbench := room_set.get_workbench_facility(data) if data != null else null
 	if _is_workbench_location_valid(data, workbench):
 		candidates.append(workbench)
+	var medical := room_set.get_medical_facility(data) if data != null else null
+	if is_medical_location_valid(data, medical):
+		candidates.append(medical)
+	var room := room_set.get_room_instance(data)
+	if room != null and is_instance_valid(room.chest_root):
+		for body in room.chest_root.get_children():
+			if body is StaticBody3D and is_chest_location_valid(body):
+				candidates.append(body)
 	var selected: Node3D
 	var distance := INF
 	for target in candidates:
@@ -511,6 +531,23 @@ func update_interaction_targets(allowed: bool) -> void:
 			selected.configure_interaction(player, true)
 
 
+# 探索和模态共用同房、距离、视线检查，射线允许命中箱体自身。
+func is_chest_location_valid(body: StaticBody3D, expected: RoomData.Chest = null) -> bool:
+	if not is_instance_valid(body) or not body.is_inside_tree() or body.is_queued_for_deletion():
+		return false
+	var room := room_set.get_room_instance(get_player_room())
+	var entry := room.get_chest_data(body) if room != null else null
+	if entry == null or (expected != null and entry != expected):
+		return false
+	var player := player_visual.player
+	var mount := body.get_node_or_null("InteractionMount") as Marker3D
+	if mount == null or player.global_position.distance_squared_to(body.global_position) > chest_range * chest_range:
+		return false
+	var query := PhysicsRayQueryParameters3D.create(player.global_position + Vector3.UP * 1.2, mount.global_position, 1, [player.get_rid()])
+	var hit := _get_space_state().intersect_ray(query)
+	return hit.is_empty() or hit.collider == body
+
+
 # 只返回仍在有效范围内的当前目标。
 func get_active_interaction_target() -> Node3D:
 	var target: Node3D = _active_interaction_ref.get_ref() if _active_interaction_ref != null else null
@@ -518,6 +555,8 @@ func get_active_interaction_target() -> Node3D:
 		return null
 	if target is LootPickup:
 		return get_active_loot_pickup()
+	if target is StaticBody3D:
+		return target if is_chest_location_valid(target) else null
 	if target is Door:
 		return target if target.can_interact(player_visual.player) else null
 	return target if target.is_player_in_range(player_visual.player) else null
@@ -552,6 +591,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	elif target is ConversionStorage:
 		if is_conversion_storage_in_range(target):
 			conversion_storage_requested.emit(target)
+	elif target is StaticBody3D:
+		chest_requested.emit(target, room_set.get_room_instance(get_player_room()).get_chest_data(target))
 	elif target != null:
 		target.request_interaction()
 
@@ -687,6 +728,67 @@ func is_workbench_context_valid(room: RoomData, facility: Node3D) -> bool:
 func _on_workbench_requested(room: RoomData, facility: Node3D) -> void:
 	if is_workbench_context_valid(room, facility):
 		workbench_requested.emit(room, facility)
+
+
+# 医疗设施位置与实例有效性复核（面板打开期间 F 目标清空后仍可调用，不强依赖交互目标引用）。
+func is_medical_location_valid(room: RoomData, facility: Node3D) -> bool:
+	if room == null or not is_instance_valid(facility) or facility.is_queued_for_deletion() or not facility.is_inside_tree():
+		return false
+	if not is_instance_valid(room_set) or not is_instance_valid(player_visual) or not is_instance_valid(player_visual.player):
+		return false
+	if current_state != WorldState.EXPLORE or _pending_encounter_request != null or _preparation_room != null:
+		return false
+	if get_room_by_id(room.room_id) != room or room.room_type != RoomData.RoomType.NORMAL:
+		return false
+	if room.get_cell_count() != 1 or room.get_configured_enemy_count() != 0 or not room.has_medical_facility:
+		return false
+	var instance := room_set.get_room_instance(room)
+	if instance == null or not instance.is_assembled or instance.room_data != room or not instance.is_inside_tree():
+		return false
+	if room_set.get_medical_facility(room) != facility or get_player_room() != room or get_player_cell() == Grid.INVALID_CELL:
+		return false
+	var player := player_visual.player
+	if not facility.is_player_in_range(player):
+		return false
+	# 物理重叠之外再用实时几何距离兜底，防止传送离开后的首帧物理重叠缓存滞后。
+	var area := facility.get("interaction_area") as Area3D
+	var radius := 1.5
+	if is_instance_valid(area):
+		var shape_node := area.get_node_or_null("CollisionShape3D") as CollisionShape3D
+		if shape_node != null and shape_node.shape is SphereShape3D:
+			radius = (shape_node.shape as SphereShape3D).radius
+	var fac_xz := Vector2(facility.global_position.x, facility.global_position.z)
+	var player_xz := Vector2(player.global_position.x, player.global_position.z)
+	return fac_xz.distance_to(player_xz) <= radius + 2.0 and is_finite(fac_xz.x) and is_finite(fac_xz.y)
+
+
+# 医疗设施当前 F 交互上下文复核（要求确为当前选中目标且处于允许交互的探索态）。
+func is_medical_context_valid(room: RoomData, facility: Node3D) -> bool:
+	return (
+		get_active_interaction_target() == facility
+		and can_interact_in_exploration()
+		and is_medical_location_valid(room, facility)
+	)
+
+
+# 查询指定逻辑房当前拥有的医疗设施实例（供提示文本与面板上下文核对）。
+func get_medical_facility_for_room(room: RoomData) -> Node3D:
+	if room == null or not is_instance_valid(room_set):
+		return null
+	return room_set.get_medical_facility(room)
+
+
+# 已验证免费领取流程内，经 World 位置与实例复核后提交 RoomData 一次性已领取标记。
+func mark_medical_supply_claimed(room: RoomData, facility: Node3D) -> bool:
+	if not is_medical_location_valid(room, facility):
+		return false
+	return room.mark_medical_supply_claimed()
+
+
+# 医疗意图沿房间归属链复核后上报远征协调器。
+func _on_medical_requested(room: RoomData, facility: Node3D) -> void:
+	if is_medical_context_valid(room, facility):
+		medical_requested.emit(room, facility)
 
 
 # 撤离设施意图经上下文复核后向上中继。
@@ -829,6 +931,30 @@ func init_map(blueprint: MapBlueprint = null, placement_override: Array = [], se
 	if room_set.generate_workbench_facilities(1, workbench_rng) != 1:
 		return _abort_map_initialization("工作台生成失败：本次远征必须有且仅有一个工作台。")
 
+	# 医疗位置与免费补给使用独立派生随机流，不消耗工作台或其他系统随机数。
+	var medical_rng := RandomNumberGenerator.new()
+	medical_rng.seed = int(generated.get("seed", 0)) ^ 0x3c6ef372
+	if room_set.generate_medical_facilities(1, medical_rng) != 1:
+		return _abort_map_initialization("医疗设施生成失败：本次远征必须恰好有一个独立医疗设施。")
+	var wb_rooms := room_set.get_workbench_rooms()
+	var med_rooms := room_set.get_medical_rooms()
+	if (
+		wb_rooms.size() != 1 or med_rooms.size() != 1
+		or wb_rooms[0] == med_rooms[0]
+		or room_set.get_workbench_facility_count() != 1 or room_set.get_medical_facility_count() != 1
+	):
+		return _abort_map_initialization("工作台与医疗设施未分别落在不同有效房间。")
+	var med_room: RoomData = med_rooms[0]
+	var wb_room: RoomData = wb_rooms[0]
+	if (
+		med_room.room_type != RoomData.RoomType.NORMAL or med_room.get_cell_count() != 1 or med_room.get_configured_enemy_count() != 0
+		or wb_room.room_type != RoomData.RoomType.NORMAL or wb_room.get_cell_count() != 1 or wb_room.get_configured_enemy_count() != 0
+		or not med_room.is_medical_state_initialized() or not is_instance_valid(room_set.get_medical_facility(med_room))
+	):
+		return _abort_map_initialization("医疗或工作台安全房状态不合法。")
+
+	if not room_set.generate_loot_chests(int(generated.seed)):
+		return _abort_map_initialization("沿墙宝箱生成或装配失败。")
 	mapdata = generated
 	_active_blueprint = target_blueprint
 	current_map_seed = int(generated.get("seed", 0))
@@ -841,8 +967,57 @@ func init_map(blueprint: MapBlueprint = null, placement_override: Array = [], se
 	if not enter_explore_mode():
 		return _abort_map_initialization("探索表现状态切换失败。")
 	_update_player_occupancy()
+	_stamina.restore_full()
+	_publish_stamina()
 	initial_room_assembled.emit()
 	print("[WorldManager] Map initialization completed, entered EXPLORE.")
+	return true
+
+
+# 只消费来自正常探索的移动时间，模态、遇敌接近和战斗均不推进。
+func _on_movement_resolved(delta: float, sprinting: bool, moved: bool) -> void:
+	if _is_idle_exploration_active() and _stamina.advance(delta, sprinting, moved):
+		_publish_stamina()
+
+
+# 在下个物理帧之前同步起跑资格，界面只接收独立快照。
+func _publish_stamina() -> void:
+	player_visual.set_sprint_allowed(_stamina.can_sprint())
+	exploration_stamina_changed.emit(get_stamina_snapshot())
+
+
+# 为初次连接的界面提供当前状态。
+func get_stamina_snapshot() -> Dictionary:
+	var snapshot := _stamina.build_snapshot()
+	snapshot.restart = _stamina.get_config().restart
+	return snapshot
+
+
+# 调试页展示参数与实测值来自同一份运行数据。
+func get_debug_stamina() -> Dictionary:
+	var snapshot := get_stamina_snapshot()
+	snapshot.config = _stamina.get_config()
+	return snapshot
+
+
+# 启动加载预设时初始化满值，游玩中调整参数不自动补充体力。
+func set_debug_stamina(config: Dictionary, startup: bool = false) -> bool:
+	if not OS.is_debug_build() or not is_instance_valid(player_visual):
+		return false
+	if not startup and not _is_idle_exploration_active():
+		return false
+	var ok := _stamina.initialize(config) if startup else _stamina.apply_config(config)
+	if ok:
+		_publish_stamina()
+	return ok
+
+
+# 仅允许开发构建在空闲探索阶段回满。
+func restore_debug_stamina() -> bool:
+	if not OS.is_debug_build() or not _is_idle_exploration_active():
+		return false
+	_stamina.restore_full()
+	_publish_stamina()
 	return true
 
 
@@ -1424,3 +1599,19 @@ func _clear_all_warnings() -> void:
 # 按 room_id 排序逻辑房数组。
 static func _sort_rooms_by_id(a: RoomData, b: RoomData) -> bool:
 	return a.room_id < b.room_id
+
+
+# 开发设置仅作用于手动移动，拒绝无效或越界的速度对。
+func set_debug_movement_speeds(walk: float, sprint: float) -> bool:
+	if not OS.is_debug_build() or not is_instance_valid(player_visual):
+		return false
+	if not (walk >= 0.5 and walk <= 10.0 and sprint >= 0.5 and sprint <= 20.0):
+		return false
+	return player_visual.set_debug_movement_speeds(walk, sprint)
+
+
+# 返回独立快照，不暴露控制器。
+func get_debug_movement_speeds() -> Dictionary:
+	if not OS.is_debug_build() or not is_instance_valid(player_visual):
+		return {}
+	return player_visual.get_debug_movement_speeds()

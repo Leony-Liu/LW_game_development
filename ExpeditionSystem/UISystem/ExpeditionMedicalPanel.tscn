@@ -1,0 +1,340 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ExpeditionSystem/UISystem/Scripts/ExpeditionMedicalPanel.gd" id="1_script"]
+[ext_resource type="Theme" path="res://Arts/Theme/GlobalTheme.tres" id="2_theme"]
+
+[sub_resource type="StyleBoxFlat" id="panel_style"]
+content_margin_left = 20.0
+content_margin_top = 18.0
+content_margin_right = 20.0
+content_margin_bottom = 18.0
+bg_color = Color(0.055, 0.055, 0.05, 0.96)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.6, 0.58, 0.52, 0.32)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="side_style"]
+content_margin_left = 16.0
+content_margin_top = 14.0
+content_margin_right = 16.0
+content_margin_bottom = 14.0
+bg_color = Color(0.075, 0.075, 0.068, 0.97)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.62, 0.6, 0.54, 0.3)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="detail_style"]
+content_margin_left = 20.0
+content_margin_top = 14.0
+content_margin_right = 20.0
+content_margin_bottom = 14.0
+bg_color = Color(0.065, 0.065, 0.06, 0.97)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.62, 0.6, 0.54, 0.34)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[node name="ExpeditionMedicalPanel" type="Control"]
+visible = false
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 0
+theme = ExtResource("2_theme")
+script = ExtResource("1_script")
+
+[node name="Center" type="CenterContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="Window" type="PanelContainer" parent="Center"]
+custom_minimum_size = Vector2(1160, 0)
+layout_mode = 2
+theme_override_styles/panel = SubResource("panel_style")
+
+[node name="Margin" type="MarginContainer" parent="Center/Window"]
+layout_mode = 2
+theme_override_constants/margin_left = 6
+theme_override_constants/margin_top = 2
+theme_override_constants/margin_right = 6
+theme_override_constants/margin_bottom = 2
+
+[node name="Content" type="VBoxContainer" parent="Center/Window/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Header" type="HBoxContainer" parent="Center/Window/Margin/Content"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="Title" type="Label" parent="Center/Window/Margin/Content/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"InkHeavyMedium"
+theme_override_font_sizes/font_size = 30
+size_flags_horizontal = 3
+text = "临时医疗设施"
+
+[node name="CloseButton" type="Button" parent="Center/Window/Margin/Content/Header"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(136, 44)
+layout_mode = 2
+text = "关闭 (Esc)"
+
+[node name="StatusBar" type="HBoxContainer" parent="Center/Window/Margin/Content"]
+layout_mode = 2
+theme_override_constants/separation = 32
+
+[node name="HpLabel" type="Label" parent="Center/Window/Margin/Content/StatusBar"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"InkBoldBody"
+theme_override_font_sizes/font_size = 21
+size_flags_horizontal = 3
+text = "当前生命  100 / 100"
+
+[node name="SoulLabel" type="Label" parent="Center/Window/Margin/Content/StatusBar"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"InkBoldBody"
+theme_override_font_sizes/font_size = 21
+size_flags_horizontal = 3
+text = "持有魂  0"
+
+[node name="CarryLabel" type="Label" parent="Center/Window/Margin/Content/StatusBar"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"InkBoldBody"
+theme_override_font_sizes/font_size = 21
+size_flags_horizontal = 3
+text = "携带  0 / 8"
+
+[node name="SupplyTitle" type="Label" parent="Center/Window/Margin/Content"]
+layout_mode = 2
+theme_type_variation = &"InkHeavySmall"
+theme_override_font_sizes/font_size = 21
+text = "免费补给"
+
+[node name="SupplyPanel" type="PanelContainer" parent="Center/Window/Margin/Content"]
+layout_mode = 2
+theme_override_styles/panel = SubResource("side_style")
+
+[node name="SupplyRow" type="HBoxContainer" parent="Center/Window/Margin/Content/SupplyPanel"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="SupplyTextLabel" type="Label" parent="Center/Window/Margin/Content/SupplyPanel/SupplyRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+theme_type_variation = &"InkBoldBody"
+size_flags_horizontal = 3
+size_flags_vertical = 4
+theme_override_font_sizes/font_size = 20
+autowrap_mode = 3
+text = "此处没有免费补给"
+vertical_alignment = 1
+
+[node name="ClaimButton" type="Button" parent="Center/Window/Margin/Content/SupplyPanel/SupplyRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(150, 46)
+layout_mode = 2
+size_flags_vertical = 4
+text = "领取补给"
+disabled = true
+
+[node name="CraftTitle" type="Label" parent="Center/Window/Margin/Content"]
+layout_mode = 2
+theme_type_variation = &"InkHeavySmall"
+theme_override_font_sizes/font_size = 21
+text = "制作血针"
+
+[node name="Body" type="HBoxContainer" parent="Center/Window/Margin/Content"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 20
+
+[node name="RecipePanel" type="PanelContainer" parent="Center/Window/Margin/Content/Body"]
+custom_minimum_size = Vector2(360, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_styles/panel = SubResource("side_style")
+
+[node name="RecipeBox" type="VBoxContainer" parent="Center/Window/Margin/Content/Body/RecipePanel"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="RecipeListHeader" type="Label" parent="Center/Window/Margin/Content/Body/RecipePanel/RecipeBox"]
+layout_mode = 2
+theme_type_variation = &"InkBoldBody"
+theme_override_font_sizes/font_size = 19
+text = "选择血针档位"
+
+[node name="RecipeList" type="VBoxContainer" parent="Center/Window/Margin/Content/Body/RecipePanel/RecipeBox"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 10
+
+[node name="RecipeEmptyLabel" type="Label" parent="Center/Window/Margin/Content/Body/RecipePanel/RecipeBox"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_type_variation = &"InkBoldBody"
+theme_override_colors/font_color = Color(1, 0.68, 0.56, 1)
+theme_override_font_sizes/font_size = 19
+autowrap_mode = 3
+text = "当前没有可远征制作的配方"
+vertical_alignment = 1
+
+[node name="DetailPanel" type="PanelContainer" parent="Center/Window/Margin/Content/Body"]
+custom_minimum_size = Vector2(540, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_stretch_ratio = 1.45
+theme_override_styles/panel = SubResource("detail_style")
+
+[node name="DetailBox" type="VBoxContainer" parent="Center/Window/Margin/Content/Body/DetailPanel"]
+layout_mode = 2
+theme_override_constants/separation = 9
+
+[node name="DetailNameLabel" type="Label" parent="Center/Window/Margin/Content/Body/DetailPanel/DetailBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"InkHeavyMedium"
+theme_override_font_sizes/font_size = 26
+text = "小型血针"
+
+[node name="HealLabel" type="Label" parent="Center/Window/Margin/Content/Body/DetailPanel/DetailBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"InkBoldBody"
+theme_override_font_sizes/font_size = 20
+text = "恢复生命        15 HP"
+
+[node name="CooldownLabel" type="Label" parent="Center/Window/Margin/Content/Body/DetailPanel/DetailBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"InkBoldBody"
+theme_override_font_sizes/font_size = 20
+text = "冷却时间        20"
+
+[node name="UnitCostLabel" type="Label" parent="Center/Window/Margin/Content/Body/DetailPanel/DetailBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"InkBoldBody"
+theme_override_font_sizes/font_size = 20
+text = "单支费用        2 魂"
+
+[node name="QuantityBar" type="HBoxContainer" parent="Center/Window/Margin/Content/Body/DetailPanel/DetailBox"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="MinusButton" type="Button" parent="Center/Window/Margin/Content/Body/DetailPanel/DetailBox/QuantityBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(48, 46)
+layout_mode = 2
+text = "-"
+
+[node name="QuantitySpin" type="SpinBox" parent="Center/Window/Margin/Content/Body/DetailPanel/DetailBox/QuantityBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(130, 46)
+layout_mode = 2
+min_value = 0.0
+max_value = 99.0
+step = 1.0
+value = 1.0
+update_on_text_changed = true
+
+[node name="PlusButton" type="Button" parent="Center/Window/Margin/Content/Body/DetailPanel/DetailBox/QuantityBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(48, 46)
+layout_mode = 2
+text = "+"
+
+[node name="MaxButton" type="Button" parent="Center/Window/Margin/Content/Body/DetailPanel/DetailBox/QuantityBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(88, 46)
+layout_mode = 2
+text = "最大"
+
+[node name="QuantitySpacer" type="Control" parent="Center/Window/Margin/Content/Body/DetailPanel/DetailBox/QuantityBar"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
+[node name="MaxAndTotalBar" type="HBoxContainer" parent="Center/Window/Margin/Content/Body/DetailPanel/DetailBox"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="MaxLabel" type="Label" parent="Center/Window/Margin/Content/Body/DetailPanel/DetailBox/MaxAndTotalBar"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"InkBoldBody"
+theme_override_font_sizes/font_size = 20
+size_flags_horizontal = 3
+text = "最多可制作：0 支"
+
+[node name="TotalCostLabel" type="Label" parent="Center/Window/Margin/Content/Body/DetailPanel/DetailBox/MaxAndTotalBar"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"InkBoldBody"
+theme_override_font_sizes/font_size = 20
+text = "合计费用  0 魂"
+
+[node name="CraftButton" type="Button" parent="Center/Window/Margin/Content/Body/DetailPanel/DetailBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 52)
+layout_mode = 2
+theme_override_font_sizes/font_size = 22
+text = "制作"
+disabled = true
+
+[node name="PreviewHintLabel" type="Label" parent="Center/Window/Margin/Content/Body/DetailPanel/DetailBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 26)
+layout_mode = 2
+theme_type_variation = &"InkBoldBody"
+theme_override_font_sizes/font_size = 18
+autowrap_mode = 3
+
+[node name="HintLabel" type="Label" parent="Center/Window/Margin/Content"]
+layout_mode = 2
+theme_type_variation = &"InkCompact"
+theme_override_font_sizes/font_size = 18
+text = "产物进入随身未装备背包（不自动装备、不自动使用）。Esc 或关闭按钮返回探索。"
+autowrap_mode = 3
+
+[node name="FeedbackLabel" type="Label" parent="Center/Window/Margin/Content"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 54)
+layout_mode = 2
+theme_type_variation = &"InkBoldBody"
+theme_override_font_sizes/font_size = 20
+autowrap_mode = 3
+text = ""

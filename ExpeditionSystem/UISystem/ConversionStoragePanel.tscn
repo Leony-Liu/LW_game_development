@@ -64,6 +64,7 @@ layout_mode = 2
 
 [node name="Title" type="Label" parent="Frame/Content/Header"]
 layout_mode = 2
+theme_type_variation = &"InkHeavySmall"
 size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 25
 text = "转化储物箱"
@@ -97,6 +98,7 @@ theme_override_constants/separation = 8
 
 [node name="Title" type="Label" parent="Frame/Content/Columns/CarriedSide/Body/Caption"]
 layout_mode = 2
+theme_type_variation = &"InkBoldBody"
 size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 20
 text = "随身容器"
@@ -104,6 +106,7 @@ text = "随身容器"
 [node name="CarriedWeight" type="Label" parent="Frame/Content/Columns/CarriedSide/Body/Caption"]
 unique_name_in_owner = true
 layout_mode = 2
+theme_type_variation = &"InkBoldBody"
 theme_override_font_sizes/font_size = 18
 
 [node name="Divider" type="HSeparator" parent="Frame/Content/Columns/CarriedSide/Body"]
@@ -140,6 +143,7 @@ theme_override_constants/separation = 8
 
 [node name="Title" type="Label" parent="Frame/Content/Columns/StorageSide/Body/Caption"]
 layout_mode = 2
+theme_type_variation = &"InkBoldBody"
 size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 20
 text = "储物箱"
@@ -147,6 +151,7 @@ text = "储物箱"
 [node name="StorageWeight" type="Label" parent="Frame/Content/Columns/StorageSide/Body/Caption"]
 unique_name_in_owner = true
 layout_mode = 2
+theme_type_variation = &"InkBoldBody"
 theme_override_font_sizes/font_size = 18
 
 [node name="Divider" type="HSeparator" parent="Frame/Content/Columns/StorageSide/Body"]
@@ -173,6 +178,7 @@ theme_override_constants/separation = 10
 [node name="Status" type="Label" parent="Frame/Content/Footer"]
 unique_name_in_owner = true
 layout_mode = 2
+theme_type_variation = &"InkBoldSmall"
 size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 17
 theme_override_colors/font_color = Color(0.96, 0.78, 0.52, 1)

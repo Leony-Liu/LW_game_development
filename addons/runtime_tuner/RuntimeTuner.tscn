@@ -42,6 +42,15 @@ corner_radius_top_right = 6
 corner_radius_bottom_right = 6
 corner_radius_bottom_left = 6
 
+[sub_resource type="StyleBoxFlat" id="Picker"]
+bg_color = Color(0.17, 0.21, 0.26, 1)
+content_margin_left = 12.0
+content_margin_right = 12.0
+corner_radius_top_left = 5
+corner_radius_top_right = 5
+corner_radius_bottom_right = 5
+corner_radius_bottom_left = 5
+
 [sub_resource type="Theme" id="Theme"]
 default_font_size = 21
 HSlider/styles/slider = SubResource("Track")
@@ -57,6 +66,13 @@ Button/colors/font_pressed_color = Color(0.46, 0.9, 0.8, 1)
 Button/styles/normal = SubResource("Action")
 Button/styles/hover = SubResource("Track")
 Button/styles/pressed = SubResource("Action")
+OptionButton/styles/normal = SubResource("Picker")
+OptionButton/styles/hover = SubResource("Action")
+OptionButton/styles/pressed = SubResource("Action")
+OptionButton/colors/font_color = Color(1, 1, 1, 1)
+PopupMenu/colors/font_color = Color(1, 1, 1, 1)
+PopupMenu/colors/font_hover_color = Color(0.45, 0.9, 0.83, 1)
+PopupMenu/constants/v_separation = 12
 
 [node name="RuntimeTuner" type="CanvasLayer"]
 process_mode = 3
@@ -92,6 +108,7 @@ layout_mode = 2
 layout_mode = 2
 size_flags_horizontal = 3
 mouse_filter = 0
+theme_type_variation = &"InkHeavySmall"
 mouse_default_cursor_shape = 13
 theme_override_font_sizes/font_size = 25
 text = "⠿  开发修改器"
@@ -105,7 +122,32 @@ tooltip_text = "关闭浮窗，已应用的修改继续生效"
 theme_override_colors/font_color = Color(1, 1, 1, 1)
 theme_override_font_sizes/font_size = 30
 
+[node name="Navigation" type="VBoxContainer" parent="Blocker/Frame/Body"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="Group" type="OptionButton" parent="Blocker/Frame/Body/Navigation"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 40)
+fit_to_longest_item = false
+tooltip_text = "选择分类"
+theme_override_colors/font_color = Color(0.45, 0.9, 0.83, 1)
+
+[node name="Page" type="OptionButton" parent="Blocker/Frame/Body/Navigation"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 40)
+fit_to_longest_item = false
+tooltip_text = "选择调整项"
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+
+[node name="Text" type="TabContainer" parent="Blocker/Frame/Body"]
+visible = false
+layout_mode = 2
+size_flags_vertical = 3
+tabs_visible = false
+
 [node name="Category" type="TabBar" parent="Blocker/Frame/Body"]
+visible = false
 layout_mode = 2
 tab_alignment = 1
 clip_tabs = true
@@ -139,6 +181,7 @@ clip_tabs = true
 
 [node name="Status" type="Label" parent="Blocker/Frame/Body"]
 layout_mode = 2
+theme_type_variation = &"InkBoldBody"
 theme_override_colors/font_color = Color(0.56, 0.86, 0.81, 1)
 theme_override_font_sizes/font_size = 18
 text = "已暂停   ·   拖动标题移动浮窗"

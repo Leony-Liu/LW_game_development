@@ -43,10 +43,20 @@ var _next_terminal_operation_id := 0
 @export var interaction_prompt: Prompt
 @export var result_ui: ExpeditionResultUI
 @export var player_menu: Control
+@export var page_dimmer: ColorRect
 @export var conversion_storage_panel: Control
 @export var expedition_map: Control
 @export var card_workbench: Control
+@export var medical_panel: Control
+@export var stamina_bar: Control
+@export_range(1, 10000, 1, "or_greater") var extraction_soul_requirement: int = 10
 @export var enable_test_loot_layout: bool = false
+
+## 首件必出，第二件和小型血针分别独立判定，单位为百分比。
+@export_range(0, 100) var chest_second_percent: int
+@export_range(0, 100) var chest_supply_percent: int
+## 填写正式战利品完整 ID。每次独立等权抽取，允许抽到相同物品。
+@export var chest_loot_pool: Array[StringName] = []
 @export var runtime_tuner: CanvasLayer
 
 var _debug_flags: Dictionary[String, bool] = {
@@ -80,8 +90,19 @@ var _material_order: Array[StringName] = []
 var _player_menu_open := false
 var _storage_panel_open := false
 var _storage_facility: ConversionStorage
+var _chest: RoomData.Chest
+var _chest_body: StaticBody3D
+var _chest_version := 0
+var _chest_supply_revision := 0
+var _chest_rng := RandomNumberGenerator.new()
 var _map_open := false
 var _workbench_open := false
+var _medical_open: bool = false
+var _medical_room: RoomData = null
+var _medical_facility: Node3D = null
+var _medical_operation_pending: bool = false
+var _medical_context_id: int = 0
+var _medical_tuner_locked: bool = false
 var _encounter_accepted := false
 var _encounter_reward_active := false
 var _encounter_soul_reward: int = 0
@@ -100,6 +121,7 @@ func _can_begin_terminal_operation() -> bool:
 		and _deck_initialized and _terminal_state == TerminalState.ACTIVE
 		and is_instance_valid(world_manager) and is_instance_valid(battle_manager)
 		and world_manager.can_interact_in_exploration()
+		and not _medical_open and not _medical_operation_pending
 		and not _is_starting_battle and not _result_pending
 		and not battle_manager.is_battle_active and not battle_manager.is_starting_battle()
 	)
@@ -112,6 +134,8 @@ func can_return_to_base() -> bool:
 
 # 上层持有终局状态，设施只接收当前交互是否可用。
 func _process(_delta: float) -> void:
+	if _medical_open and not _can_keep_medical_open():
+		_close_medical_panel(_can_keep_exploration_modal())
 	if _workbench_open and (not _can_keep_workbench_open() or not is_instance_valid(card_workbench) or not card_workbench.has_valid_context()):
 		close_workbench(false)
 	if _encounter_accepted and is_instance_valid(battle_manager) and not battle_manager.is_battle_active and battle_manager.battle_result == BattleManager.BattleResult.NONE:
@@ -123,13 +147,19 @@ func _process(_delta: float) -> void:
 	if _storage_panel_open and not _can_keep_storage_panel_open():
 		_close_storage_panel(_can_keep_exploration_modal())
 	if is_instance_valid(world_manager):
-		world_manager.update_interaction_targets(_can_begin_terminal_operation() and is_instance_valid(interaction_prompt))
+		var exploring := _can_begin_terminal_operation()
+		if is_instance_valid(stamina_bar):
+			stamina_bar.visible = exploring
+		world_manager.update_interaction_targets(exploring and is_instance_valid(interaction_prompt))
 	_refresh_interaction_prompt()
 
 
 # 接受只代表已锁定操作并上报，应用层仍须验证结算及保存。
 func request_extraction(room: RoomData, facility: Node3D) -> bool:
 	if not _can_begin_terminal_operation() or not world_manager.is_extraction_context_valid(room, facility):
+		return false
+	# 在分配操作号、切换状态和通知应用层之前重验资格。
+	if _expedition_player_data == null or not _expedition_player_data.is_extraction_unlocked():
 		return false
 	if not extraction_requested.has_connections():
 		world_manager.show_extraction_status("撤离不可用：应用处理入口未连接。")
@@ -139,6 +169,7 @@ func request_extraction(room: RoomData, facility: Node3D) -> bool:
 	_close_expedition_map(false)
 	_close_player_menu(false)
 	_close_storage_panel(false)
+	_close_medical_panel(false)
 	_extraction_operation_id += 1
 	world_manager.update_interaction_targets(false)
 	print("[ExpeditionManager] 撤离请求已接受，开始校验结算依赖。")
@@ -234,8 +265,8 @@ func _can_operate_exploration_consumables() -> bool:
 	):
 		return false
 	if _player_menu_open:
-		return world_manager.is_exploration_modal_valid()
-	return not _workbench_open and not _storage_panel_open and not _map_open and world_manager.can_interact_in_exploration()
+		return not _medical_open and world_manager.is_exploration_modal_valid()
+	return not _workbench_open and not _storage_panel_open and not _map_open and not _medical_open and world_manager.can_interact_in_exploration()
 
 
 # 组装独立探索消耗品展示快照（含当前 HP、上限与实时可操作标记）。
@@ -397,6 +428,7 @@ func confirm_death_return_committed(operation_id: int) -> bool:
 	_close_expedition_map(false)
 	_close_player_menu(false)
 	_close_storage_panel(false)
+	_close_medical_panel(false)
 	if is_instance_valid(result_ui):
 		result_ui.hide_result()
 	if is_instance_valid(world_manager):
@@ -430,6 +462,18 @@ func show_death_return_retry(operation_id: int) -> void:
 func _input(event: InputEvent) -> void:
 	if owner == null or get_tree().current_scene != owner or (event is InputEventKey and event.echo):
 		return
+	if _medical_open:
+		# 医疗面板期间拦截 Esc、F、M、Tab 与反引号；Esc 只关闭本面板且事件不穿透到下层游戏。
+		if event.is_action_pressed("ui_cancel"):
+			get_viewport().set_input_as_handled()
+			_close_medical_panel(true)
+		elif (
+			event.is_action_pressed("toggle_expedition_map") or event.is_action_pressed("toggle_weapon_deck_viewer")
+			or event.is_action_pressed("interact")
+			or (event is InputEventKey and (event.physical_keycode == KEY_QUOTELEFT or event.keycode == KEY_QUOTELEFT))
+		):
+			get_viewport().set_input_as_handled()
+		return
 	if (_workbench_open or _storage_panel_open) and (event.is_action_pressed("toggle_expedition_map") or event.is_action_pressed("toggle_weapon_deck_viewer")):
 		get_viewport().set_input_as_handled()
 		return
@@ -454,7 +498,7 @@ func _input(event: InputEvent) -> void:
 
 # M 只在既有探索资格满足且没有牌组模态时打开地图。
 func _open_expedition_map() -> void:
-	if _workbench_open or _map_open or _player_menu_open or not _can_begin_terminal_operation() or GameManager.is_scene_transition_pending():
+	if _workbench_open or _map_open or _player_menu_open or _medical_open or not _can_begin_terminal_operation() or GameManager.is_scene_transition_pending():
 		return
 	if not is_instance_valid(expedition_map):
 		push_error("[ExpeditionManager] 地图未打开：缺少 ExpeditionMap 场景引用。")
@@ -496,7 +540,7 @@ func _on_expedition_map_updated(snapshot: MapContracts.ExpeditionMapSnapshot) ->
 func open_workbench() -> bool:
 	if _workbench_open:
 		return _can_keep_workbench_open() and is_instance_valid(card_workbench) and card_workbench.has_valid_context()
-	if _map_open or _player_menu_open or not _can_begin_terminal_operation() or GameManager.is_scene_transition_pending():
+	if _map_open or _player_menu_open or _medical_open or not _can_begin_terminal_operation() or GameManager.is_scene_transition_pending():
 		return false
 	if not is_instance_valid(card_workbench) or get_workbench_session() == null:
 		push_error("[ExpeditionManager] 工作台未打开：缺少界面或业务会话。")
@@ -504,6 +548,7 @@ func open_workbench() -> bool:
 	if not world_manager.begin_exploration_modal():
 		return false
 	_workbench_open = true
+	_refresh_page_dimmer()
 	if not card_workbench.open_workbench(self):
 		close_workbench(true)
 		return false
@@ -554,14 +599,314 @@ func close_workbench(manual: bool = true) -> void:
 		return
 	var restore_controls := manual and _can_keep_workbench_open()
 	_workbench_open = false
+	_refresh_page_dimmer()
 	if is_instance_valid(card_workbench):
 		card_workbench.clear_context()
 	if is_instance_valid(world_manager):
 		world_manager.end_exploration_modal(restore_controls)
 
+# ---------------------------------------------------------------------------
+# 05D 临时医疗设施：模态生命周期、预览与原子交易协调。
+# ---------------------------------------------------------------------------
+
+# World 医疗意图复核当前探索与交互目标后请求打开面板。
+func _on_medical_requested(room: RoomData, facility: Node3D) -> void:
+	if _medical_open or _medical_operation_pending:
+		return
+	if not _can_accept_medical_open(room, facility):
+		return
+	_open_medical_panel(room, facility)
+
+
+# 打开前总门禁：有效空闲探索、无其他模态、无切场/暂停/调试器打开且 World 交互目标匹配。
+func _can_accept_medical_open(room: RoomData, facility: Node3D) -> bool:
+	if not _can_begin_terminal_operation() or GameManager.is_scene_transition_pending() or get_tree().paused:
+		return false
+	if _map_open or _player_menu_open or _workbench_open or _storage_panel_open or _medical_open:
+		return false
+	if _is_runtime_tuner_open() or _expedition_player_data == null or not _deck_initialized:
+		return false
+	if not is_instance_valid(medical_panel) or not is_instance_valid(world_manager):
+		return false
+	return room != null and world_manager.get_medical_facility_for_room(room) == facility and world_manager.is_medical_context_valid(room, facility)
+
+
+# 建立探索模态并打开医疗面板；打开失败恢复探索控制与鼠标，不残留半打开状态。
+func _open_medical_panel(room: RoomData, facility: Node3D) -> bool:
+	if not is_instance_valid(world_manager) or _expedition_player_data == null or room == null or not is_instance_valid(facility):
+		return false
+	if not _can_accept_medical_open(room, facility):
+		return false
+	if not world_manager.begin_exploration_modal():
+		return false
+	_medical_room = room
+	_medical_facility = facility
+	_medical_open = true
+	_medical_operation_pending = false
+	_medical_context_id += 1
+	if OS.is_debug_build() and is_instance_valid(runtime_tuner):
+		runtime_tuner.set_open_allowed(false)
+		_medical_tuner_locked = true
+	_refresh_page_dimmer()
+	world_manager.update_interaction_targets(false)
+	if is_instance_valid(interaction_prompt):
+		interaction_prompt.hide_prompt()
+	var snapshot := _build_medical_snapshot_for_panel()
+	if snapshot == null or not medical_panel.open_panel(snapshot):
+		_close_medical_panel(true)
+		return false
+	print("[ExpeditionManager] 临时医疗设施面板已打开。")
+	return true
+
+
+# 面板打开期间持续有效性：不依赖 F 交互目标或提示存在，只认真实位置、房间与实例。
+func _can_keep_medical_open() -> bool:
+	return (
+		is_inside_tree() and owner != null and get_tree().current_scene == owner
+		and not GameManager.is_scene_transition_pending() and not get_tree().paused
+		and _deck_initialized and _expedition_player_data != null
+		and _terminal_state == TerminalState.ACTIVE and not _is_starting_battle and not _result_pending
+		and not _encounter_accepted
+		and is_instance_valid(battle_manager) and not battle_manager.is_battle_active and not battle_manager.is_starting_battle()
+		and is_instance_valid(world_manager) and world_manager.is_exploration_modal_valid()
+		and is_instance_valid(medical_panel)
+		and _medical_room != null and is_instance_valid(_medical_facility)
+		and world_manager.is_medical_location_valid(_medical_room, _medical_facility)
+	)
+
+
+# 关闭医疗面板并清理引用与锁；仅手动正常关闭且仍可保持模态时恢复探索控制。
+func _close_medical_panel(manual: bool = true) -> void:
+	var was_open := _medical_open
+	var restore_controls := manual and was_open and _can_keep_exploration_modal()
+	_medical_open = false
+	_medical_operation_pending = false
+	_medical_room = null
+	_medical_facility = null
+	_medical_context_id += 1
+	if is_instance_valid(medical_panel):
+		medical_panel.clear_context()
+	_refresh_page_dimmer()
+	if _medical_tuner_locked and is_instance_valid(runtime_tuner):
+		runtime_tuner.set_open_allowed(true)
+	_medical_tuner_locked = false
+	if was_open and is_instance_valid(world_manager):
+		world_manager.end_exploration_modal(restore_controls)
+		if restore_controls:
+			world_manager.update_interaction_targets(_can_begin_terminal_operation() and is_instance_valid(interaction_prompt))
+
+
+# 面板关闭按钮意图入口。
+func _on_medical_close_requested() -> void:
+	_close_medical_panel(true)
+
+
+# 使用权威玩家与房间状态组装独立展示快照，免费补给内容从不由 UI 指定。
+func _build_medical_snapshot_for_panel() -> ExpeditionConsumableContracts.MedicalFacilitySnapshot:
+	if _expedition_player_data == null or _medical_room == null or not is_instance_valid(world_manager):
+		return null
+	var modal_ok := _medical_open and _can_keep_medical_open()
+	var loc_ok := world_manager.is_medical_location_valid(_medical_room, _medical_facility)
+	var operable := modal_ok and loc_ok and not _medical_operation_pending
+	var status := ""
+	if _medical_operation_pending:
+		status = "正在处理交易..."
+	elif not operable:
+		status = "当前设施不可用"
+	var snap := _expedition_player_data.build_medical_snapshot(operable, status, _medical_context_id)
+	if not _medical_room.has_medical_facility or not _medical_room.is_medical_state_initialized():
+		snap.free_supply_state = &"invalid"
+		snap.free_supply_status = "免费补给状态未正确建立"
+		snap.free_supply_quantity = 0
+		snap.free_supply_can_claim = false
+		return snap
+	snap.free_supply_id = _medical_room.medical_supply_id
+	snap.free_supply_claimed = _medical_room.medical_supply_claimed
+	if snap.free_supply_id == &"":
+		snap.free_supply_state = &"none"
+		snap.free_supply_status = "此处没有免费补给"
+		snap.free_supply_quantity = 0
+		snap.free_supply_can_claim = false
+		return snap
+	var def := _consumable_definitions.get(snap.free_supply_id) as ConsumableDefinition
+	snap.free_supply_quantity = 1
+	if def == null or def.get_heal_amount() <= 0:
+		snap.free_supply_display_name = String(snap.free_supply_id)
+		snap.free_supply_state = &"invalid"
+		snap.free_supply_status = "免费补给配置异常：道具定义无效"
+		snap.free_supply_can_claim = false
+		return snap
+	snap.free_supply_display_name = def.get_display_name()
+	if snap.free_supply_claimed:
+		snap.free_supply_state = &"claimed"
+		snap.free_supply_status = "已领取"
+		snap.free_supply_can_claim = false
+	elif operable and snap.carried_count >= snap.capacity:
+		snap.free_supply_state = &"full"
+		snap.free_supply_status = "背包已满"
+		snap.free_supply_can_claim = false
+	elif operable:
+		snap.free_supply_state = &"available"
+		snap.free_supply_status = "可免费领取"
+		snap.free_supply_can_claim = true
+	else:
+		snap.free_supply_state = &"available"
+		snap.free_supply_status = status if status != "" else "当前设施不可用"
+		snap.free_supply_can_claim = false
+	return snap
+
+
+# 用最新权威数据刷新当前打开面板，不重抽免费补给也不改玩家数据。
+func _refresh_medical_panel() -> void:
+	if not _medical_open or not is_instance_valid(medical_panel):
+		return
+	var snapshot := _build_medical_snapshot_for_panel()
+	if snapshot != null:
+		medical_panel.refresh(snapshot)
+
+
+# 制作预览意图：核对上下文身份后委托 ExpeditionPlayerData 只读预览；无效上下文只忽略预览，关窗归 _process 统一决策。
+func _on_medical_preview_requested(request: Variant) -> void:
+	if not _medical_open or not is_instance_valid(medical_panel):
+		return
+	if not (request is ExpeditionConsumableContracts.MedicalCraftRequest):
+		if _can_keep_medical_open():
+			var invalid_preview := ExpeditionConsumableContracts.MedicalCraftPreview.new()
+			invalid_preview.error = "制作请求无效。"
+			medical_panel.display_preview(invalid_preview)
+		return
+	if int(request.context_id) != _medical_context_id or _expedition_player_data == null:
+		return
+	if not _can_keep_medical_open():
+		return
+	medical_panel.display_preview(_expedition_player_data.preview_medical_craft(request))
+
+
+# 付费制作意图：检查操作锁、上下文与身份后执行同步原子制作，所有路径释放锁并刷新 UI。
+func _on_medical_craft_requested(request: Variant) -> void:
+	if _medical_operation_pending:
+		return
+	var pre_err := _medical_context_error()
+	if pre_err == "" and not (request is ExpeditionConsumableContracts.MedicalCraftRequest):
+		pre_err = "制作请求无效。"
+	if pre_err == "" and int(request.context_id) != _medical_context_id:
+		pre_err = "当前设施已切换，请重新操作。"
+	if pre_err != "":
+		if _medical_open and is_instance_valid(medical_panel):
+			medical_panel.show_result(ExpeditionConsumableContracts.MedicalOperationResult.new(
+				false, pre_err, "", &"craft", &"", 0, 0, _build_medical_snapshot_for_panel()
+			))
+		return
+	_medical_operation_pending = true
+	var result := _execute_medical_craft_core(request)
+	_medical_operation_pending = false
+	result.snapshot = _build_medical_snapshot_for_panel()
+	if _medical_open and is_instance_valid(medical_panel):
+		medical_panel.show_result(result)
+
+
+# 执行付费制作核心调用并记录真实钱包扣款与产出；快照由外层在释放锁后补齐。
+func _execute_medical_craft_core(request: ExpeditionConsumableContracts.MedicalCraftRequest) -> ExpeditionConsumableContracts.MedicalOperationResult:
+	var soul_before := get_soul_balance()
+	var reason: String = _expedition_player_data.craft_medical_consumable(request)
+	var soul_after := get_soul_balance()
+	var raw_id: Variant = request.content_id
+	var result_id := StringName(raw_id) if (raw_id is String or raw_id is StringName) else &""
+	if not reason.is_empty():
+		if soul_after != soul_before:
+			push_error("[ExpeditionManager] 医疗制作失败后魂余额发生变化（内部一致性异常）。")
+		return ExpeditionConsumableContracts.MedicalOperationResult.new(false, reason, "", &"craft", result_id, 0, 0, null)
+	var qty := int(request.quantity)
+	var spent := maxi(0, soul_before - soul_after)
+	var definition := _consumable_definitions.get(result_id) as ConsumableDefinition
+	var label := definition.get_display_name() if definition != null else String(result_id)
+	return ExpeditionConsumableContracts.MedicalOperationResult.new(
+		true, "", "已制作%s ×%d，消耗 %d 魂。" % [label, qty, spent], &"craft", result_id, qty, spent, null
+	)
+
+
+# 免费领取意图：只信任权威房间免费补给内容，协调入包与已领取标记的一次性提交。
+func _on_medical_claim_requested(expected_revision: Variant) -> void:
+	if _medical_operation_pending:
+		return
+	var pre_err := _medical_context_error()
+	if pre_err != "":
+		if _medical_open and is_instance_valid(medical_panel):
+			medical_panel.show_result(ExpeditionConsumableContracts.MedicalOperationResult.new(
+				false, pre_err, "", &"claim", &"", 0, 0, _build_medical_snapshot_for_panel()
+			))
+		return
+	_medical_operation_pending = true
+	var result := _execute_medical_claim_core(expected_revision)
+	_medical_operation_pending = false
+	result.snapshot = _build_medical_snapshot_for_panel()
+	if _medical_open and is_instance_valid(medical_panel):
+		medical_panel.show_result(result)
+
+
+# 执行免费领取核心：先全量验证容量与版本，再入包并标记房间已领取；失败保留全部原始状态。
+func _execute_medical_claim_core(expected_revision: Variant) -> ExpeditionConsumableContracts.MedicalOperationResult:
+	var room := _medical_room
+	var epd := _expedition_player_data
+	if room == null or epd == null or not is_instance_valid(world_manager):
+		return _medical_claim_failed("当前设施不可用。")
+	if not room.is_medical_state_initialized() or not room.has_medical_facility:
+		return _medical_claim_failed("当前设施不可用。")
+	if room.medical_supply_claimed:
+		return _medical_claim_failed("免费补给已领取。")
+	var supply_id := room.medical_supply_id
+	if supply_id == &"":
+		return _medical_claim_failed("此处没有免费补给。")
+	if not _consumable_definitions.has(supply_id):
+		return _medical_claim_failed("免费补给配置异常，无法领取。")
+	if not (expected_revision is int) or int(expected_revision) != epd.get_consumable_revision():
+		return _medical_claim_failed("当前数据已变化，请重新选择（请求过期）。")
+	var soul_before := get_soul_balance()
+	var hp_before := epd.get_current_hp()
+	var bag_before := epd.get_backpack_consumables_snapshot()
+	var rev_before := epd.get_consumable_revision()
+	var pre_receive: String = epd.validate_medical_supply_receive(supply_id, expected_revision)
+	if pre_receive != "":
+		return _medical_claim_failed(pre_receive)
+	var receive_err: String = epd.receive_medical_supply(supply_id, expected_revision)
+	if receive_err != "":
+		return _medical_claim_failed(receive_err)
+	# receive_medical_supply 不发出任何信号，期间外部无法改动房间状态；若异常拒绝则回滚刚入包道具。
+	if not world_manager.mark_medical_supply_claimed(room, _medical_facility):
+		epd._rollback_medical_receive(bag_before, rev_before)
+		push_error("[ExpeditionManager] 免费补给领取标记提交失败，已回滚入包物品。")
+		return _medical_claim_failed("免费补给领取提交失败，请重试。")
+	if get_soul_balance() != soul_before or not is_equal_approx(epd.get_current_hp(), hp_before):
+		push_error("[ExpeditionManager] 免费领取意外修改了魂余额或生命值。")
+	var definition := _consumable_definitions.get(supply_id) as ConsumableDefinition
+	var label := definition.get_display_name() if definition != null else String(supply_id)
+	return ExpeditionConsumableContracts.MedicalOperationResult.new(
+		true, "", "已领取%s ×1。" % label, &"claim", supply_id, 1, 0, null
+	)
+
+
+# 构造免费领取失败的统一结果包（数量为 0、扣魂为 0，快照由外层补齐）。
+func _medical_claim_failed(reason: String) -> ExpeditionConsumableContracts.MedicalOperationResult:
+	return ExpeditionConsumableContracts.MedicalOperationResult.new(false, reason, "", &"claim", &"", 0, 0, null)
+
+
+# 交易提交前实时上下文检查：必须面板打开、玩家数据有效且位置/阶段允许。
+func _medical_context_error() -> String:
+	if not _medical_open or _expedition_player_data == null or not _deck_initialized:
+		return "当前设施不可用，远征数据未就绪。"
+	if not _can_keep_medical_open() or not is_instance_valid(world_manager) or not world_manager.is_medical_location_valid(_medical_room, _medical_facility):
+		return "当前设施不可用。"
+	return ""
+
+
+# 只读查询开发修改器当前是否可见打开（打开许可由模态状态另行同步）。
+func _is_runtime_tuner_open() -> bool:
+	return OS.is_debug_build() and is_instance_valid(runtime_tuner) and bool(runtime_tuner.get("visible"))
+
+
 # 在探索中打开统一菜单，提供随身快照和只读实战牌组。
 func _open_player_menu() -> void:
-	if _player_menu_open or _map_open or not _can_begin_terminal_operation() or GameManager.is_scene_transition_pending():
+	if _player_menu_open or _map_open or _medical_open or not _can_begin_terminal_operation() or GameManager.is_scene_transition_pending():
 		return
 	var cargo := _expedition_player_data.get_loot_cargo()
 	if not is_instance_valid(player_menu) or not player_menu.validate_configuration() or cargo == null:
@@ -570,8 +915,10 @@ func _open_player_menu() -> void:
 	if not world_manager.begin_exploration_modal():
 		return
 	_player_menu_open = true
+	_refresh_page_dimmer()
 	player_menu.open_expedition_menu(
-		get_player_deck(), _cargo_display(cargo.get_carried_snapshot(), true), get_expedition_consumable_snapshot()
+		get_player_deck(), _cargo_display(cargo.get_carried_snapshot(), true), get_expedition_consumable_snapshot(),
+		_expedition_player_data.build_extraction_progress()
 	)
 
 # 模态期间允许维持窗口，但任何世界、战斗或场景冲突都会使其失效。
@@ -591,14 +938,112 @@ func _close_player_menu(manual: bool = true) -> void:
 		return
 	var restore_controls := manual and _can_keep_exploration_modal()
 	_player_menu_open = false
+	_refresh_page_dimmer()
 	if is_instance_valid(player_menu):
 		player_menu.close_menu()
 	if is_instance_valid(world_manager):
 		world_manager.end_exploration_modal(restore_controls)
 
+# 仅在首次开箱判定掉落，独立随机流不影响地图和其他设施。
+func _initialize_chest(chest: RoomData.Chest, cargo: LootCargo) -> bool:
+	if chest.cargo_id != 0:
+		return chest.cargo_id == cargo.get_instance_id()
+	if chest_loot_pool.is_empty() or chest_second_percent < 0 or chest_second_percent > 100 or chest_supply_percent < 0 or chest_supply_percent > 100:
+		return false
+	if chest_supply_percent > 0 and not _consumable_definitions.has(RoomData.FREE_SUPPLY_SMALL_ID):
+		return false
+	var seen := {}
+	for id in chest_loot_pool:
+		if seen.has(id) or not _loot_definitions.has(id):
+			return false
+		seen[id] = true
+	var items: Array[StringName] = []
+	var count := 2 if _chest_rng.randi_range(0, 99) < chest_second_percent else 1
+	for index in count:
+		items.append(chest_loot_pool[_chest_rng.randi_range(0, chest_loot_pool.size() - 1)])
+	var supply := _chest_rng.randi_range(0, 99) < chest_supply_percent
+	return cargo.initialize_chest(chest, items, supply) == LootCargo.Result.OK
+
+
+# F 请求经同一目标复核后锁定探索，首开失败立即恢复控制。
+func _on_chest_requested(body: StaticBody3D, chest: RoomData.Chest) -> void:
+	if chest == null or not _can_begin_terminal_operation() or GameManager.is_scene_transition_pending():
+		return
+	if not is_instance_valid(body) or world_manager.get_active_interaction_target() != body or not world_manager.is_chest_location_valid(body, chest):
+		return
+	var cargo := _expedition_player_data.get_loot_cargo()
+	if cargo == null or not is_instance_valid(conversion_storage_panel) or not world_manager.begin_exploration_modal():
+		return
+	if not _initialize_chest(chest, cargo):
+		world_manager.end_exploration_modal(true)
+		push_error("[ExpeditionManager] 普通物资箱初始化失败，请检查掉落目录和概率配置。")
+		return
+	_chest = chest
+	_chest_body = body
+	_storage_panel_open = true
+	_refresh_page_dimmer()
+	_refresh_chest_panel(true)
+
+
+# 箱内实例按插入顺序显示，血针始终排在最后。每次刷新废弃旧按钮。
+func _refresh_chest_panel(opening: bool, message: String = "") -> void:
+	var cargo := _expedition_player_data.get_loot_cargo()
+	var carried := _cargo_display(cargo.get_carried_snapshot(), false)
+	var view := Contracts.ChestView.new()
+	for id in _chest.instances:
+		view.items.append(_make_loot_view(_chest.instances[id], 1, id))
+	if _chest.supply_pending:
+		view.supply_name = _consumable_definitions[RoomData.FREE_SUPPLY_SMALL_ID].get_display_name()
+	_chest_version += 1
+	view.version = _chest_version
+	_chest_supply_revision = _expedition_player_data.get_consumable_revision()
+	if opening:
+		conversion_storage_panel.open_panel(carried, view)
+	else:
+		conversion_storage_panel.refresh(carried, view, message)
+
+
+# 每件独立提交，超重跳过继续处理后续轻物；血针只在入包成功后移除。
+func _on_chest_transfer_requested(action: int, instance_id: int, version: int) -> void:
+	if _chest == null or version != _chest_version or not _can_keep_storage_panel_open():
+		return
+	var cargo := _expedition_player_data.get_loot_cargo()
+	var messages := PackedStringArray()
+	var all_items := action == Contracts.ChestAction.TAKE_ALL
+	if action == Contracts.ChestAction.STORE:
+		if cargo.store_in_chest(_chest, instance_id) == LootCargo.Result.OK:
+			_cargo_version += 1
+			messages.append("已暂存，撤离时不会带回。")
+		else:
+			messages.append("该物品已不在随身容器中。")
+	elif all_items or action == Contracts.ChestAction.TAKE:
+		var ids: Array = _chest.instances.keys() if all_items else [instance_id]
+		var skipped := 0
+		for id in ids:
+			match cargo.take_from_chest(_chest, id):
+				LootCargo.Result.OK:
+					_cargo_version += 1
+				LootCargo.Result.CAPACITY_EXCEEDED:
+					skipped += 1
+				_:
+					messages.append("物品不可用，请重新选择。")
+		if skipped > 0:
+			messages.append("随身承重不足，%d 件留在箱内。" % skipped)
+	elif action != Contracts.ChestAction.CLAIM:
+		return
+	if (all_items or action == Contracts.ChestAction.CLAIM) and _chest.supply_pending:
+		var reason := _expedition_player_data.receive_medical_supply(RoomData.FREE_SUPPLY_SMALL_ID, _chest_supply_revision)
+		if reason.is_empty():
+			_chest.supply_pending = false
+			messages.append("血针已放入背包。")
+		else:
+			messages.append(reason + " 血针留在箱内。")
+	_refresh_chest_panel(false, " ".join(messages))
+
+
 # 仅由已选中的 F 目标打开，协调器提供两边的库存快照。
 func _on_conversion_storage_requested(facility: ConversionStorage) -> void:
-	if not _can_begin_terminal_operation() or GameManager.is_scene_transition_pending():
+	if _medical_open or not _can_begin_terminal_operation() or GameManager.is_scene_transition_pending():
 		return
 	if world_manager.get_active_interaction_target() != facility or not world_manager.is_conversion_storage_in_range(facility):
 		return
@@ -610,6 +1055,7 @@ func _on_conversion_storage_requested(facility: ConversionStorage) -> void:
 		return
 	_storage_facility = facility
 	_storage_panel_open = true
+	_refresh_page_dimmer()
 	conversion_storage_panel.open_panel(
 		_cargo_display(cargo.get_carried_snapshot(), false), _cargo_display(cargo.get_storage_snapshot(), false)
 	)
@@ -619,7 +1065,9 @@ func _on_conversion_storage_requested(facility: ConversionStorage) -> void:
 func _can_keep_storage_panel_open() -> bool:
 	return (
 		_storage_panel_open and is_instance_valid(conversion_storage_panel)
-		and _can_keep_exploration_modal() and world_manager.is_conversion_storage_in_range(_storage_facility)
+		and _can_keep_exploration_modal()
+		and (world_manager.is_chest_location_valid(_chest_body, _chest) if _chest != null
+			else world_manager.is_conversion_storage_in_range(_storage_facility))
 	)
 
 
@@ -629,7 +1077,10 @@ func _close_storage_panel(restore_requested: bool = true) -> void:
 		return
 	var restore_controls := restore_requested and _can_keep_exploration_modal()
 	_storage_panel_open = false
+	_refresh_page_dimmer()
 	_storage_facility = null
+	_chest = null
+	_chest_body = null
 	if is_instance_valid(conversion_storage_panel):
 		conversion_storage_panel.close_panel()
 	if is_instance_valid(world_manager):
@@ -638,7 +1089,7 @@ func _close_storage_panel(restore_requested: bool = true) -> void:
 
 # 处理单件放下意图，身份由远征容器再次校验。
 func _on_deposit_instance_requested(instance_id: int) -> void:
-	if not _can_keep_storage_panel_open():
+	if _chest != null or not _can_keep_storage_panel_open():
 		return
 	var cargo := _expedition_player_data.get_loot_cargo()
 	var result := cargo.try_deposit_instance(instance_id)
@@ -650,7 +1101,7 @@ func _on_deposit_instance_requested(instance_id: int) -> void:
 
 # 整批移动；空间不足时按原快照计算缺少的承重。
 func _on_deposit_all_requested() -> void:
-	if not _can_keep_storage_panel_open():
+	if _chest != null or not _can_keep_storage_panel_open():
 		return
 	var cargo := _expedition_player_data.get_loot_cargo()
 	var result := cargo.try_deposit_all()
@@ -724,6 +1175,9 @@ func _make_loot_view(
 func _refresh_interaction_prompt() -> void:
 	if not is_instance_valid(interaction_prompt):
 		return
+	if _medical_open:
+		interaction_prompt.hide_prompt()
+		return
 	var target := world_manager.get_active_interaction_target() if is_instance_valid(world_manager) else null
 	if target is LootPickup:
 		_refresh_loot_preview(target)
@@ -735,9 +1189,17 @@ func _refresh_interaction_prompt() -> void:
 		interaction_prompt.show_action("开门")
 	elif target is ConversionStorage:
 		interaction_prompt.show_action("打开转化储物箱")
+	elif target is StaticBody3D:
+		interaction_prompt.show_action("打开物资箱")
 	elif target == world_manager.get_current_extraction_facility():
+		if not _expedition_player_data.is_extraction_unlocked():
+			var progress := _expedition_player_data.build_extraction_progress()
+			interaction_prompt.show_action("升降梯尚未启动  ·  累计获得魂 %d / %d" % [progress.earned, progress.required])
+			return
 		var status: String = target.get_status()
 		interaction_prompt.show_action("撤离" if status.is_empty() else "撤离  ·  " + status)
+	elif is_instance_valid(world_manager) and target != null and target == world_manager.get_medical_facility_for_room(world_manager.get_player_room()):
+		interaction_prompt.show_action("使用临时医疗设施")
 	else:
 		interaction_prompt.show_action("使用卡牌工作台")
 
@@ -771,6 +1233,7 @@ func _refresh_loot_preview(pickup: LootPickup) -> void:
 func _exit_tree() -> void:
 	if is_instance_valid(interaction_prompt):
 		interaction_prompt.hide_prompt()
+	_close_medical_panel(false)
 	close_workbench(false)
 	_close_expedition_map(false)
 	_close_player_menu(false)
@@ -794,7 +1257,7 @@ func initialize_player_data(
 	source: WeaponInstance, carried_limit_grams: int, storage_limit_grams: int,
 	loot_definitions: Dictionary, material_definitions: Dictionary, initial_soul: int = 0,
 	consumable_definitions: Dictionary = {}, initial_backpack_consumables: Variant = null,
-	initial_quick_slots: Variant = null
+	initial_quick_slots: Variant = null, medical_recipes: Variant = null
 ) -> bool:
 	if source == null or carried_limit_grams <= 0 or storage_limit_grams <= 0:
 		push_error("[ExpeditionManager] 玩家数据初始化失败：来源武器或承重上限无效。")
@@ -815,7 +1278,7 @@ func initialize_player_data(
 	if not data.initialize_from_weapon(
 		source, initial_soul, Callable(AllCardData, "get_card_pool"),
 		player_max_hp, player_current_hp, normalized_loot, carried_limit_grams, storage_limit_grams,
-		normalized_consumables, initial_backpack_consumables, initial_quick_slots
+		normalized_consumables, initial_backpack_consumables, initial_quick_slots, medical_recipes, extraction_soul_requirement
 	):
 		push_error("[ExpeditionManager] 玩家数据初始化失败。")
 		return false
@@ -1015,6 +1478,7 @@ func clear_player_data() -> void:
 			battle_manager.set_debug_modifiers(_debug_flags)
 	if is_instance_valid(world_manager):
 		world_manager.update_interaction_targets(false)
+	_close_medical_panel(false)
 	close_workbench(false)
 	_close_storage_panel(false)
 	_clear_encounter_state()
@@ -1065,6 +1529,9 @@ func _refresh_debug_panel(message: String = "") -> void:
 		return
 	var editable := _can_debug_values()
 	runtime_tuner.refresh_player_debug({
+		"movement": world_manager.get_debug_movement_speeds() if is_instance_valid(world_manager) else {},
+		"exploration_stamina": world_manager.get_debug_stamina() if is_instance_valid(world_manager) else {},
+		"stamina_bar": stamina_bar.get_style() if is_instance_valid(stamina_bar) else {},
 		"enabled": _can_debug_player(), "editable": editable, "flags": _debug_flags.duplicate(),
 		"delay": battle_manager.action_transition_delay if is_instance_valid(battle_manager) else 0.5,
 		"hp": _expedition_player_data.get_current_hp() if editable else 0.0,
@@ -1240,9 +1707,11 @@ func try_spend_soul(amount: int) -> bool:
 	return wallet.try_spend_soul(amount) if wallet != null else false
 
 
-# 向上转发已提交的余额变化。
+# 向上转发已提交的余额变化；空闲医疗面板同步刷新魂与可制数（交易锁持有期间由结果刷新接管）。
 func _on_soul_balance_changed(current_balance: int) -> void:
 	soul_balance_changed.emit(current_balance)
+	if _medical_open and not _medical_operation_pending:
+		_refresh_medical_panel()
 
 
 # 暴露远征副本的完整武器，绝不返回 Base 来源武器。
@@ -1304,8 +1773,20 @@ func _create_player_data() -> EntityData:
 
 # 校验依赖并接收 World 的遭遇请求。
 func _ready() -> void:
+	_refresh_page_dimmer()
 	if OS.is_debug_build() and is_instance_valid(runtime_tuner):
 		runtime_tuner.debug_refresh_requested.connect(_refresh_debug_panel)
+		runtime_tuner.movement_speed_requested.connect(_on_movement_speed_requested)
+		runtime_tuner.stamina_settings_requested.connect(_on_stamina_settings_requested)
+		runtime_tuner.stamina_restore_requested.connect(_on_stamina_restore_requested)
+		runtime_tuner.stamina_style_requested.connect(_on_stamina_style_requested)
+		var speeds: Dictionary = runtime_tuner.load_movement_settings()
+		if not speeds.is_empty() and not world_manager.set_debug_movement_speeds(speeds.walk, speeds.sprint):
+			push_warning("[ExpeditionManager] 移动设置超出范围或玩家不可用，保留原值")
+		if speeds.has("stamina") and not world_manager.set_debug_stamina(speeds.stamina, true):
+			push_warning("[ExpeditionManager] 探索体力预设无效，保留默认值")
+		if speeds.has("stamina_bar") and is_instance_valid(stamina_bar) and not stamina_bar.apply_style(speeds.stamina_bar):
+			push_warning("[ExpeditionManager] 体力条样式无效，保留默认值")
 		runtime_tuner.debug_value_requested.connect(_on_debug_value_requested)
 		runtime_tuner.debug_toggle_requested.connect(_on_debug_toggle_requested)
 		if not runtime_tuner.combat_layout_refresh_requested.is_connected(_refresh_combat_layout):
@@ -1320,6 +1801,13 @@ func _ready() -> void:
 		card_workbench.close_requested.connect(close_workbench)
 	else:
 		push_error("[ExpeditionManager] 工作台不可用：缺少 CardWorkbench 场景引用。")
+	if is_instance_valid(medical_panel):
+		medical_panel.close_requested.connect(_on_medical_close_requested)
+		medical_panel.preview_requested.connect(_on_medical_preview_requested)
+		medical_panel.craft_requested.connect(_on_medical_craft_requested)
+		medical_panel.claim_requested.connect(_on_medical_claim_requested)
+	else:
+		push_error("[ExpeditionManager] 医疗面板不可用：缺少 ExpeditionMedicalPanel 场景引用。")
 	assert(world_manager != null, "ExpeditionManager: 缺少必需的 world_manager 引用。")
 	assert(battle_manager != null, "ExpeditionManager: 缺少必需的 battle_manager 引用。")
 	assert(result_ui != null, "ExpeditionManager: 缺少必需的 result_ui 引用。")
@@ -1340,6 +1828,7 @@ func _ready() -> void:
 		conversion_storage_panel.close_requested.connect(_close_storage_panel)
 		conversion_storage_panel.deposit_instance_requested.connect(_on_deposit_instance_requested)
 		conversion_storage_panel.deposit_all_requested.connect(_on_deposit_all_requested)
+		conversion_storage_panel.chest_transfer_requested.connect(_on_chest_transfer_requested)
 	else:
 		push_error("[ExpeditionManager] 转化储物箱不可用：缺少 ConversionStoragePanel 引用。")
 	if not world_manager.encounter_requested.is_connected(_on_world_encounter_requested):
@@ -1348,10 +1837,17 @@ func _ready() -> void:
 		world_manager.encounter_preparation_failed.connect(_on_encounter_preparation_failed)
 	if not world_manager.world_state_changed.is_connected(_on_world_state_changed):
 		world_manager.world_state_changed.connect(_on_world_state_changed)
+	if is_instance_valid(stamina_bar):
+		world_manager.exploration_stamina_changed.connect(stamina_bar.refresh)
+		stamina_bar.refresh(world_manager.get_stamina_snapshot())
+	else:
+		push_error("[ExpeditionManager] 缺少探索体力条，体力计算仍生效。")
 	world_manager.extraction_requested.connect(request_extraction)
 	world_manager.workbench_requested.connect(_on_workbench_requested)
+	world_manager.medical_requested.connect(_on_medical_requested)
 	world_manager.loot_pickup_requested.connect(_on_loot_pickup_requested)
 	world_manager.conversion_storage_requested.connect(_on_conversion_storage_requested)
+	world_manager.chest_requested.connect(_on_chest_requested)
 	if not battle_manager.battle_ended.is_connected(_on_battle_ended):
 		battle_manager.battle_ended.connect(_on_battle_ended)
 	battle_manager.player_card_committed.connect(world_manager.interrupt_attack_recovery)
@@ -1376,7 +1872,7 @@ func _can_accept_encounter_now() -> bool:
 		and _deck_initialized and _expedition_player_data != null
 		and _terminal_state == TerminalState.ACTIVE
 		and not _result_pending and not _is_starting_battle and not _encounter_accepted
-		and not _map_open and not _player_menu_open and not _workbench_open and not _storage_panel_open
+		and not _map_open and not _player_menu_open and not _workbench_open and not _storage_panel_open and not _medical_open
 		and not GameManager.is_scene_transition_pending()
 		and is_instance_valid(battle_manager)
 		and not battle_manager.is_battle_active and not battle_manager.is_starting_battle()
@@ -1487,6 +1983,7 @@ func _on_world_state_changed(_previous_state: int, current_state: int) -> void:
 		_clear_encounter_state()
 	if current_state != WorldManager.WorldState.EXPLORE:
 		close_workbench(false)
+		_close_medical_panel(false)
 		_close_expedition_map(false)
 		_close_player_menu(false)
 		_close_storage_panel(false)
@@ -1520,6 +2017,7 @@ func _on_battle_ended(event: BattleEndedEvent) -> void:
 	_encounter_accepted = false
 	world_manager.update_interaction_targets(false)
 	close_workbench(false)
+	_close_medical_panel(false)
 	_close_expedition_map(false)
 	_close_player_menu(false)
 	_close_storage_panel(false)
@@ -1529,6 +2027,7 @@ func _on_battle_ended(event: BattleEndedEvent) -> void:
 		if event.is_player_victory:
 			_clear_encounter_state()
 			return
+	var progress := {}
 	if not event.is_player_victory:
 		_clear_encounter_state()
 		_terminal_state = TerminalState.DEAD
@@ -1536,9 +2035,13 @@ func _on_battle_ended(event: BattleEndedEvent) -> void:
 		_next_terminal_operation_id += 1
 		_death_operation_id = _next_terminal_operation_id
 	else:
-		settle_active_encounter_reward()
+		var was_unlocked := _expedition_player_data.is_extraction_unlocked()
+		var granted := settle_active_encounter_reward()
+		progress = _expedition_player_data.build_extraction_progress()
+		progress.reward = _encounter_soul_reward if granted else 0
+		progress.just_unlocked = not was_unlocked and progress.unlocked
 	_result_pending = true
-	result_ui.show_result(event.is_player_victory)
+	result_ui.show_result(event.is_player_victory, progress)
 
 
 # 仅在本场权威胜利后结算，先锁定领取状态以防信号重入。
@@ -1555,7 +2058,7 @@ func settle_active_encounter_reward() -> bool:
 	_encounter_reward_claimed = true
 	if _encounter_soul_reward == 0:
 		return true
-	if not add_soul(_encounter_soul_reward):
+	if not _expedition_player_data.grant_encounter_soul(_encounter_soul_reward):
 		_encounter_reward_claimed = false
 		push_error("[ExpeditionManager] 遭遇奖励入账失败：钱包拒绝收入；奖励未发放。")
 		return false
@@ -1621,6 +2124,7 @@ func _on_action_presentation_cancelled(_execution_id: int) -> void:
 func _on_battle_started() -> void:
 	world_manager.update_interaction_targets(false)
 	close_workbench(false)
+	_close_medical_panel(false)
 	_clear_encounter_state()
 	_close_expedition_map(false)
 	_close_player_menu(false)
@@ -1662,3 +2166,33 @@ func _reject_encounter(request: MapContracts.EncounterRequest, reason: String, i
 	# 仅在确实关闭过模态的防御场景恢复探索，不覆盖仍打开菜单的控制锁。
 	if interrupted_viewer and _terminal_state == TerminalState.ACTIVE and not _result_pending and not battle_manager.is_battle_active and world_manager.current_state == WorldManager.WorldState.EXPLORE:
 		world_manager.enter_explore_mode()
+
+
+# 存储、地图和结算已有各自背景，避免重复压暗；玩家菜单、工作台与医疗面板共用半透明遮罩。
+func _refresh_page_dimmer() -> void:
+	if is_instance_valid(page_dimmer):
+		page_dimmer.visible = _player_menu_open or _workbench_open or _medical_open
+
+
+# 探索期才接受面板提交，成功或失败均回读实际速度。
+func _on_movement_speed_requested(walk: float, sprint: float) -> void:
+	var ok := _can_debug_values() and world_manager.set_debug_movement_speeds(walk, sprint)
+	_refresh_debug_panel("" if ok else "当前无法应用移动参数")
+
+
+# 只允许空闲探索中的修改器提交整组体力参数。
+func _on_stamina_settings_requested(settings: Dictionary) -> void:
+	var ok := _can_debug_values() and world_manager.set_debug_stamina(settings)
+	_refresh_debug_panel("" if ok else "当前无法应用体力参数")
+
+
+# 空闲探索中允许预览体力条样式，只回传已应用的值。
+func _on_stamina_style_requested(settings: Dictionary) -> void:
+	var ok: bool = _can_debug_values() and is_instance_valid(stamina_bar) and stamina_bar.apply_style(settings)
+	_refresh_debug_panel("" if ok else "当前无法应用体力条样式")
+
+
+# 回满只影响本次探索体力，不改变战斗资源或预设。
+func _on_stamina_restore_requested() -> void:
+	var ok := _can_debug_values() and world_manager.restore_debug_stamina()
+	_refresh_debug_panel("已恢复全部探索体力" if ok else "当前无法恢复探索体力")

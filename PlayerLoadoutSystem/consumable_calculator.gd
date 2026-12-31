@@ -265,6 +265,31 @@ func apply_consume_slot(slots: Array[StringName], slot_index: Variant) -> String
 	slots[index] = &""
 	return ""
 
+# 向背包未装备池原子新增指定数量消耗品：全量预检通过后才写入，不动快捷槽。
+func apply_add_carried(backpack: Dictionary, slots: Array, content_id: Variant, quantity: Variant) -> String:
+	if not (content_id is String or content_id is StringName):
+		return "消耗品 ID 无效。"
+	var id := StringName(content_id)
+	if id == &"" or not _consumables.has(id) or _consumables[id] == null:
+		return "未知消耗品 ID。"
+	if not (quantity is int) or int(quantity) < 1 or int(quantity) > Profile.MAX_COUNT:
+		return "添加数量必须是有效正整数。"
+	if not validate_carried_containers(backpack, slots):
+		return "随身消耗品容器数据无效。"
+	var carried := _count_carried(backpack, slots)
+	var remaining := Profile.CONSUMABLE_CAPACITY - carried
+	if remaining <= 0:
+		return "随身消耗品已满（%d/%d）。" % [carried, Profile.CONSUMABLE_CAPACITY]
+	var qty := int(quantity)
+	if qty > remaining:
+		return "随身消耗品容量不足（剩余 %d 件，请求添加 %d 件）。" % [remaining, qty]
+	var next_count := _checked_add(int(backpack.get(id, 0)), qty)
+	if next_count < 1:
+		return "该消耗品堆叠数量超出安全上限。"
+	backpack[id] = next_count
+	return ""
+
+
 # 构建只含背包未装备池与四槽的独立快照（不携带仓库物品）。
 func build_carried_snapshot(backpack: Dictionary[StringName, int], slots: Array[StringName], revision: int) -> Contracts.ConsumableSnapshot:
 	var snapshot := Contracts.ConsumableSnapshot.new()

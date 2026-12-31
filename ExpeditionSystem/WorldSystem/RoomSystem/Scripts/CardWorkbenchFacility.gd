@@ -1,4 +1,4 @@
-## 提供工作台设施的指定玩家范围检测与交互意图。
+## 提供中央设施的指定玩家范围检测与交互意图（复用于卡牌工作台与临时医疗设施）。
 ## 不监听输入、不决定房间归属，也不持有界面或业务数据。
 extends Node3D
 
@@ -14,7 +14,7 @@ var _interaction_enabled := false
 # 独立实例只验证自身配置，默认不授予交互资格。
 func _ready() -> void:
 	if not validate_configuration():
-		push_error("[CardWorkbenchFacility] 初始化失败：缺少有效的球形交互区域。")
+		push_error("[CardWorkbenchFacility] 设施初始化失败：缺少有效的球形交互区域。")
 		_interaction_enabled = false
 
 
@@ -31,7 +31,7 @@ func configure_interaction(player: CharacterBody3D, enabled: bool) -> bool:
 	_player_ref = null
 	_interaction_enabled = false
 	if not validate_configuration() or (enabled and not is_instance_valid(player)):
-		push_error("[CardWorkbenchFacility] 交互配置失败：检测区域或必需玩家无效；保持禁用。")
+		push_error("[CardWorkbenchFacility] 设施交互配置失败：检测区域或必需玩家无效；保持禁用。")
 		return false
 	_player_ref = weakref(player) if is_instance_valid(player) else null
 	_interaction_enabled = enabled

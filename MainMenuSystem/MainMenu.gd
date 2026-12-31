@@ -2,9 +2,13 @@
 ## 只负责入口切换，不持有基地、远征或存档状态。
 extends Control
 
+const InkStyle = preload("res://UI/InkTextStyle.gd")
+
 
 # 默认聚焦开始按钮，支持键盘操作。
 func _ready() -> void:
+	InkStyle.apply_button($CenterContainer/Buttons/StartButton, &"action")
+	InkStyle.apply_button($CenterContainer/Buttons/QuitButton, &"action")
 	$CenterContainer/Buttons/StartButton.grab_focus()
 
 

@@ -70,12 +70,9 @@ func _refresh_visual(animate: bool) -> void:
 	if _selection == null:
 		return
 	_selection.visible = _selected
-	var text_color := Color("191917") if _selected else Color.WHITE
-	_index_label.add_theme_color_override("font_color", Color("2b2b28") if _selected else Color(0.84, 0.83, 0.8, 1))
-	_name_label.add_theme_color_override("font_color", text_color if (_has_item or _selected) else Color(0.82, 0.81, 0.78))
-	_detail_label.add_theme_color_override("font_color", Color("262624") if _selected else Color(0.84, 0.83, 0.8, 1))
-	for label: Label in [_index_label, _name_label, _detail_label]:
-		label.add_theme_constant_override("outline_size", 0 if _selected else 5)
+	InkTextStyle.set_inverse_text(_index_label, _selected, Color(0.84, 0.83, 0.8))
+	InkTextStyle.set_inverse_text(_name_label, _selected, Color.WHITE if _has_item else Color(0.82, 0.81, 0.78))
+	InkTextStyle.set_inverse_text(_detail_label, _selected, Color(0.84, 0.83, 0.8))
 	_selection.scale.x = 1.0
 	var target_alpha := 0.0
 	if not _selected:

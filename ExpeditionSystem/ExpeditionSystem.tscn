@@ -1,6 +1,7 @@
 [gd_scene format=3 uid="uid://cgstkmha5whja"]
 
 [ext_resource type="PackedScene" path="res://UI/InteractionPrompt.tscn" id="u02_prompt"]
+[ext_resource type="PackedScene" path="res://ExpeditionSystem/UISystem/ExplorationStaminaBar.tscn" id="e01_bar"]
 [ext_resource type="Script" uid="uid://ccb783k5mdxpc" path="res://ExpeditionSystem/Scripts/ExpeditionManager.gd" id="1_2pn7p"]
 [ext_resource type="Script" path="res://ExpeditionSystem/Scripts/expedition_system.gd" id="1_entry"]
 [ext_resource type="PackedScene" uid="uid://dn2c6ojwph1kq" path="res://ExpeditionSystem/WorldSystem/RoomSystem/BattleRoom.tscn" id="1_5x4cq"]
@@ -17,23 +18,32 @@
 [ext_resource type="PackedScene" path="res://ExpeditionSystem/UISystem/ExpeditionMap.tscn" id="7_map"]
 [ext_resource type="PackedScene" path="res://ExpeditionSystem/UISystem/CardWorkbench.tscn" id="8_workbench"]
 [ext_resource type="PackedScene" path="res://ExpeditionSystem/UISystem/ConversionStoragePanel.tscn" id="10_storage_panel"]
+[ext_resource type="PackedScene" path="res://ExpeditionSystem/UISystem/ExpeditionMedicalPanel.tscn" id="11_medical_panel"]
 [ext_resource type="Environment" path="res://Arts/Theme/ExpeditionEnvironment.tres" id="11_exp_env"]
 [ext_resource type="PackedScene" path="res://addons/runtime_tuner/RuntimeTuner.tscn" id="tuner"]
+[ext_resource type="Script" path="res://Scripts/WorldVisual.gd" id="world_visual"]
 
 [node name="Expedition‌System" type="Node" unique_id=692706964]
 script = ExtResource("1_entry")
 
-[node name="ExpeditionManager" type="Node" parent="." unique_id=1711523906 node_paths=PackedStringArray("world_manager", "battle_manager", "result_ui", "interaction_prompt", "player_menu", "conversion_storage_panel", "expedition_map", "card_workbench", "runtime_tuner")]
+[node name="ExpeditionManager" type="Node" parent="." unique_id=1711523906 node_paths=PackedStringArray("world_manager", "battle_manager", "result_ui", "interaction_prompt", "page_dimmer", "player_menu", "conversion_storage_panel", "expedition_map", "card_workbench", "runtime_tuner", "medical_panel", "stamina_bar")]
 script = ExtResource("1_2pn7p")
 world_manager = NodePath("../WorldSystem")
 battle_manager = NodePath("../BattleSystem")
 result_ui = NodePath("../UISystem")
 interaction_prompt = NodePath("../UISystem/InteractionPrompt")
+page_dimmer = NodePath("../UISystem/PageDimmer")
 player_menu = NodePath("../UISystem/PlayerMenu")
 conversion_storage_panel = NodePath("../UISystem/ConversionStoragePanel")
 expedition_map = NodePath("../UISystem/ExpeditionMap")
 card_workbench = NodePath("../UISystem/CardWorkbench")
 runtime_tuner = NodePath("../RuntimeTuner")
+medical_panel = NodePath("../UISystem/ExpeditionMedicalPanel")
+stamina_bar = NodePath("../UISystem/ExplorationStaminaBar")
+extraction_soul_requirement = 10
+chest_second_percent = 20
+chest_supply_percent = 5
+chest_loot_pool = Array[StringName]([&"core:loot/wooden_bowl", &"core:loot/wooden_goblet", &"core:loot/wooden_statue", &"core:loot/rusty_lock", &"core:loot/broken_chain", &"core:loot/iron_candlestick", &"core:loot/damaged_gear", &"core:loot/broken_steel_sword", &"core:loot/steel_bracer", &"core:loot/old_leather_boots", &"core:loot/leather_waterskin", &"core:loot/damaged_leather_armor", &"core:loot/linen_roll", &"core:loot/torn_banner", &"core:loot/old_cloak", &"core:loot/iron_bound_shield", &"core:loot/discarded_hammer", &"core:loot/damaged_knight_helmet", &"core:loot/leather_belt", &"core:loot/damaged_travel_backpack"])
 enable_test_loot_layout = true
 player_attributes_configured = true
 player_entity_id = "player"
@@ -91,6 +101,8 @@ restart_button = NodePath("GameOverPanel/CenterContainer/PanelContainer/VBoxCont
 extraction_retry_panel = NodePath("ExtractionRetryPanel")
 extraction_retry_button = NodePath("ExtractionRetryPanel/Center/Panel/Content/RetryButton")
 
+[node name="ExplorationStaminaBar" parent="UISystem" instance=ExtResource("e01_bar")]
+
 [node name="InteractionPrompt" parent="UISystem" instance=ExtResource("u02_prompt")]
 
 [node name="VictoryPanel" type="ColorRect" parent="UISystem" unique_id=262216113]
@@ -120,8 +132,16 @@ alignment = 1
 
 [node name="Title" type="Label" parent="UISystem/VictoryPanel/CenterContainer/PanelContainer/VBoxContainer" unique_id=245957205]
 layout_mode = 2
+theme_type_variation = &"InkHeavyMedium"
 theme_override_font_sizes/font_size = 32
 text = "战斗胜利"
+horizontal_alignment = 1
+
+[node name="VictoryProgress" type="Label" parent="UISystem/VictoryPanel/CenterContainer/PanelContainer/VBoxContainer"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_type_variation = &"InkBoldMedium"
 horizontal_alignment = 1
 
 [node name="ConfirmButton" type="Button" parent="UISystem/VictoryPanel/CenterContainer/PanelContainer/VBoxContainer" unique_id=480600559]
@@ -155,6 +175,7 @@ alignment = 1
 
 [node name="Title" type="Label" parent="UISystem/GameOverPanel/CenterContainer/PanelContainer/VBoxContainer" unique_id=405420748]
 layout_mode = 2
+theme_type_variation = &"InkHeavyMedium"
 theme_override_font_sizes/font_size = 32
 text = "远征失败"
 horizontal_alignment = 1
@@ -167,12 +188,20 @@ text = "返回基地"
 visible = false
 custom_minimum_size = Vector2(280, 0)
 layout_mode = 2
-theme_override_colors/font_outline_color = Color(0.04, 0.035, 0.03, 0.8)
-theme_override_constants/outline_size = 5
+theme_type_variation = &"InkBoldBody"
 theme_override_font_sizes/font_size = 18
-theme_override_colors/font_color = Color(1, 0.92, 0.85, 1)
 autowrap_mode = 3
 text = ""
+
+[node name="PageDimmer" type="ColorRect" parent="UISystem"]
+visible = false
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0, 0, 0, 0.5)
 
 [node name="PlayerMenu" parent="UISystem" instance=ExtResource("6_player_menu")]
 
@@ -181,6 +210,8 @@ text = ""
 [node name="ExpeditionMap" parent="UISystem" instance=ExtResource("7_map")]
 
 [node name="CardWorkbench" parent="UISystem" instance=ExtResource("8_workbench")]
+
+[node name="ExpeditionMedicalPanel" parent="UISystem" instance=ExtResource("11_medical_panel")]
 
 [node name="ExtractionRetryPanel" type="ColorRect" parent="UISystem"]
 visible = false
@@ -209,12 +240,14 @@ theme_override_constants/separation = 14
 
 [node name="Title" type="Label" parent="UISystem/ExtractionRetryPanel/Center/Panel/Content"]
 layout_mode = 2
+theme_type_variation = &"InkHeavySmall"
 theme_override_font_sizes/font_size = 24
 text = "战利品已入库"
 horizontal_alignment = 1
 
 [node name="Message" type="Label" parent="UISystem/ExtractionRetryPanel/Center/Panel/Content"]
 layout_mode = 2
+theme_type_variation = &"InkBoldBody"
 text = "暂时无法切换场景，请重试返回基地。"
 horizontal_alignment = 1
 
@@ -226,9 +259,14 @@ text = "重试返回基地"
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]
 environment = ExtResource("11_exp_env")
 
-[node name="RuntimeTuner" parent="." node_paths=PackedStringArray("world_root", "world_environment") instance=ExtResource("tuner")]
-world_root = NodePath("../WorldSystem")
+[node name="WorldVisual" type="Node" parent="." node_paths=PackedStringArray("world_root", "world_environment")]
+script = ExtResource("world_visual")
+world_root = NodePath("..")
 world_environment = NodePath("../WorldEnvironment")
+visual_profile = 0
+
+[node name="RuntimeTuner" parent="." node_paths=PackedStringArray("world_visual") instance=ExtResource("tuner")]
+world_visual = NodePath("../WorldVisual")
 
 [editable path="WorldSystem/PlayerVisualRoot/PlayerVisual"]
 [editable path="BattleSystem"]
