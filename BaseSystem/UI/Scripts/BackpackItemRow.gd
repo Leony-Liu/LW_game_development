@@ -1,8 +1,9 @@
-## 随身物品行负责文字对齐与白墨反馈。
+## 随身物品行负责文字对齐与枯笔暗金选中/悬停反馈。
 ## 选中状态由 ButtonGroup 维护，悬停和焦点只改变笔触。
 extends Button
 
 const Contracts = preload("res://ExpeditionSystem/Scripts/ExpeditionLootContracts.gd")
+const BrassSkin = preload("res://UI/InkBrass/ink_brass_skin.gd")
 
 @export var enter_duration: float = 0.10
 @export var leave_duration: float = 0.15
@@ -20,6 +21,7 @@ func _ready() -> void:
 	focus_entered.connect(_on_focus_changed.bind(true))
 	focus_exited.connect(_on_focus_changed.bind(false))
 	toggled.connect(_on_toggled)
+	BrassSkin.apply_selection(_selection, _line)
 	_refresh_visual_state(false)
 
 

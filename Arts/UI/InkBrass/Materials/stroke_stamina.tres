@@ -1,0 +1,11 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://Arts/UI/InkBrass/ui_ink_stroke.gdshader" id="1_shader"]
+[ext_resource type="Texture2D" path="res://Arts/UI/InkBrass/ui_ink_noise.tres" id="2_noise"]
+
+[resource]
+shader = ExtResource("1_shader")
+shader_parameter/noise_tex = ExtResource("2_noise")
+shader_parameter/mode = 5
+shader_parameter/edge_erosion = 0.08
+shader_parameter/fill_color = Color(0.89411765, 0.9137255, 0.84705883, 1)

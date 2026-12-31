@@ -6,6 +6,8 @@ extends Control
 const QUICK_SLOT_COUNT := 4
 const CombatUILayoutType = preload("res://ExpeditionSystem/BattleSystem/Scripts/CombatUILayout.gd")
 const InkStyle = preload("res://UI/InkTextStyle.gd")
+const BrassSkin = preload("res://UI/InkBrass/ink_brass_skin.gd")
+const BrassVisual = preload("res://UI/InkBrass/ink_brass_visual.gd")
 const TextFormatter = preload("res://Scripts/CardData/CardTextFormatter.gd")
 
 @export_group("Player Status")
@@ -65,6 +67,23 @@ var _ap_filled_style: StyleBoxFlat = null
 var _ap_empty_style: StyleBoxFlat = null
 var _ap_feedback_text: String = ""
 var _ap_feedback_serial: int = 0
+var _player_hp_visual: BrassVisual = null
+var _recovery_visual: BrassVisual = null
+var _slot_visuals: Array = []
+var _last_health_visual_target: String = ""
+var _health_visual_initialized: bool = false
+var _ink_brass_installed: bool = false
+var _enemy_hp_stroke_mat: ShaderMaterial = null
+var _enemy_hp_orig_material: Material = null
+var _enemy_hp_buf_tween: Tween = null
+var _enemy_hp_prog_target: float = -1.0
+var _health_immediate_reset: bool = false
+var _last_player_hp_max: float = -1.0
+var _enemy_hp_buf_prop: float = 0.0:
+	set(v):
+		_enemy_hp_buf_prop = v
+		if is_instance_valid(_enemy_hp_fill):
+			_enemy_hp_fill.set_instance_shader_parameter("buffered_progress", v)
 
 @onready var _enemy_hp_fill: TextureRect = get_node_or_null("%EnemyHealthFill")
 
@@ -106,6 +125,7 @@ func _ready() -> void:
 				button.minimum_size_changed.connect(_sync_button_wrappers)
 		if not resized.is_connected(_on_layout_resized):
 			resized.connect(_on_layout_resized)
+	_install_ink_brass_visuals()
 	visibility_changed.connect(_on_hud_visibility_changed)
 	set_process(false)
 	_update_buttons()
@@ -475,12 +495,37 @@ func display_state(snapshot: Dictionary) -> void:
 	_set_intent_preview(snapshot.preview_action_ids)
 	var hp_full := not player.is_empty() and float(player.get("hp", 0.0)) >= float(player.get("max_hp", 0.0))
 	_display_quick_slots(snapshot.get("quick_slots", []), bool(snapshot.get("consumable_window_open", false)), hp_full)
+	_sync_health_visuals(snapshot)
 
 
-# 将血量比例传给红色填充层，由贴图轮廓限制显示范围。
+# 将敌人血量比例写入共享 stroke_hp 实例参数并提供 0.25 秒骨白损失缓冲，不写共享材质。
 func _update_enemy_hp_fill() -> void:
-	var fill_material := _enemy_hp_fill.material as ShaderMaterial
-	fill_material.set_shader_parameter("health_ratio", enemy_hp_bar.ratio)
+	if not is_instance_valid(_enemy_hp_fill):
+		return
+	if _enemy_hp_stroke_mat != null and _enemy_hp_fill.material == _enemy_hp_stroke_mat:
+		var ratio := clampf(enemy_hp_bar.ratio if enemy_hp_bar != null else 0.0, 0.0, 1.0)
+		_enemy_hp_fill.set_instance_shader_parameter("control_size", _enemy_hp_fill.size)
+		_enemy_hp_fill.set_instance_shader_parameter("progress", ratio)
+		var raw_buf: Variant = _enemy_hp_fill.get_instance_shader_parameter("buffered_progress")
+		var cur_buf := float(raw_buf) if (raw_buf is float or raw_buf is int) else ratio
+		if _health_immediate_reset or _enemy_hp_prog_target < 0.0 or ratio >= cur_buf - 0.0001:
+			if _enemy_hp_buf_tween != null and _enemy_hp_buf_tween.is_valid():
+				_enemy_hp_buf_tween.kill()
+			_enemy_hp_buf_tween = null
+			_enemy_hp_buf_prop = ratio
+		elif not is_equal_approx(ratio, _enemy_hp_prog_target):
+			if _enemy_hp_buf_tween != null and _enemy_hp_buf_tween.is_valid():
+				_enemy_hp_buf_tween.kill()
+			_enemy_hp_buf_tween = null
+			if is_inside_tree():
+				_enemy_hp_buf_tween = create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+				_enemy_hp_buf_tween.tween_property(self, "_enemy_hp_buf_prop", ratio, 0.25)
+			else:
+				_enemy_hp_buf_prop = ratio
+		_enemy_hp_prog_target = ratio
+		return
+	if _enemy_hp_fill.material is ShaderMaterial and _enemy_hp_fill.material == _enemy_hp_orig_material:
+		(_enemy_hp_fill.material as ShaderMaterial).set_shader_parameter("health_ratio", enemy_hp_bar.ratio)
 
 
 # 只保存按钮的呈现状态；弃牌模式由手牌视图持有。
@@ -501,6 +546,9 @@ func _update_buttons() -> void:
 	InkStyle.refresh_button_style(draw_button)
 	InkStyle.refresh_button_style(discard_button)
 	InkStyle.refresh_button_style(advance_button)
+	BrassSkin.refresh_button(draw_button)
+	BrassSkin.refresh_button(discard_button)
+	BrassSkin.refresh_button(advance_button)
 
 
 # 查询当前菱形实心/空心状态数组副本（true 为实心已拥有，false 为低亮度空心），供只读验证。
@@ -588,20 +636,20 @@ func _update_ap_static_labels() -> void:
 			action_point_title_label.text = title
 
 
-# 确保白钻实心/低亮度空心两种样式各只创建一次（共享只读，不逐帧分配）。
+# 确保实心骨白暗金边/空心黑墨暗金边两种菱形样式各只创建一次并原地更新色值。
 func _ensure_ap_styles() -> void:
 	if _ap_filled_style == null:
-		var filled := StyleBoxFlat.new()
-		filled.bg_color = Color(0.97, 0.96, 0.92, 1.0)
-		filled.border_color = Color(1, 1, 1, 1)
-		filled.set_border_width_all(1)
-		_ap_filled_style = filled
+		_ap_filled_style = StyleBoxFlat.new()
 	if _ap_empty_style == null:
-		var empty := StyleBoxFlat.new()
-		empty.bg_color = Color(0.06, 0.06, 0.06, 0.3)
-		empty.border_color = Color(0.95, 0.95, 0.92, 0.5)
-		empty.set_border_width_all(2)
-		_ap_empty_style = empty
+		_ap_empty_style = StyleBoxFlat.new()
+	_ap_filled_style.bg_color = Color(0.894118, 0.913725, 0.847059, 1.0)
+	_ap_filled_style.border_color = BrassSkin.BRASS
+	_ap_filled_style.set_border_width_all(1)
+	_ap_filled_style.set_corner_radius_all(0)
+	_ap_empty_style.bg_color = Color(0.031373, 0.039216, 0.047059, 0.78)
+	_ap_empty_style.border_color = Color(BrassSkin.BRASS.r, BrassSkin.BRASS.g, BrassSkin.BRASS.b, 0.45)
+	_ap_empty_style.set_border_width_all(1)
+	_ap_empty_style.set_corner_radius_all(0)
 
 
 # 维护与最大 AP 一致数量的几何菱形节点（旋转 45 度 Panel），立即增删使子节点数精确对应。
@@ -765,6 +813,8 @@ func _refresh_intents(future_actions: Array, enemies: Array) -> void:
 			icon.pivot_offset = icon.custom_minimum_size * 0.5
 			icon.mouse_entered.connect(_on_intent_mouse_entered.bind(icon))
 			icon.mouse_exited.connect(_on_intent_mouse_exited.bind(icon))
+			icon.modulate = Color(1.0, 1.0, 1.0, 1.0)
+			BrassSkin.apply_panel(icon, BrassSkin.PANEL_VARIANT_SECONDARY)
 		icon.set_meta("action_instance_id", identity)
 		icon.set_meta("action_display", action.duplicate())
 		intent_row.move_child(icon, index)
@@ -937,6 +987,7 @@ func _on_hud_visibility_changed() -> void:
 			var flash := slot_button.get_node_or_null("FlashOverlay") as ColorRect
 			if flash != null:
 				flash.modulate.a = 0.0
+		_reset_ink_brass_visuals()
 
 
 # 整数省略小数位，其余显示一位小数。
@@ -1009,6 +1060,10 @@ func _on_quick_slot_hover(slot_index: int, entered: bool) -> void:
 		_hovered_slot_index = -1
 		if slot_tooltip != null:
 			slot_tooltip.hide()
+	if slot_index >= 0 and slot_index < _slot_visuals.size():
+		var sv := _slot_visuals[slot_index] as BrassVisual
+		if sv != null and is_instance_valid(sv):
+			sv.set_hovered(entered and is_visible_in_tree(), true)
 
 
 # 按 BattleManager 下发的 4 槽展示字典更新文本、冷却覆盖与悬停提示；不改动 disabled。
@@ -1039,18 +1094,18 @@ func _display_quick_slots(raw_slots: Variant, window_open: bool, hp_full: bool) 
 			state_key = "cooling"
 
 		var box := slot_button.get_node_or_null("BaseBox") as Panel
-		if box != null:
+		if box != null and not _ink_brass_installed:
 			box.add_theme_stylebox_override("panel", _slot_styles[state_key])
 		var icon_box := slot_button.get_node_or_null("Margin/Row/IconBox") as Control
 		var icon_tex := slot_button.get_node_or_null("Margin/Row/IconBox/IconTexture") as TextureRect
 		var icon_ph := slot_button.get_node_or_null("Margin/Row/IconBox/IconPlaceholder") as Label
 		if icon_box != null:
-			icon_box.modulate.a = 1.0 if has_item else 0.55
+			icon_box.modulate.a = 1.0 if (_ink_brass_installed or has_item) else 0.55
 		var tex: Texture2D = data.get("icon", null) as Texture2D
 		if icon_tex != null and icon_ph != null:
 			var show_icon := has_item and tex != null
 			icon_tex.texture = tex if show_icon else null
-			icon_tex.visible = show_icon
+			icon_tex.visible = show_icon and not _ink_brass_installed
 			icon_ph.visible = not show_icon
 			icon_ph.text = "针" if has_item else "—"
 		var key_lbl := slot_button.get_node_or_null("Margin/Row/TextCol/TopRow/KeyLabel") as Label
@@ -1094,6 +1149,7 @@ func _display_quick_slots(raw_slots: Variant, window_open: bool, hp_full: bool) 
 			cd_bar.value = float(remaining)
 		slot_button.disabled = false
 		slot_button.tooltip_text = ""
+		_sync_slot_visual(i, data, window_open)
 		if i < _slot_tooltip_texts.size():
 			_slot_tooltip_texts[i] = _build_slot_tooltip(i, has_item, display_name, heal, duration, remaining, window_open, hp_full)
 	if _hovered_slot_index >= 0 and _hovered_slot_index < QUICK_SLOT_COUNT and slot_tooltip != null and slot_tooltip.visible:
@@ -1168,7 +1224,7 @@ func play_consumable_feedback(slot_index: int, is_success: bool) -> void:
 	if flash == null:
 		return
 	_stop_slot_flash(slot_index)
-	flash.color = Color(0.96, 0.95, 0.9, 0.55) if is_success else Color(0.2, 0.16, 0.12, 0.5)
+	flash.color = Color(BrassSkin.BONE.r, BrassSkin.BONE.g, BrassSkin.BONE.b, 0.42) if is_success else Color(BrassSkin.RUST.r, BrassSkin.RUST.g, BrassSkin.RUST.b, 0.50)
 	flash.modulate.a = 1.0
 	var tween := create_tween()
 	_slot_flash_tweens[slot_index] = tween
@@ -1183,3 +1239,168 @@ func _stop_slot_flash(slot_index: int) -> void:
 	_slot_flash_tweens.erase(slot_index)
 	if tween != null and tween.is_running():
 		tween.kill()
+
+
+# 在原布局基准捕获完成后安装共享枯笔暗金表现层，不修改布局锚点与 minimum_size。
+func _install_ink_brass_visuals() -> bool:
+	if _ink_brass_installed:
+		return true
+	if not validate_configuration():
+		return false
+	var hp_mat := BrassSkin.load_preset(BrassSkin.PATH_STROKE_HP)
+	var res_mat := BrassSkin.load_preset(BrassSkin.PATH_STROKE_RESOURCE)
+	var slot_mat := BrassSkin.load_preset(BrassSkin.PATH_SLOT_STANDARD)
+	if hp_mat == null or res_mat == null or slot_mat == null:
+		push_error("[CombatHUD] 枯笔暗金共享材质缺失，保留原战斗 HUD 视觉。")
+		return false
+
+	var pv := BrassSkin.apply_progress(player_hp_bar, hp_mat, true)
+	if pv == null:
+		return false
+	_player_hp_visual = pv
+	_recovery_visual = BrassSkin.apply_progress(recovery_bar, res_mat, false)
+
+	_enemy_hp_stroke_mat = hp_mat
+	if _enemy_hp_orig_material == null:
+		_enemy_hp_orig_material = _enemy_hp_fill.material
+	_enemy_hp_fill.material = hp_mat
+	_enemy_hp_fill.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_enemy_hp_fill.stretch_mode = TextureRect.STRETCH_SCALE
+	var en_panel_art := enemy_health_group.get_node_or_null("PanelArt") as CanvasItem
+	if en_panel_art != null:
+		en_panel_art.visible = false
+	var en_frame_art := enemy_hp_bar.get_node_or_null("FrameArt") as CanvasItem
+	if en_frame_art != null:
+		en_frame_art.visible = false
+	if not _enemy_hp_fill.resized.is_connected(_update_enemy_hp_fill):
+		_enemy_hp_fill.resized.connect(_update_enemy_hp_fill)
+	_enemy_hp_prog_target = -1.0
+	_update_enemy_hp_fill()
+
+	BrassSkin.apply_button(draw_button)
+	BrassSkin.apply_button(discard_button)
+	BrassSkin.apply_button(advance_button)
+	for b: Button in [draw_button, discard_button, advance_button]:
+		var frame_art := b.get_node_or_null("FrameArt") as CanvasItem
+		if frame_art != null:
+			frame_art.visible = false
+	_update_buttons()
+
+	BrassSkin.apply_panel(intent_tooltip, BrassSkin.PANEL_VARIANT_TOOLTIP)
+	if slot_tooltip != null:
+		BrassSkin.apply_panel(slot_tooltip, BrassSkin.PANEL_VARIANT_TOOLTIP)
+	_ensure_ap_styles()
+
+	_slot_visuals.clear()
+	for i in range(QUICK_SLOT_COUNT):
+		var slot_button := _get_slot_button(i)
+		if slot_button == null:
+			continue
+		var base_box := slot_button.get_node_or_null("BaseBox") as Control
+		if base_box != null:
+			BrassSkin.apply_panel(base_box, BrassSkin.PANEL_VARIANT_SECONDARY)
+		var icon_box := slot_button.get_node_or_null("Margin/Row/IconBox") as Control
+		if icon_box != null:
+			BrassSkin.make_panel_transparent(icon_box)
+			var sv := BrassVisual.new()
+			sv.name = "InkBrassSlotVisual"
+			if sv.configure(slot_mat):
+				icon_box.add_child(sv, false, Node.INTERNAL_MODE_FRONT)
+				sv.anchor_left = 0.0
+				sv.anchor_top = 0.0
+				sv.anchor_right = 1.0
+				sv.anchor_bottom = 1.0
+				sv.offset_left = 0.0
+				sv.offset_top = 0.0
+				sv.offset_right = 0.0
+				sv.offset_bottom = 0.0
+				sv.set_slot_visual(false, false, 0.0, false, null)
+				_slot_visuals.append(sv)
+		var hover_ink := slot_button.get_node_or_null("HoverInk") as TextureRect
+		if hover_ink != null:
+			BrassSkin.apply_divider(hover_ink, false)
+		var cd_bar := slot_button.get_node_or_null("CooldownBar") as ProgressBar
+		if cd_bar != null:
+			BrassSkin.apply_progress(cd_bar, res_mat, false)
+
+	_ink_brass_installed = true
+	return true
+
+
+# 同步玩家/敌人血条最终比例与缓冲状态；首次、换目标、最大生命变化或战斗结束立即同步。
+func _sync_health_visuals(snapshot: Dictionary) -> void:
+	if not _ink_brass_installed:
+		return
+	var player: Dictionary = snapshot.get("player", {})
+	var enemies_arr: Array = snapshot.get("enemies", []) if snapshot.get("enemies", []) is Array else []
+	var enemy: Dictionary = enemies_arr[0] if (not enemies_arr.is_empty() and enemies_arr[0] is Dictionary) else {}
+	var e_id := str(enemy.get("entity_id", enemy.get("enemy_id", "")))
+	var e_max := float(enemy.get("max_hp", enemy_hp_bar.max_value))
+	var p_max := float(player.get("max_hp", player_hp_bar.max_value))
+	var was_init := _health_visual_initialized
+	var e_target := "%s:%s:%d" % [e_id, str(enemy.get("room_id", "")), int(e_max)]
+	var battle_end := bool(snapshot.get("battle_ended", false)) or player.is_empty()
+	var e_immediate := (not was_init) or e_target != _last_health_visual_target or battle_end or (not enemy.is_empty() and e_id.is_empty())
+	var p_immediate := (not was_init) or int(p_max) != int(_last_player_hp_max) or battle_end
+
+	_last_health_visual_target = e_target
+	_last_player_hp_max = p_max
+	_health_visual_initialized = true
+
+	if _player_hp_visual != null and is_instance_valid(_player_hp_visual):
+		_player_hp_visual.set_progress(clampf(player_hp_bar.ratio, 0.0, 1.0), not p_immediate)
+	_health_immediate_reset = e_immediate
+	if e_immediate:
+		_enemy_hp_prog_target = -1.0
+	_update_enemy_hp_fill()
+	_health_immediate_reset = false
+
+
+# 按当前快捷槽展示快照写入图标、锁定、冷却与选中实例参数；不查询 Timeline 或判断可用性。
+func _sync_slot_visual(index: int, data: Dictionary, window_open: bool) -> void:
+	if not _ink_brass_installed or index < 0 or index >= _slot_visuals.size():
+		return
+	var vis := _slot_visuals[index] as BrassVisual
+	if vis == null or not is_instance_valid(vis):
+		return
+	var has_item := bool(data.get("has_item", false)) and String(data.get("content_id", "")) != ""
+	var remaining := maxf(0.0, float(data.get("remaining_cooldown", 0)))
+	var duration := maxf(1.0, float(data.get("cooldown_duration", 1)))
+	var total := maxf(1.0, float(data.get("cooldown_total", duration)))
+	var cd_ratio := clampf(remaining / total, 0.0, 1.0)
+	var locked := has_item and not window_open
+	var tex: Texture2D = data.get("icon", null) as Texture2D
+	vis.set_slot_visual(has_item, locked, cd_ratio, false, tex)
+
+
+# 清除旧战斗的视觉缓冲、悬停与临时动效，不改变业务数据。
+func _reset_ink_brass_visuals() -> void:
+	if _enemy_hp_buf_tween != null and _enemy_hp_buf_tween.is_valid():
+		_enemy_hp_buf_tween.kill()
+	_enemy_hp_buf_tween = null
+	_health_visual_initialized = false
+	_health_immediate_reset = false
+	_enemy_hp_prog_target = -1.0
+	if _player_hp_visual != null and is_instance_valid(_player_hp_visual):
+		_player_hp_visual.reset_visual()
+		if is_instance_valid(player_hp_bar):
+			_player_hp_visual.set_progress(clampf(player_hp_bar.ratio, 0.0, 1.0), false)
+	if is_instance_valid(_enemy_hp_fill):
+		var r := clampf(enemy_hp_bar.ratio if is_instance_valid(enemy_hp_bar) else 0.0, 0.0, 1.0)
+		_enemy_hp_fill.set_instance_shader_parameter("progress", r)
+		_enemy_hp_buf_prop = r
+	if _recovery_visual != null and is_instance_valid(_recovery_visual) and is_instance_valid(recovery_bar):
+		_recovery_visual.reset_visual()
+		_recovery_visual.set_progress(clampf(recovery_bar.ratio, 0.0, 1.0), false)
+	for item: Variant in _slot_visuals:
+		if item is BrassVisual and is_instance_valid(item):
+			var sv := item as BrassVisual
+			sv.reset_visual()
+			sv.set_hovered(false, false)
+
+
+# 离树时终止本次新增的表现缓冲 Tween。
+func _exit_tree() -> void:
+	if _enemy_hp_buf_tween != null and _enemy_hp_buf_tween.is_valid():
+		_enemy_hp_buf_tween.kill()
+	_enemy_hp_buf_tween = null

@@ -3,6 +3,7 @@
 extends Control
 
 const InkStyle = preload("res://UI/InkTextStyle.gd")
+const BrassSkin = preload("res://UI/InkBrass/ink_brass_skin.gd")
 const Session = preload("res://Scripts/RefCounted/CardWorkbenchSession.gd")
 enum Screen { CLOSED, MAIN_MENU, DRAW_OFFER, DELETE_EDITOR, DELETE_CONFIRMATION, ADJUST_EDITOR }
 signal close_requested
@@ -27,9 +28,16 @@ func _ready() -> void:
 	%DeckEditor.card_selected_for_deletion.connect(_on_card_selected)
 	for btn: Button in [%Close, %Draw, %Delete, %Adjust, %Confirm, %Cancel]:
 		InkStyle.apply_button(btn, &"button")
+		BrassSkin.apply_button(btn)
+	BrassSkin.apply_backdrop($Panel as Control, 0.72)
+	BrassSkin.apply_backdrop(%Confirmation as Control, 0.72)
+	var confirm_box := get_node_or_null("Confirmation/Center/Content") as Control
+	if confirm_box != null:
+		BrassSkin.apply_panel(confirm_box, BrassSkin.PANEL_VARIANT_STANDARD, true, 18.0)
 	for index in 3:
 		var button := %Candidates.get_child(index) as Button
 		button.pressed.connect(_choose_candidate.bind(index))
+		BrassSkin.apply_outer_frame_button(button)
 		_ignore_input(button.get_node("Card"))
 
 # 卡面保持原样，由候选位置的原生 Button 处理点击。
@@ -74,6 +82,8 @@ func clear_context(update_controls: bool = true) -> void:
 		%Confirmation.hide()
 		%Candidates.hide()
 		%Status.text = ""
+		for btn: Button in [%Close, %Draw, %Delete, %Adjust, %Confirm, %Cancel]:
+			BrassSkin.refresh_button(btn)
 	hide()
 
 # 销毁时也释放所有业务监听。
@@ -127,6 +137,8 @@ func _set_screen(next_screen: Screen) -> void:
 		_render_offer()
 	elif screen == Screen.MAIN_MENU:
 		%Draw.grab_focus()
+	for btn: Button in [%Close, %Draw, %Delete, %Adjust, %Confirm, %Cancel]:
+		BrassSkin.refresh_button(btn)
 
 # 候选只按原索引和原模板展示，重复引用保留三个位置。
 func _render_offer() -> void:
@@ -139,7 +151,9 @@ func _render_offer() -> void:
 		show_status("候选数据不可用。")
 		return
 	for index in 3:
-		%Candidates.get_child(index).get_node("Card").display_card_data(offer[index])
+		var c_btn := %Candidates.get_child(index) as Button
+		c_btn.get_node("Card").display_card_data(offer[index])
+		BrassSkin.apply_outer_frame_button(c_btn)
 	%Candidates.get_child(0).grab_focus()
 
 # 所有费用、容量和生成判断均交给会话。

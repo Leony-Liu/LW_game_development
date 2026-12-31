@@ -6,6 +6,7 @@ const RackContracts = preload("res://PlayerLoadoutSystem/weapon_rack_contracts.g
 const WeaponRackSnapshot = RackContracts.WeaponRackSnapshot
 const WeaponInfoView = RackContracts.WeaponInfoView
 const InkStyle = preload("res://UI/InkTextStyle.gd")
+const BrassSkin = preload("res://UI/InkBrass/ink_brass_skin.gd")
 const INK_STROKE = preload("res://Arts/UI/Ink/InkStroke.svg")
 const INK_LINE = preload("res://Arts/UI/Ink/InkLine.svg")
 
@@ -50,6 +51,11 @@ func _ready() -> void:
 	_disabled_style.bg_color = Color(0.16, 0.16, 0.15, 0.95)
 	_disabled_style.set_corner_radius_all(4)
 	%EquipButton.add_theme_stylebox_override("disabled", _disabled_style)
+	BrassSkin.apply_button(%CloseButton)
+	BrassSkin.apply_button(%EquipButton)
+	BrassSkin.apply_panel(get_node("Window") as Control, BrassSkin.PANEL_VARIANT_STANDARD)
+	BrassSkin.apply_panel(get_node("Window/Margin/Content/Body/LeftPanel") as Control, BrassSkin.PANEL_VARIANT_SECONDARY)
+	BrassSkin.tint_dimmer(get_node("Dimmer") as ColorRect)
 	%StatusLabel.add_theme_color_override("font_color", STATUS_COLOR)
 	%DeckEditor.set_embedded_mode(true)
 	hide()
@@ -202,6 +208,7 @@ func _add_weapon_row(parent: VBoxContainer, info: WeaponInfoView) -> void:
 	line.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	line.modulate.a = 0.0
 	row.add_child(line)
+	BrassSkin.apply_selection(selection, line)
 
 	var margin := MarginContainer.new()
 	margin.name = "Margin"
@@ -296,6 +303,7 @@ func _render_equip_button(selected_info: WeaponInfoView) -> void:
 		%EquipButton.text = "装备所选武器"
 		%EquipButton.disabled = selected_info == null or _snapshot == null or not _snapshot.can_equip
 	InkStyle.refresh_button_style(%EquipButton)
+	BrassSkin.refresh_button(%EquipButton)
 
 # 右侧嵌入编辑器：有选中武器副本时打开/刷新，无武器时显示诚实空状态与后续获取途径说明。
 func _render_right_deck(selected_info: WeaponInfoView, selected_weapon_copy: WeaponInstance) -> void:

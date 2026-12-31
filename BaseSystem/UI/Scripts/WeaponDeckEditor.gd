@@ -3,6 +3,7 @@
 extends Control
 
 const InkStyle = preload("res://UI/InkTextStyle.gd")
+const BrassSkin = preload("res://UI/InkBrass/ink_brass_skin.gd")
 
 signal close_requested
 signal transfer_requested(source_id: String, uid: String)
@@ -40,6 +41,22 @@ func _ready() -> void:
 	%ReserveScroll.resized.connect(_queue_card_layout)
 	%ReserveCount.minimum_size_changed.connect(_queue_card_layout)
 	InkStyle.apply_button(%CloseButton, &"button")
+	BrassSkin.apply_button(%CloseButton)
+	BrassSkin.apply_panel($Window as Control, BrassSkin.PANEL_VARIANT_STANDARD, false)
+	BrassSkin.tint_dimmer($Dimmer as ColorRect)
+	for p_name in ["Window/Content/DeckLayers/CombatPanel", "Window/Content/DeckLayers/ReservePanel"]:
+		var p_ctrl := get_node_or_null(p_name) as Control
+		if p_ctrl != null:
+			BrassSkin.apply_panel(p_ctrl, BrassSkin.PANEL_VARIANT_SECONDARY)
+			var p_art := p_ctrl.get_node_or_null("PanelArt") as CanvasItem
+			if p_art != null:
+				p_art.visible = false
+	var win_art := $Window.get_node_or_null("PanelArt") as CanvasItem
+	if win_art != null:
+		win_art.visible = false
+	var close_art := %CloseButton.get_node_or_null("FrameArt") as CanvasItem
+	if close_art != null:
+		close_art.visible = false
 	_apply_chrome()
 
 # 每次打开建立新拖拽会话，不生成武器或卡牌。
@@ -97,6 +114,12 @@ func _apply_chrome() -> void:
 		$Window.remove_theme_stylebox_override("panel")
 	%CloseButton.visible = not _embedded_mode
 	%Status.visible = not _embedded_mode
+	BrassSkin.tint_dimmer($Dimmer as ColorRect)
+	BrassSkin.apply_panel($Window as Control, BrassSkin.PANEL_VARIANT_STANDARD, false)
+	var w_vis := BrassSkin.find_visual_layer($Window as Control, BrassSkin.LAYER_PANEL)
+	if w_vis != null:
+		w_vis.visible = not _embedded_mode
+	BrassSkin.refresh_button(%CloseButton)
 
 # 远征上下文必须匹配原会话，防止错误来源或结束后继续编辑。
 func setup_editor(weapon: WeaponInstance, mode: DisplayMode, workbench_session: RefCounted = null) -> bool:

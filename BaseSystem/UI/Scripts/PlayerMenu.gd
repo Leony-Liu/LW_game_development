@@ -9,6 +9,7 @@ signal consumable_swap_requested(request: ConsumableContracts.ConsumableSwapRequ
 signal consumable_use_requested(request: ExpeditionConsumableContracts.ExpeditionConsumableUseRequest)
 
 const InkStyle = preload("res://UI/InkTextStyle.gd")
+const BrassSkin = preload("res://UI/InkBrass/ink_brass_skin.gd")
 const Contracts = preload("res://ExpeditionSystem/Scripts/ExpeditionLootContracts.gd")
 const ConsumableContracts = preload("res://PlayerLoadoutSystem/consumable_contracts.gd")
 const ExpeditionConsumableContracts = preload("res://ExpeditionSystem/Scripts/ExpeditionConsumableContracts.gd")
@@ -114,6 +115,18 @@ func _ready() -> void:
 		%EquipSlotButton, %UnequipSlotButton, %SwapSlotButton, %UseConsumableButton,
 	]:
 		InkStyle.apply_button(button, &"button")
+		BrassSkin.apply_button(button)
+	BrassSkin.apply_panel(get_node("Frame") as Control, BrassSkin.PANEL_VARIANT_STANDARD)
+	BrassSkin.apply_divider(%BackpackTabInk, false)
+	BrassSkin.apply_divider(%WeaponTabInk, false)
+	BrassSkin.apply_divider(%InkDivider, true)
+	BrassSkin.apply_divider(%DetailDivider, false)
+	BrassSkin.apply_divider(%YieldDivider, false)
+	for cat_btn: Button in [%LootCategoryButton, %ConsumableCategoryButton]:
+		var ink_line := cat_btn.get_node_or_null("InkLine") as TextureRect
+		if ink_line != null:
+			BrassSkin.apply_divider(ink_line, false)
+	BrassSkin.apply_progress(%WeightBar, BrassSkin.load_preset(BrassSkin.PATH_STROKE_RESOURCE), false)
 
 
 # 旧兼容入口：只展示战利品列表，隐藏全部消耗品控件；基地请用 open_base_menu。
@@ -230,6 +243,9 @@ func _show_backpack() -> void:
 	_weapon_tab.set_pressed_no_signal(false)
 	%BackpackTabInk.show()
 	%WeaponTabInk.hide()
+	BrassSkin.refresh_button(_backpack_tab)
+	BrassSkin.refresh_button(_weapon_tab)
+	BrassSkin.refresh_button(%CloseButton)
 	if _base_consumable_mode:
 		%CategoryBar.hide()
 		%UseConsumableButton.hide()
@@ -262,6 +278,8 @@ func _show_weapon() -> void:
 	_backpack_tab.set_pressed_no_signal(false)
 	%BackpackTabInk.hide()
 	%WeaponTabInk.show()
+	BrassSkin.refresh_button(_backpack_tab)
+	BrassSkin.refresh_button(_weapon_tab)
 	_weapon_view.open_combat_view(_combat_cards, true)
 	_play_page_animation(_weapon_view)
 
@@ -465,6 +483,9 @@ func _apply_expedition_category_state(category_changed: bool) -> void:
 	%ConsumableCategoryButton.set_pressed_no_signal(consumable_cat)
 	(%LootCategoryButton.get_node("InkLine") as Control).visible = not consumable_cat
 	(%ConsumableCategoryButton.get_node("InkLine") as Control).visible = consumable_cat
+	BrassSkin.refresh_button(%LootCategoryButton)
+	BrassSkin.refresh_button(%ConsumableCategoryButton)
+	BrassSkin.refresh_button(%CloseButton)
 	_refresh_hp_label()
 	if consumable_cat:
 		_refresh_consumable_view(false)
@@ -811,6 +832,7 @@ func _refresh_slot_action_buttons() -> void:
 	%Action.text = "未装备源：%s   目标槽：%d" % [source_text, _selected_slot_index + 1]
 	for button: Button in [%EquipSlotButton, %UnequipSlotButton, %SwapSlotButton, %UseConsumableButton]:
 		InkStyle.refresh_button_style(button)
+		BrassSkin.refresh_button(button)
 
 
 # 使用按钮按当前详情目标启用；满血不禁用以让玩家看到明确拒绝原因。
@@ -823,6 +845,7 @@ func _refresh_expedition_use_button() -> void:
 			has_target = true
 	%UseConsumableButton.disabled = _consumable_snapshot == null or not _exp_can_operate or not has_target
 	InkStyle.refresh_button_style(%UseConsumableButton)
+	BrassSkin.refresh_button(%UseConsumableButton)
 
 
 func _on_use_consumable_button_pressed() -> void:

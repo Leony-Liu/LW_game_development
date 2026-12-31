@@ -5,7 +5,6 @@
 [ext_resource type="FontFile" uid="uid://dd5wvuws1n7tu" path="res://Arts/Fort/SourceHanSansSC-Medium.otf" id="3_3iwyx"]
 [ext_resource type="Theme" uid="uid://wupdljc1nnfi" path="res://Arts/Theme/GlobalTheme.tres" id="3_43ckt"]
 [ext_resource type="Script" uid="uid://cyjo1bc5py8rc" path="res://ExpeditionSystem/BattleSystem/CardSystem/Scripts/card/Card_Interaction.gd" id="4_to4ic"]
-[ext_resource type="FontFile" uid="uid://be7jksq40hbl2" path="res://Arts/Fort/平方塞北体.ttf" id="4_vbltu"]
 [ext_resource type="Script" uid="uid://dwwcgqwfwfb4u" path="res://ExpeditionSystem/BattleSystem/CardSystem/Scripts/card/Card_Animation.gd" id="5_elktq"]
 
 [node name="Card" type="Control" unique_id=1187461178 node_paths=PackedStringArray("cost_digits", "name_label", "description", "type_label", "interaction", "animation")]
@@ -78,7 +77,7 @@ grow_vertical = 2
 theme = ExtResource("3_43ckt")
 theme_type_variation = &"InkHeavyMedium"
 theme_override_colors/font_color = Color(1, 1, 1, 1)
-theme_override_fonts/font = ExtResource("4_vbltu")
+theme_override_fonts/font = ExtResource("3_3iwyx")
 theme_override_font_sizes/font_size = 52
 text = "1"
 vertical_alignment = 1
@@ -96,7 +95,7 @@ layout_mode = 2
 theme = ExtResource("3_43ckt")
 theme_type_variation = &"InkHeavyLarge"
 theme_override_colors/font_color = Color(1, 1, 1, 1)
-theme_override_fonts/font = ExtResource("4_vbltu")
+theme_override_fonts/font = ExtResource("3_3iwyx")
 theme_override_font_sizes/font_size = 50
 text = "卡牌名称"
 horizontal_alignment = 1
@@ -118,7 +117,7 @@ theme = ExtResource("3_43ckt")
 theme_type_variation = &"InkBoldBody"
 theme_override_colors/font_color = Color(1, 1, 1, 1)
 theme_override_constants/line_spacing = 4
-theme_override_fonts/font = ExtResource("4_vbltu")
+theme_override_fonts/font = ExtResource("3_3iwyx")
 theme_override_font_sizes/font_size = 30
 text = "卡牌效果"
 autowrap_mode = 3

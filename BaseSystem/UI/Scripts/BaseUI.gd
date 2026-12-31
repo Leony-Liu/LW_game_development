@@ -3,6 +3,7 @@
 extends CanvasLayer
 
 const InkStyle = preload("res://UI/InkTextStyle.gd")
+const BrassSkin = preload("res://UI/InkBrass/ink_brass_skin.gd")
 const Contracts = preload("res://PlayerLoadoutSystem/warehouse_contracts.gd")
 const ConsumableContracts = preload("res://PlayerLoadoutSystem/consumable_contracts.gd")
 const RackContracts = preload("res://PlayerLoadoutSystem/weapon_rack_contracts.gd")
@@ -45,6 +46,8 @@ func _ready() -> void:
 	InkStyle.apply_label(%ExpeditionConfirmation.get_label(), &"body")
 	InkStyle.apply_button(%ExpeditionConfirmation.get_ok_button(), &"button")
 	InkStyle.apply_button(%ExpeditionConfirmation.get_cancel_button(), &"button")
+	BrassSkin.apply_button(%ExpeditionConfirmation.get_ok_button())
+	BrassSkin.apply_button(%ExpeditionConfirmation.get_cancel_button())
 	%ExpeditionConfirmation.confirmed.connect(expedition_confirmed.emit)
 	%ExpeditionConfirmation.canceled.connect(modal_close_requested.emit)
 	%ExpeditionConfirmation.close_requested.connect(modal_close_requested.emit)
@@ -119,6 +122,8 @@ func _apply_confirmation_state(reason: String, snapshot: ExpeditionPreparationSn
 	%ExpeditionConfirmation.dialog_text = "\n".join(lines)
 	%ExpeditionConfirmation.get_ok_button().disabled = not can_confirm
 	InkStyle.refresh_button_style(%ExpeditionConfirmation.get_ok_button())
+	BrassSkin.refresh_button(%ExpeditionConfirmation.get_ok_button())
+	BrassSkin.refresh_button(%ExpeditionConfirmation.get_cancel_button())
 
 # 与项目统一千克显示规范一致：内部整数克，显示最多三位小数并去掉尾部 .0。
 func _format_kg(grams: int) -> String:

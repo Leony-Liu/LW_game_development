@@ -1,10 +1,16 @@
-## 共享基地与远征的屏幕白墨提示，仅接收展示数据。
+## 共享基地与远征的屏幕交互提示，仅接收展示数据。
 ## 目标选择、操作执行和库存结算均由调用方负责。
 extends VBoxContainer
 
 const Contracts = preload("res://ExpeditionSystem/Scripts/ExpeditionLootContracts.gd")
+const BrassSkin = preload("res://UI/InkBrass/ink_brass_skin.gd")
 
 var _fade: Tween
+
+
+# 安装底部装饰笔触共享材质，保持 72% 定位、文字与淡入逻辑不变。
+func _ready() -> void:
+	BrassSkin.apply_stroke(get_node_or_null("InkLine") as TextureRect, BrassSkin.PATH_STROKE_BRASS)
 
 
 # 展示当前操作，只有从隐藏转为可见时才淡入。

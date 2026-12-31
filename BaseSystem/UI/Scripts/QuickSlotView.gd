@@ -2,6 +2,8 @@
 ## 只接收快照展示值，不读取业务系统或修改槽位配置。
 extends Button
 
+const BrassSkin = preload("res://UI/InkBrass/ink_brass_skin.gd")
+
 @export var enter_duration: float = 0.10
 @export var leave_duration: float = 0.15
 
@@ -22,6 +24,9 @@ var _animation: Tween
 func _ready() -> void:
 	mouse_entered.connect(_on_hover_changed.bind(true))
 	mouse_exited.connect(_on_hover_changed.bind(false))
+	BrassSkin.apply_panel(get_node("BaseBox") as Control, BrassSkin.PANEL_VARIANT_SECONDARY)
+	BrassSkin.apply_selection(_selection, null)
+	BrassSkin.apply_divider(_line, false)
 	_refresh_visual(false)
 
 

@@ -3,12 +3,16 @@
 extends Control
 
 const InkStyle = preload("res://UI/InkTextStyle.gd")
+const BrassSkin = preload("res://UI/InkBrass/ink_brass_skin.gd")
 
 
 # 默认聚焦开始按钮，支持键盘操作。
 func _ready() -> void:
 	InkStyle.apply_button($CenterContainer/Buttons/StartButton, &"action")
 	InkStyle.apply_button($CenterContainer/Buttons/QuitButton, &"action")
+	BrassSkin.apply_button($CenterContainer/Buttons/StartButton)
+	BrassSkin.apply_button($CenterContainer/Buttons/QuitButton)
+	$ColorRect.color = BrassSkin.INK_BLACK
 	$CenterContainer/Buttons/StartButton.grab_focus()
 
 

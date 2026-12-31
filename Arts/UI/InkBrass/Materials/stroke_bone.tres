@@ -1,0 +1,12 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://Arts/UI/InkBrass/ui_ink_stroke.gdshader" id="1_shader"]
+[ext_resource type="Texture2D" path="res://Arts/UI/InkBrass/ui_ink_noise.tres" id="2_noise"]
+[ext_resource type="Texture2D" path="res://Arts/UI/InkBrass/brush_mask.png" id="3_brush"]
+
+[resource]
+shader = ExtResource("1_shader")
+shader_parameter/brush_mask = ExtResource("3_brush")
+shader_parameter/noise_tex = ExtResource("2_noise")
+shader_parameter/mode = 0
+shader_parameter/fill_color = Color(0.89411765, 0.9137255, 0.84705883, 1)

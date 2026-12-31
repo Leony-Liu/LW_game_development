@@ -10,6 +10,7 @@ const MedicalCraftPreview = MedContracts.MedicalCraftPreview
 const MedicalOperationResult = MedContracts.MedicalOperationResult
 
 const InkStyle = preload("res://UI/InkTextStyle.gd")
+const BrassSkin = preload("res://UI/InkBrass/ink_brass_skin.gd")
 
 signal close_requested
 signal preview_requested(request: MedicalCraftRequest)
@@ -66,6 +67,16 @@ func _ready() -> void:
 	InkStyle.apply_button(%ClaimButton, &"button")
 	InkStyle.apply_button(%CraftButton, &"action")
 	InkStyle.apply_spin_box(%QuantitySpin)
+	BrassSkin.apply_button(%CloseButton)
+	BrassSkin.apply_button(%ClaimButton)
+	BrassSkin.apply_button(%MinusButton)
+	BrassSkin.apply_button(%PlusButton)
+	BrassSkin.apply_button(%MaxButton)
+	BrassSkin.apply_button(%CraftButton)
+	BrassSkin.apply_panel(get_node_or_null("Center/Window") as Control, BrassSkin.PANEL_VARIANT_STANDARD)
+	BrassSkin.apply_panel(get_node_or_null("Center/Window/Margin/Content/SupplyPanel") as Control, BrassSkin.PANEL_VARIANT_SECONDARY)
+	BrassSkin.apply_panel(get_node_or_null("Center/Window/Margin/Content/Body/RecipePanel") as Control, BrassSkin.PANEL_VARIANT_SECONDARY)
+	BrassSkin.apply_panel(get_node_or_null("Center/Window/Margin/Content/Body/DetailPanel") as Control, BrassSkin.PANEL_VARIANT_SECONDARY)
 
 
 # 协调器授予模态归属后打开面板，初始化首个有效配方并请求首次预览。
@@ -145,6 +156,8 @@ func clear_context() -> void:
 	%CraftButton.disabled = true
 	%ClaimButton.text = "领取补给"
 	InkStyle.refresh_button_style(%ClaimButton)
+	for btn: Button in [%ClaimButton, %CraftButton, %MinusButton, %PlusButton, %MaxButton]:
+		BrassSkin.refresh_button(btn)
 	_sync_spin_display(1)
 	_set_feedback("", false)
 	hide()
@@ -216,6 +229,7 @@ func _render_supply(snapshot: MedicalSnapshot) -> void:
 			%SupplyTextLabel.text = "%s ×%d%s" % [label, count, suffix]
 			%ClaimButton.disabled = not (snapshot.free_supply_can_claim and snapshot.can_operate and not _submitting)
 	InkStyle.refresh_button_style(%ClaimButton)
+	BrassSkin.refresh_button(%ClaimButton)
 
 
 # 配方集合变化时重建行，否则原位刷新文本与选中状态。
@@ -236,19 +250,10 @@ func _refresh_rows() -> void:
 	_refresh_all_row_styles()
 
 
-# 按当前快照重建原生 Button 配方行并接入 Ink 按钮文字、ButtonGroup 与带暖金描边的局部选中框。
+# 按当前快照重建原生 Button 配方行并接入 Ink 按钮文字、ButtonGroup 与枯笔暗金选中底衬。
 func _rebuild_rows() -> void:
 	_clear_rows()
 	_recipe_group = ButtonGroup.new()
-	var selected_box := StyleBoxFlat.new()
-	selected_box.bg_color = Color(0.14, 0.13, 0.11, 1.0)
-	selected_box.border_color = Color(0.96, 0.8, 0.4, 1.0)
-	selected_box.set_border_width_all(2)
-	selected_box.set_corner_radius_all(5)
-	selected_box.content_margin_left = 12.0
-	selected_box.content_margin_right = 12.0
-	selected_box.content_margin_top = 8.0
-	selected_box.content_margin_bottom = 8.0
 	if _snapshot == null:
 		return
 	for item in _snapshot.recipes:
@@ -265,10 +270,9 @@ func _rebuild_rows() -> void:
 		row.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		row.set_meta("consumable_id", id)
 		row.text = item.display_name
-		row.add_theme_stylebox_override("pressed", selected_box)
-		row.add_theme_stylebox_override("hover_pressed", selected_box)
 		%RecipeList.add_child(row)
 		InkStyle.apply_button(row, &"button")
+		BrassSkin.apply_button(row)
 		row.pressed.connect(_on_recipe_row_pressed.bind(id))
 		_row_buttons[id] = row
 		_row_order.append(id)
@@ -287,6 +291,7 @@ func _refresh_all_row_styles() -> void:
 		if row != null and is_instance_valid(row):
 			row.set_pressed_no_signal(id == _selected_id and _snapshot != null)
 			InkStyle.refresh_button_style(row)
+			BrassSkin.refresh_button(row)
 
 
 # 立即移除动态行并清空行索引，确保同帧节点计数准确。
@@ -360,6 +365,8 @@ func _refresh_quantity_controls() -> void:
 	InkStyle.refresh_button_style(%CraftButton)
 	InkStyle.refresh_button_style(%ClaimButton)
 	InkStyle.refresh_line_edit(%QuantitySpin.get_line_edit())
+	for btn: Button in [%MinusButton, %PlusButton, %MaxButton, %CraftButton, %ClaimButton]:
+		BrassSkin.refresh_button(btn)
 
 
 # 核对输入框文本与本地整数数量一致且为正整数。

@@ -3,6 +3,7 @@
 extends Control
 
 const InkStyle = preload("res://UI/InkTextStyle.gd")
+const BrassSkin = preload("res://UI/InkBrass/ink_brass_skin.gd")
 const Contracts = preload("res://PlayerLoadoutSystem/warehouse_contracts.gd")
 const ConsumableContracts = preload("res://PlayerLoadoutSystem/consumable_contracts.gd")
 
@@ -61,6 +62,17 @@ func _ready() -> void:
 		%TakeSelectedButton, %TakeClearButton, %DepositSelectedButton, %ReturnClearButton,
 	]:
 		InkStyle.apply_button(button, &"button")
+		BrassSkin.apply_button(button)
+	BrassSkin.apply_panel(get_node("Window") as Control, BrassSkin.PANEL_VARIANT_STANDARD)
+	BrassSkin.apply_panel(get_node("Window/Margin/Content/SummaryPanel") as Control, BrassSkin.PANEL_VARIANT_SECONDARY)
+	BrassSkin.apply_panel(get_node("Window/Margin/Content/Body/ListPanel") as Control, BrassSkin.PANEL_VARIANT_SECONDARY)
+	BrassSkin.apply_panel(%PreviewPanel, BrassSkin.PANEL_VARIANT_SECONDARY)
+	BrassSkin.apply_panel(%ConsumableSidePanel, BrassSkin.PANEL_VARIANT_SECONDARY)
+	BrassSkin.tint_dimmer(get_node("Dimmer") as ColorRect)
+	for cat_btn: Button in [%LootCategoryButton, %ConsumableCategoryButton]:
+		var ink_line := cat_btn.get_node_or_null("InkLine") as TextureRect
+		if ink_line != null:
+			BrassSkin.apply_divider(ink_line, false)
 
 # 初始化指定模式并展示快照副本；仓库模式默认落在战利品分类。
 func open_panel(
@@ -120,6 +132,7 @@ func display_preview(preview: Contracts.DismantlePreview) -> void:
 	%RemainingLabel.text = "分解后重量：%d g" % preview.remaining_weight_grams
 	%FeedbackLabel.text = "" if preview.valid else preview.error
 	%SubmitButton.disabled = not preview.valid or _selection.is_empty()
+	BrassSkin.refresh_button(%SubmitButton)
 
 # 显示整批提交结果，并用最新快照同步列表与 revision。
 func display_result(result: Contracts.DismantleResult) -> void:
@@ -131,6 +144,7 @@ func display_result(result: Contracts.DismantleResult) -> void:
 		%RemainingLabel.text = "当前仓库重量：%d g" % result.snapshot.total_weight_grams
 	%FeedbackLabel.text = message
 	%SubmitButton.disabled = true
+	BrassSkin.refresh_button(%SubmitButton)
 
 # 关闭窗口并释放快照、选择和动态行引用，不写盘。
 func close_panel() -> void:
@@ -181,6 +195,7 @@ func _clear_selection() -> void:
 	for id in _spinboxes:
 		_spinboxes[id].set_value_no_signal(0)
 	_reset_preview_labels()
+	BrassSkin.refresh_button(%SubmitButton)
 
 # 全选当前全部战利品并请求一次整批预览。
 func _select_all() -> void:
@@ -207,6 +222,7 @@ func _request_dismantle() -> void:
 			%FeedbackLabel.text = "请核对分解件数与预览后重新确认。"
 			return
 	%SubmitButton.disabled = true
+	BrassSkin.refresh_button(%SubmitButton)
 	dismantle_requested.emit(Contracts.DismantleRequest.new(_selection, _snapshot.revision))
 
 # 选择变化时向 Base 发出预览请求；空选择只重置本地预览显示。
@@ -254,6 +270,7 @@ func _build_item_row(item: Contracts.WarehouseItemView) -> void:
 		minus.text = "-"
 		minus.custom_minimum_size = Vector2(36, 38)
 		InkStyle.apply_button(minus, &"button")
+		BrassSkin.apply_button(minus)
 		minus.pressed.connect(func() -> void: _set_quantity(item.content_id, _get_quantity(item.content_id) - 1))
 		controls.add_child(minus)
 		var spin := SpinBox.new()
@@ -271,14 +288,17 @@ func _build_item_row(item: Contracts.WarehouseItemView) -> void:
 		plus.text = "+"
 		plus.custom_minimum_size = Vector2(36, 38)
 		InkStyle.apply_button(plus, &"button")
+		BrassSkin.apply_button(plus)
 		plus.pressed.connect(func() -> void: _set_quantity(item.content_id, _get_quantity(item.content_id) + 1))
 		controls.add_child(plus)
 		var all := Button.new()
 		all.text = "全部"
 		all.custom_minimum_size = Vector2(56, 38)
 		InkStyle.apply_button(all, &"button")
+		BrassSkin.apply_button(all)
 		all.pressed.connect(_select_item.bind(item.content_id))
 		controls.add_child(all)
+	BrassSkin.apply_panel(row, BrassSkin.PANEL_VARIANT_SECONDARY)
 	%ItemsBox.add_child(row)
 
 # 读取当前临时数量。
@@ -370,6 +390,8 @@ func _apply_category_visibility() -> void:
 	%DepositSelectedButton.disabled = _consumable_snapshot == null
 	(%LootCategoryButton.get_node("InkLine") as Control).visible = _mode == Mode.VIEW and _category == Category.LOOT
 	(%ConsumableCategoryButton.get_node("InkLine") as Control).visible = consumable_mode
+	for btn: Button in [%LootCategoryButton, %ConsumableCategoryButton, %TakeSelectedButton, %DepositSelectedButton, %SelectAllButton, %ClearButton]:
+		BrassSkin.refresh_button(btn)
 
 func _build_consumable_lists() -> void:
 	_clear_rows()
@@ -416,6 +438,7 @@ func _build_consumable_row(item: ConsumableContracts.ConsumableItemView, is_ware
 		_consume_row_style.border_color = Color(0.5, 0.5, 0.47, 0.38)
 		_consume_row_style.set_corner_radius_all(3)
 	row.add_theme_stylebox_override("panel", _consume_row_style)
+	BrassSkin.apply_panel(row, BrassSkin.PANEL_VARIANT_SECONDARY)
 	row.set_meta("consumable_id", item.content_id)
 	row.set_meta("is_warehouse", is_warehouse)
 	var margin := MarginContainer.new()
@@ -488,6 +511,7 @@ func _build_consumable_row(item: ConsumableContracts.ConsumableItemView, is_ware
 	minus.text = "-"
 	minus.custom_minimum_size = Vector2(32, 34)
 	InkStyle.apply_button(minus, &"button")
+	BrassSkin.apply_button(minus)
 	minus.pressed.connect(func() -> void: _set_consume_qty(is_warehouse, item.content_id, _get_consume_qty(is_warehouse, item.content_id) - 1))
 	controls.add_child(minus)
 	var spin := SpinBox.new()
@@ -504,6 +528,7 @@ func _build_consumable_row(item: ConsumableContracts.ConsumableItemView, is_ware
 	plus.text = "+"
 	plus.custom_minimum_size = Vector2(32, 34)
 	InkStyle.apply_button(plus, &"button")
+	BrassSkin.apply_button(plus)
 	plus.pressed.connect(func() -> void: _set_consume_qty(is_warehouse, item.content_id, _get_consume_qty(is_warehouse, item.content_id) + 1))
 	controls.add_child(plus)
 	var quick := Button.new()
@@ -511,6 +536,7 @@ func _build_consumable_row(item: ConsumableContracts.ConsumableItemView, is_ware
 	quick.text = "取 1" if is_warehouse else "存 1"
 	quick.custom_minimum_size = Vector2(56, 34)
 	InkStyle.apply_button(quick, &"button")
+	BrassSkin.apply_button(quick)
 	quick.pressed.connect(_quick_consume_transfer.bind(is_warehouse, item.content_id))
 	controls.add_child(quick)
 	if is_warehouse:

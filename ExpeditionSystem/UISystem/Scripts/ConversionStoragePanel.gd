@@ -3,6 +3,7 @@
 extends Control
 
 const InkStyle = preload("res://UI/InkTextStyle.gd")
+const BrassSkin = preload("res://UI/InkBrass/ink_brass_skin.gd")
 
 signal close_requested
 signal deposit_instance_requested(instance_id: int)
@@ -28,6 +29,16 @@ func _ready() -> void:
 		drop_zone.set_drag_forwarding(Callable(), _can_accept_drop, _receive_drop)
 	InkStyle.apply_button(%CloseButton, &"button")
 	InkStyle.apply_button(%DepositAll, &"button")
+	BrassSkin.apply_button(%CloseButton)
+	BrassSkin.apply_button(%DepositAll)
+	BrassSkin.apply_panel(get_node("Frame") as Control, BrassSkin.PANEL_VARIANT_STANDARD)
+	BrassSkin.apply_panel(%CarriedSide, BrassSkin.PANEL_VARIANT_SECONDARY)
+	BrassSkin.apply_panel(%StorageSide, BrassSkin.PANEL_VARIANT_SECONDARY)
+	BrassSkin.tint_dimmer(get_node("Dimmer") as ColorRect)
+	for side: Control in [%CarriedSide, %StorageSide]:
+		var div_ctrl := side.get_node_or_null("Body/Divider") as Control
+		if div_ctrl != null:
+			BrassSkin.apply_hseparator(div_ctrl, false)
 
 
 # 开启独立会话并显示两边的最新库存。
@@ -81,8 +92,11 @@ func refresh(
 			supply.custom_minimum_size.y = 42
 			supply.pressed.connect(chest_transfer_requested.emit.bind(Contracts.ChestAction.CLAIM, 0, _chest.version))
 			InkStyle.apply_button(supply, &"body")
+			BrassSkin.apply_button(supply)
 			%StorageRows.add_child(supply)
 	%Status.text = message
+	BrassSkin.refresh_button(%DepositAll)
+	BrassSkin.refresh_button(%CloseButton)
 
 
 # 每一行对应一个实例，即使多个实例共用同一个物品定义。
@@ -119,6 +133,7 @@ func _rebuild_rows(
 				_carried_ids[instance_id] = true
 				row.set_drag_forwarding(_begin_drag.bind(row, instance_id, label), Callable(), Callable())
 			InkStyle.apply_button(row, &"body")
+			BrassSkin.apply_button(row)
 			container.add_child(row)
 		else:
 			var row := Label.new()

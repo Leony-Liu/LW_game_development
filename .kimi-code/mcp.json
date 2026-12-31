@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "godot-mcp-472-test": {
+      "command": "npx.cmd",
+      "args": [
+        "-y",
+        "@yanhuifair/godot-mcp@1.13.7",
+        "-p",
+        "D:/Game project/Godot/LW_game_development_upgrade_test",
+        "-g",
+        "D:/APP/Godot/4.7.2/Godot_v4.7.2-stable_win64.exe"
+      ]
+    }
+  }
+}

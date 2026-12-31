@@ -11,6 +11,7 @@ const BaseCraftResult = ConsumableContracts.BaseCraftResult
 const BaseCraftRequest = ConsumableContracts.BaseCraftRequest
 
 const InkStyle = preload("res://UI/InkTextStyle.gd")
+const BrassSkin = preload("res://UI/InkBrass/ink_brass_skin.gd")
 const INK_STROKE = preload("res://Arts/UI/Ink/InkStroke.svg")
 const INK_LINE = preload("res://Arts/UI/Ink/InkLine.svg")
 
@@ -63,6 +64,15 @@ func _ready() -> void:
 	InkStyle.apply_button(%MaxButton, &"button")
 	InkStyle.apply_button(%CraftButton, &"action")
 	InkStyle.apply_spin_box(%QuantitySpin)
+	BrassSkin.apply_button(%CloseButton)
+	BrassSkin.apply_button(%MinusButton)
+	BrassSkin.apply_button(%PlusButton)
+	BrassSkin.apply_button(%MaxButton)
+	BrassSkin.apply_button(%CraftButton)
+	BrassSkin.apply_panel(get_node("Window") as Control, BrassSkin.PANEL_VARIANT_STANDARD)
+	BrassSkin.apply_panel(get_node("Window/Margin/Content/Body/LeftPanel") as Control, BrassSkin.PANEL_VARIANT_SECONDARY)
+	BrassSkin.apply_panel(get_node("Window/Margin/Content/Body/RightPanel") as Control, BrassSkin.PANEL_VARIANT_SECONDARY)
+	BrassSkin.tint_dimmer(get_node("Dimmer") as ColorRect)
 
 # 打开面板并展示快照；默认选第一档与数量 1，再经意图信号请求实时预览。
 func open_panel(snapshot: BaseCraftSnapshot) -> void:
@@ -268,6 +278,7 @@ func _build_row_children(row: Button) -> void:
 	line.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	line.modulate.a = 0.0
 	row.add_child(line)
+	BrassSkin.apply_selection(selection, line)
 
 	var margin := MarginContainer.new()
 	margin.name = "Margin"
@@ -495,6 +506,10 @@ func _refresh_quantity_controls() -> void:
 	%CraftButton.text = ("制作（%d 支）" % _quantity) if _quantity >= 1 else "制作"
 	InkStyle.refresh_button_style(%CraftButton)
 	InkStyle.refresh_line_edit(%QuantitySpin.get_line_edit())
+	BrassSkin.refresh_button(%MinusButton)
+	BrassSkin.refresh_button(%PlusButton)
+	BrassSkin.refresh_button(%MaxButton)
+	BrassSkin.refresh_button(%CraftButton)
 
 # 核对当前输入文本与本地数量一致且为正整数。
 func _can_craft_valid_quantity() -> bool:

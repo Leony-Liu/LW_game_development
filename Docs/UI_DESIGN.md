@@ -1,6 +1,6 @@
 # UI 设计与动效
 
-> **现行视觉方向（2026-12-31）**　负责人已废弃白墨 UI 视觉方案，统一采用三张参考板及配套 `ui.md` 的简约枯笔暗金风格。下文涉及白墨反显、白墨装饰、面板底色和框线的旧方向仅作历史与现状说明，不再指导新视觉制作。非文字图形采用骨白剪影、暗金断环与收锋笔触、黑墨底和深炭面板，暗红仅用于血量和警示。现有文字规范、交互和布局继续沿用。正式界面尚未迁移，见[变更缘由与范围](DECISIONS.md#ui-001)。
+> **现行视觉方向（2026-12-31）**　负责人已废弃白墨 UI 视觉方案，统一采用三张参考板及配套 `ui.md` 的简约枯笔暗金风格（[UI-001](DECISIONS.md#ui-001)）。下文涉及白墨反显、白墨装饰、面板底色和框线的旧方向仅作历史说明，不再指导新视觉制作；当前非文字视觉实现与规则见 **§1.6 枯笔暗金非文字视觉基准**。非文字图形采用骨白剪影、暗金断环与收锋笔触、黑墨底和深炭面板，暗红仅用于血量、锁定和警示。现有文字规范、交互和布局继续沿用。UI01-A/B/C 已完成基础设施与正式界面接入并通过技术与 Forward+ 验证，**尚待负责人实机审美验收**。
 
 **风格统一，画面简洁，作用明确直接。** 开发版从第一处可操作的界面开始遵循这一方向。玩家应能看清正在操作什么、可以做什么、操作后发生了什么。
 
@@ -9,6 +9,8 @@
 **开发版交付原则。** 功能上线时同步提供可操作的界面，复用现有白墨样式、字体、面板、按钮及 F 提示。图标和插画可占位。玩家在提交前应看清对象、消耗和结果，提交后能确认实际变化，条件不足时能看懂原因并返回。按功能检查空状态、取消、重复提交和失败反馈。统一装饰、过渡和逐页精修放到机制稳定后，接入顺序见[开发排期](README.md#当前阶段推进顺序)。
 
 ## 1. 视觉方向｜负责人初定
+
+> 本节白墨视觉取向已按 UI-001 作废，仅保留交互、动效节奏与文字契约；非文字视觉以 §1.6 为准。靠近时 F 提示的文字内容、位置与交互规则仍有效（底部线条已换为暗金枯笔，见 §1.6）。
 
 白墨 UI 与低模场景的整体关系参考《漫漫长夜》，见[视觉设计](VISUAL_DESIGN.md)。交互体验继续以 The Game Bakers 的[《孤山独影》Cairn](https://store.steampowered.com/app/1588550/Cairn/) 为主参考，观察界面如何给场景留出空间，如何用少量信息引导当前动作。
 
@@ -62,6 +64,60 @@
 ### 1.5 普通物资箱（E04）
 
 靠近按 F 打开。左栏「容器」显示随身物品与承重，点单件存入。右栏「箱子」显示箱内战利品和待领血针，点单件取出或领取。右下「全部取出」沿右栏顺序操作，跳过超重物品，最后尝试领取血针。未能装下的物品保留并提示。关闭按钮或 Esc 返回探索。初始房转化储物箱仍用原单向转存界面。
+
+### 1.6 枯笔暗金非文字视觉基准（UI-001 / UI01-A/B/C 已实施，待负责人实机视觉验收）
+
+本节记录 UI01-A/B/C 的实际实现。状态区分：**已确认方向**为 UI-001 的枯笔暗金方向与色板用途分工；**已获负责人验收的文字体系**仍为 V05-B1/V05-B2（字体、字重、字号、左下硬阴影与 7 个 `Ink*` Variation 未改）；下列具体笔触/侵蚀/圆环/断角数值为首轮试验参数，**尚未获负责人实机视觉验收**。
+
+#### 色彩系统（色值已确认，Alpha 为首轮基准）
+
+| 名称 | HEX | 用途与常用 Alpha |
+| --- | --- | --- |
+| ink_black | `#080A0C` | 负空间、进度条底槽、冷却遮罩（遮罩 Alpha 0.62）、Dimmer 统一 RGB（保留原 Alpha） |
+| charcoal | `#14171A` | 主面板底 Alpha 0.92、Tooltip 底 Alpha 0.95、次级面板底 Alpha 0.45 |
+| bone | `#E4E9D8` | 图标主体 Alpha 1.00、激活/选中/悬停残环 Alpha 1.00、血条轮廓与受损缓冲（缓冲 Alpha 0.65）、重要分割线中央菱形 |
+| brass | `#9E753F` | 暗金主结构：常态残环 Alpha 0.80、主分割线 Alpha 0.80、普通细框 Alpha 0.45、悬停底刷 Alpha 0.78、细框/次级边框 Alpha 0.30 |
+| rust | `#7A2C26` | 仅功能警示：血条填充、锁定交叉干笔划痕、体力耗尽闪烁警示 |
+
+禁止新增蓝/紫/绿装饰色、高饱和金黄、全局发光、金属渐变或玻璃拟物效果；已有业务功能色与文本功能色不在非文字层强行改写范围（`FlashOverlay` 非文字反馈收拢为骨白/暗红）。
+
+#### 三类 Shader 与职责
+
+| Shader | 模式与职责 |
+| --- | --- |
+| `Arts/UI/InkBrass/ui_ink_stroke.gdshader` | `mode` 0 普通枯笔（两端笔丝收锋、中段枯笔飞白与骨白笔尖微强调）、1 细分割线（尖细渐收，`diamond_amount` 控制中央骨白菱形）、2 按钮悬停刷底（从左向右 `reveal` 展开，15%～85% × 25%～75% 文字安全区无密集破洞，底色 Alpha 取 `fill_color.a` = 0.78）、3 血条（不透明 `#080A0C` 底槽 + `#7A2C26` 左对齐填充 + 骨白上下锋线 + `buffered_progress` 骨白损失缓冲）、4 资源进度（黑墨底 + 暗金填充 + 骨白末端锋线）、5 探索体力单格（轮廓、比例、单格门槛 `split_ratio`、空槽底色闪烁） |
+| `Arts/UI/InkBrass/ui_ink_slot.gdshader` | 三段极坐标残环（12°～104°、119°～242°、258°～344°，0° 十二点顺时针），以短边为统一尺度保证任意宽高比下圆环为正圆；读取 `TextureRect.TEXTURE` 做骨白统一上色、边缘侵蚀与少量内部刻痕（短边图标 <32 侵蚀 ×0.25 且关内刻痕，32～63 ×0.60，≥64 全量）；锁定时叠加 ±42° 暗红交叉干笔划痕 |
+| `Arts/UI/InkBrass/ui_ink_panel.gdshader` | `mode` 0 主面板（`#14171A` 92% 底、距边 5px 的 1px 暗金微损内框 Alpha 0.45、四角 12px 短笔、4px 切角）；1 次级面板（底 Alpha 0.45、细框 Alpha 0.30、无外框四角装饰，不用于卡片墙）；2 按钮断角与选中底（Default 仅四角 `min(10px, 短边×0.25)` 断角无实心背景；Pressed 切深炭底 + 左上/右下两处斜向骨白刀锋，刀长 `min(12% 宽, 24px)`；`selected_amount` 提供暗金深底选中背衬）；3 按键框（用于样板，正式 F 键框待文字专项）；4 Tooltip（底 0.95、细框 0.55、四角 8px）；5 选中行底衬（黄铜干刷外缘 + 文字安全区按 sRGB 0.55 骨白混合的连续暖黄铜底衬，兼容既有 `set_inverse_text` 深字，深字对比度约 7:1，边缘仍暗金干刷） |
+
+颜色 Uniform 使用 `source_color` 并在输出时转回 sRGB，噪声统一用 `textureLod(..., 0.0)` 采样避免细笔触 mip 平均成光滑色块。所有 Shader 均为 `canvas_item` + `unshaded`，不使用 `TIME` 推进，静止时完全稳定；实例参数全部通过 `set_instance_shader_parameter()` 传递，共享 `ShaderMaterial` 运行时不写入、不 `duplicate()`、不改 `mode`。
+
+#### 槽位状态与优先级
+
+- Normal：骨白图标 100% + 暗金残环 80%，无持续动画。
+- Hover：外环由暗金过渡到骨白、图标在 Shader 内缩放至 1.05（不改控件尺寸与命中区域），环外 4 条短促静态锐利笔锋，无模糊光晕。
+- Selected：`is_selected` 保持骨白高亮环，鼠标移出不消失；Hover 退出不影响 Selected。
+- Cooldown：图标明度 ×0.35，从十二点顺时针绘制 `cooldown_ratio` 扇形 `ink_black` 遮罩（Alpha 0.62，`ratio=1` 完整覆盖、`0` 完全消失）；冷却比例只来自快照/业务数据，禁止按现实时间倒数。原有 `CooldownBar` 保留 `visible`/`value` 并叠加细枯笔进度。
+- Locked：`is_locked` 独立叠加两条 ±42° 暗红交叉干笔划痕；锁定与冷却可同时存在（冷却扇形与锁线均保留）。槽位 `locked` 视觉绝不改原生 `button.disabled = false`。
+- Empty：只显示 Alpha 0.30 暗金断环与现有占位文字，不显示锁线或伪冷却。主体辨识优先级 `Empty > Locked > Cooling > Selected > Hover > Normal`，冷却遮罩与锁划痕独立叠加。
+
+#### 图标与占位输入规范
+
+未来正式图标输入为 **透明底 PNG + 白色单色硬剪影**（四周留 10%～15% 安全距离，结构细节用透明镂空表达），Shader 只负责上色、侵蚀、刻痕与外环。无源图标或面板/笔触绘制时统一使用共享的 **1×1 纯白 `ImageTexture`**（由 `InkBrassVisual.white_texture()` 延迟创建一次）作为全矩形绘制输入；`IconPlaceholder` Label（如「针」「—」）不挂 Shader，位于残环层之后绘制、保持完整明亮。战斗四槽缺图时继续显示「针 / —」占位。
+
+#### 材质预设与共享表现入口
+
+- 共享材质目录 `Arts/UI/InkBrass/Materials/`：13 个规定预设（`stroke_brass`、`stroke_bone`、`stroke_hp`、`stroke_resource`、`stroke_hover`、`stroke_divider`、`stroke_stamina`、`slot_standard`、`panel_standard`、`panel_secondary`、`panel_button`、`panel_keycap`、`panel_tooltip`）+ 获准专用 `panel_selected.tres`（列表/背包卡片选中底衬）。全部引用各自 Shader 与同一 `ui_ink_noise.tres`（512×512 seamless，FastNoiseLite seed `17031`、frequency `0.035`、Simplex Smooth、FBM 4 octaves）。选中行菱形由实例 `diamond_amount` 控制，无需复制材质。
+- `UI/InkBrass/ink_brass_visual.gd`（`InkBrassVisual extends TextureRect`）：独立非输入装饰层。核心方法：`configure(preset, source=null) -> bool`、`set_progress(value, buffered=false)`（`buffered=true` 时扣血 0.25s `TRANS_QUAD/EASE_OUT` 骨白缓冲、治疗立即取消、同值不重启动画）、`set_hovered(active, animate=true)`（进入 0.10s / 退出 0.15s，模式 2 同步 `reveal`）、`set_pressed_visual`（立即按压、0.10s 释放恢复）、`set_selected_visual`、`set_disabled_visual`（装饰 Alpha 0.40，不改整个按钮 `modulate`）、`set_slot_visual(...)`、`set_stamina_visual(...)`、`reset_visual()`；`resized` 信号同步 `control_size`，无 `_process` 轮询。
+- `UI/InkBrass/ink_brass_skin.gd`（`InkBrassSkin extends RefCounted`，无全局节点表、无 SceneTree 扫描）：`apply_button` / `refresh_button`、`apply_panel(panel, variant, replace_stylebox=true, pad=0)`（variant 0～5 对应上述 Panel 模式）、`apply_selection`、`apply_divider(target, important)`、`apply_hseparator`、`apply_progress(target, preset, buffered=false)`、`apply_stroke`、`apply_selection`、候选外框 `apply_outer_frame_button`（含完整卡面的候选按钮只加最外部断角框，不遮卡面）、`apply_backdrop`、`make_panel_transparent`、`make_button_styles_transparent`、`tint_dimmer`、`remove_skin(target)`（断开自身信号并恢复原局部 StyleBox/颜色/纹理覆盖，不动 InkTextStyle 适配层）。普通按钮在 `InkTextStyle.apply_button` 之后安装，装饰层用内部节点 + `show_behind_parent` 配透明保留边距 StyleBox 置于原生文字与 `InkButtonTextOverlay` 下方；非 Panel/Margin 容器用内部 `Node2D` 宿主避免容器分配零高度。BoxContainer 类目标不往业务列表容器添加额外行节点，装饰节点不计入 `get_child_count()`。
+- 原血条、战斗快捷栏 Slot 结构与业务信号全部保留；体力条安装失败时回退原 `_draw()` 矩形路径，`ExplorationStaminaBar` 的 `LIMITS`、预设结构、参数范围与用户手动颜色完整保留；卡面、地图、手部、RuntimeTuner、原生意外窗口标题栏、SpinBox 编辑区与原生滚动/下拉项未纳入本轮，仍保留原表现。
+
+#### 已接入界面与未验证边界
+
+- UI01-B 已通过局部安装覆盖原白墨控件、GlobalTheme 默认米黄按钮和普通局部面板：主菜单、基地确认弹窗按钮、BackpackItemRow、PlayerMenu（Frame、页签、分类按钮、分割线、槽位操作与使用按钮、WeightBar 容量/重量条）、WarehousePanel（含动态行与 +/- /全部/取 1/存 1 按钮）、基地医疗台（配方行选中/Hover/字色与数量按钮）、武器架与嵌入双牌组编辑器、ConversionStoragePanel（含普通箱与转存箱）、远征医疗台（替换原暖金选中框为共享暗金表现）、CardWorkbench（面板、按钮、候选最外框、删除确认框）、远征结算三面板（胜利/失败/重试）。
+- UI01-C 已接入：玩家/敌人血条与 250ms 受损缓冲、AP 骨白/暗金菱形与恢复条、战斗操作三按钮、意图外框与 IntentTooltip/SlotTooltip、战斗四槽残环/图标/冷却/锁定/占位与 CooldownBar、背包 QuickSlotView 选中底衬与悬停、WeightBar、探索体力分段、共享 F 提示 `InkLine`（72% 定位不变）。
+- 未改：文字体系、玩法逻辑、冷却结束时间、存档结构、`project.godot`、`GlobalTheme.tres`、`InkTextStyle.gd`、V05-A 51 项布局参数与 `_layout_baseline` 捕获顺序、手牌负间距命中算法、调参器保存格式与 RuntimeTuner 界面本身。
+- 已知既有文字/布局边界（非本轮引入、按范围未改）：部分原 `custom_minimum_size` 为 130～136px 的「关闭 (Esc)」按钮在全局默认字号 32 下原已触发省略；`CardWorkbench` 删除确认按钮在 `GlobalTheme` 未提交字体改动（原生 Medium 计算最小宽、覆盖 Label 用 Bold 字重）下存在少量字宽外溢。文字体系调整需另开批准任务。
+- 技术验证：无头专项 `ink_brass_render_test` 132/0，真实 Forward+ GPU 像素专项 144/0（含 12 实例隔离、0/1/25/50/75/100 比例与单调宽度、正圆残环断口、冷却 0/1、锁线隔离、悬停面积增加、材质参数 Inspector 修改可见）；8 项无头回归除上述既有字体基线 4 项外全绿；5 项真实 Forward+ 窗口回归（render GPU、V05-A 布局、体力、BaseVisual 366/0、InkText 271/4 同基线）与主场景启动验证通过；5 种物理分辨率实拍覆盖基地、远征、工作台、储物箱、医疗台与真实战斗结算。负责人实机审美与手感验收仍待完成。
 
 ## 2. 白墨如何传递信息｜待实测
 
@@ -157,7 +213,7 @@ R02 将原 `StaminaPips` 与 `ManaPips` 两组体力/法力菱形统一替换为
 
 ## 4. 玩家背包样板｜负责人已接受，试玩版沿用
 
-试玩版以背包与共享顶部导航的完成度为基准，沿用白墨笔触、信息层级和反馈节奏。下面的参数对应背包，其他界面按阅读距离和操作方式适配。
+试玩版以背包与共享顶部导航的完成度为基准，沿用其信息层级和反馈节奏；非文字笔触自 UI-001 起改用枯笔暗金（见 §1.6，白墨反显深字契约由暖黄铜骨白底衬承接），下列交互参数与旧白墨数值仅作历史对照。
 
 - **构图。** 左侧按种类列出名称、数量与总重量，底部固定随身承重。右侧展示单重、总重与逐行单件产出，有图标才展开。无独立分类栏、空格阵列、全屏遮罩或不透明面板。空背包隐藏详情，基地不展示远征承重。
 - **表现。** 思源黑体配白墨与左下偏移硬阴影（B2 起统一替代原粗暗边，选中反显规则按视觉设计 §3.5）。首行默认反显，悬停与键盘焦点使用细线。切回背包保留选择与滚动，关闭后重新打开从第一项开始。行内为墨迹右侧收锋预留 58 个设计像素，避免单位压在飞白上。
@@ -233,7 +289,7 @@ R02 将原 `StaminaPips` 与 `ManaPips` 两组体力/法力菱形统一替换为
 基地武器架复用 `Facility/testcardeditor/InteractionArea`，屏幕提示为 `[F]  使用武器架`（复用共享 `InteractionPrompt`）。按 F 打开 `BaseSystem/UI/WeaponRackPanel.tscn`（`Modal.DECK_EDITOR` 复用），Esc 或右上角「关闭 (Esc)」退出并恢复移动、视角、鼠标捕获与二维左手持灯。模态期间与 Tab 背包、仓库、分解台、医疗台、远征确认和开发修改器互斥；修改器打开时不能打开武器架。
 
 - **左右分栏。** 外层为单一墨色面板 + 0.52 半透明暗遮罩。左栏固定为当前装备独立区域、架上武器滚动列表（含 `空位` 占位行）、持有/上限与架位用量（如「架位 3/4」「持有武器：4 / 5 把」）及底部装备按钮；右栏嵌入共享 `WeaponDeckEditor`（实例名 `DeckEditor`），保持上方实战（显示 `实战牌组 X/20`）、下方备用（显示 `备用牌组 N`）、选中武器名与拖拽/右键提示。BaseUI 下不再保留第二个基地牌组编辑器实例。
-- **装备与选中区分。** 当前选中行使用白墨笔触反显 + 深色文字，悬停显示底部细墨线；已装备武器位于「当前装备」独立区并带暖金「已装备」文字标识。选中当前装备时装备按钮禁用、显示「已装备」；选中未装备武器且业务允许换装时按钮可用、显示「装备所选武器」。同型号武器按 `owned_weapons` 稳定顺序显示编号（如 `testweapon 01`、`testweapon 02`），换装和刷新不改变编号；编号只用于展示。`WeaponData` 当前无图标字段，列表以文字展示，不伪造图标。
+- **装备与选中区分。** 当前选中行保留深色文字反显契约，非文字底衬已按 §1.6 换为暖黄铜骨白选中底衬，悬停显示底部暗金枯笔线（原白墨笔触描述仅作历史）；已装备武器位于「当前装备」独立区并带暖金「已装备」文字标识。选中当前装备时装备按钮禁用、显示「已装备」；选中未装备武器且业务允许换装时按钮可用、显示「装备所选武器」。同型号武器按 `owned_weapons` 稳定顺序显示编号（如 `testweapon 01`、`testweapon 02`），换装和刷新不改变编号；编号只用于展示。`WeaponData` 当前无图标字段，列表以文字展示，不伪造图标。
 - **嵌入式双牌组编辑。** 嵌入模式下 `WeaponDeckEditor` 不显示自身 `Dimmer`、外框样式、内部关闭按钮与内部状态行（避免双重遮罩、重复标题/关闭按钮）；选中武器标题行和卡牌交互提示保留。切换选中武器或重新打开建立新 `session_id` 会话，旧拖拽载荷、旧右键回调立即失效；同武器刷新复用当前会话并保留滚动位置。左键拖放或右键移牌均限定在同一把选中武器的实战与备用牌组之间，目标末尾追加，实战满 20 拒绝并在窗口底部唯一状态栏显示原因。共享编辑器的独立窗口模式、远征工作台（`EXPEDITION_EDIT` / `EXPEDITION_DELETE_SELECT`）和 Tab 只读页维持原模式。
 - **空武器与空牌组状态。** 合法零武器档案显示 0/4、四个空位、「当前无装备武器」和右侧空状态说明（明确不自动补发武器、商店尚未接入暂不可领取），装备按钮禁用、嵌入编辑器不生成任何卡牌节点。某把武器实战牌组为 0 时底部提示新出征前至少放入 1 张实战牌；不自动补牌。
 - **反馈与保存可见性。** 换装成功立即保存并在底部状态栏显示「已装备并保存：…」，选中保持刚装备武器、装备标识与架位数同步刷新；移牌成功立即保存并显示「已移动卡牌并保存。」。失败显示业务层具体原因（容量满、跨武器拒绝、版本过期、保存失败等），按返回的最新快照同步 revision，面板保持可操作；单纯打开、切换查看与关闭不写盘。

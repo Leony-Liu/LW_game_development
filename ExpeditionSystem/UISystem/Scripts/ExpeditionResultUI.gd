@@ -4,6 +4,7 @@ class_name ExpeditionResultUI
 extends CanvasLayer
 
 const InkStyle = preload("res://UI/InkTextStyle.gd")
+const BrassSkin = preload("res://UI/InkBrass/ink_brass_skin.gd")
 
 signal victory_confirmed
 signal restart_requested
@@ -31,6 +32,24 @@ func _ready() -> void:
 	InkStyle.apply_button(confirm_button, &"action")
 	InkStyle.apply_button(restart_button, &"action")
 	InkStyle.apply_button(extraction_retry_button, &"action")
+	BrassSkin.apply_button(confirm_button)
+	BrassSkin.apply_button(restart_button)
+	BrassSkin.apply_button(extraction_retry_button)
+	if victory_panel is ColorRect:
+		BrassSkin.tint_dimmer(victory_panel as ColorRect)
+	if game_over_panel is ColorRect:
+		BrassSkin.tint_dimmer(game_over_panel as ColorRect)
+	if extraction_retry_panel is ColorRect:
+		BrassSkin.tint_dimmer(extraction_retry_panel as ColorRect)
+	var v_inner := victory_panel.get_node_or_null("CenterContainer/PanelContainer") as Control if victory_panel != null else null
+	var g_inner := game_over_panel.get_node_or_null("CenterContainer/PanelContainer") as Control if game_over_panel != null else null
+	var r_inner := extraction_retry_panel.get_node_or_null("Center/Panel") as Control if extraction_retry_panel != null else null
+	if v_inner != null:
+		BrassSkin.apply_panel(v_inner, BrassSkin.PANEL_VARIANT_STANDARD)
+	if g_inner != null:
+		BrassSkin.apply_panel(g_inner, BrassSkin.PANEL_VARIANT_STANDARD)
+	if r_inner != null:
+		BrassSkin.apply_panel(r_inner, BrassSkin.PANEL_VARIANT_STANDARD)
 
 
 # 展示对应结果，并将键盘焦点交给唯一操作按钮。
@@ -49,6 +68,8 @@ func show_result(is_player_victory: bool, progress: Dictionary = {}) -> void:
 		confirm_button.grab_focus()
 	else:
 		restart_button.grab_focus()
+	BrassSkin.refresh_button(confirm_button)
+	BrassSkin.refresh_button(restart_button)
 
 
 # 结果处理成功后隐藏面板。
@@ -75,6 +96,7 @@ func show_return_retry(title_text: String, message_text: String) -> void:
 		message_label.text = message_text
 	extraction_retry_panel.show()
 	extraction_retry_button.grab_focus()
+	BrassSkin.refresh_button(extraction_retry_button)
 
 
 # 死亡损失保存失败时保留失败面板并显示可重试原因。
@@ -87,6 +109,7 @@ func show_death_return_status(message_text: String) -> void:
 		status_label.show()
 	restart_button.disabled = false
 	InkStyle.refresh_button_style(restart_button)
+	BrassSkin.refresh_button(restart_button)
 	restart_button.grab_focus()
 
 
