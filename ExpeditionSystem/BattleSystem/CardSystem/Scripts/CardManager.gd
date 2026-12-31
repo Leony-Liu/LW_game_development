@@ -7,8 +7,10 @@ const CombatUILayoutType = preload("res://ExpeditionSystem/BattleSystem/Scripts/
 
 # 绑定手牌展示节点
 @export var player_hand_deck: PlayerHandDeck
-# 手牌上限
-@export var hand_limit: int
+# 手牌上限（主动补牌补到此上限）
+@export var hand_limit: int = 5
+# 战斗开始起手抽牌数量（与主动补牌目标解耦）
+@export var initial_hand_size: int = 5
 
 #region 向上汇报信号
 signal deck_initialized(deck_size: int)
@@ -16,6 +18,9 @@ signal card_drawn(runtime_card: RuntimeCard)
 signal card_play_requested(runtime_card: RuntimeCard)
 signal card_played(runtime_card: RuntimeCard)
 signal card_play_presentation_completed(runtime_card: RuntimeCard)
+# 主动弃牌意图向上提交 BattleManager 仲裁费用，不直接本地扣费
+signal card_discard_requested(runtime_card: RuntimeCard)
+# 卡牌已进入弃牌堆的通知（正常出牌、主动弃牌均会发出，不用于扣费）
 signal card_discarded(runtime_card: RuntimeCard)
 signal discard_shuffled_into_draw(shuffled_amount: int)
 signal hand_pile_cleared()
@@ -34,7 +39,7 @@ func _ready() -> void:
 		return
 	player_hand_deck.card_play_requested.connect(_on_hand_deck_card_play_requested)
 	player_hand_deck.card_play_exit_finished.connect(_on_card_play_exit_finished)
-	player_hand_deck.card_discard_requested.connect(discard_card)
+	player_hand_deck.card_discard_requested.connect(_on_hand_deck_card_discard_requested)
 	player_hand_deck.card_hover_changed.connect(card_hover_changed.emit)
 	if not player_hand_deck.hand_layout_metrics_changed.is_connected(_on_hand_layout_metrics_changed):
 		player_hand_deck.hand_layout_metrics_changed.connect(_on_hand_layout_metrics_changed)
@@ -148,8 +153,20 @@ func initialize(player_deck: Array[RuntimeCard]) -> bool:
 	draw_pile.shuffle()                 
 	deck_initialized.emit(draw_pile.size())
 	print("已成功初始化卡牌系统，牌堆数量：", draw_pile.size())
-	draw_cards_to_limit()
+	draw_initial_hand()
 	return true
+
+# 开战起手抽 initial_hand_size（不超过 hand_limit），不收取主动补牌费用。
+func draw_initial_hand() -> int:
+	return draw_cards(mini(initial_hand_size, hand_limit))
+
+# 预计算当前可抽入手牌的数量（考虑空位与抽牌堆+可洗回弃牌堆总量，纯只读）。
+func preview_player_draw_count() -> int:
+	var space := maxi(0, hand_limit - hand_pile.size())
+	if space == 0:
+		return 0
+	return mini(space, draw_pile.size() + discard_pile.size())
+
 
 # 补齐手牌并返回实际抽到的数量，供上层决定是否支付资源。
 func execute_player_draw_action() -> int:
@@ -199,6 +216,16 @@ func draw_cards(amount: int) -> int:
 		drawn_count += 1
 	return drawn_count
 
+# 出牌预检：卡牌在手牌中且对应卡面允许进入确认状态。
+func can_play_card(runtime_card: RuntimeCard) -> bool:
+	if runtime_card == null or not hand_pile.has(runtime_card) or player_hand_deck == null:
+		return false
+	var card_ui := player_hand_deck.find_card_ui(runtime_card)
+	if card_ui != null and card_ui.state not in [CardLogic.CardState.IDLE, CardLogic.CardState.REQUESTING_PLAY]:
+		return false
+	return true
+
+
 # 出牌
 func _on_hand_deck_card_play_requested(runtime_card: RuntimeCard) -> void:
 	if not hand_pile.has(runtime_card):
@@ -206,27 +233,23 @@ func _on_hand_deck_card_play_requested(runtime_card: RuntimeCard) -> void:
 		return
 	card_play_requested.emit(runtime_card)
 
-func confirm_play_card(runtime_card: RuntimeCard) -> bool:
-	var current_index = hand_pile.find(runtime_card)
-	if current_index == -1: 
-		return false
 
-	# 1. 从手牌移除并向外汇报
+# 确认出牌业务提交：移出手牌进入弃牌堆；无离场动画或缺卡面节点也保证离场通知闭环，不当作业务失败。
+func confirm_play_card(runtime_card: RuntimeCard) -> bool:
+	if not can_play_card(runtime_card):
+		return false
+	var current_index := hand_pile.find(runtime_card)
 	hand_pile.remove_at(current_index)
 	card_played.emit(runtime_card)
 
-	# 2. 通知手牌节点触发 CardLogic 的飞出动画（新增）
 	var presentation_started := player_hand_deck.confirm_play(runtime_card)
-	if not presentation_started:
-		push_warning("CardManager ： Card %d play visual did not start; action continues without a presentation wait" % runtime_card.card_id)
-
-	# 3. 消耗卡牌上绑定的“出牌计数类”Buff（新增）
 	runtime_card.consume_action_event()
-
-	# 4. 压入弃牌堆（原逻辑保留）
 	discard_pile.append(runtime_card)
 	card_discarded.emit(runtime_card)
-	return presentation_started
+	if not presentation_started:
+		push_warning("[CardManager] Card %d 无可用卡面节点，牌堆已提交并延后补发离场完成。" % runtime_card.card_id)
+		card_play_presentation_completed.emit.call_deferred(runtime_card)
+	return true
 
 
 # 手牌子场景报告已确认出牌的离场表现完成。
@@ -237,18 +260,32 @@ func cancel_play_card(runtime_card: RuntimeCard) -> void:
 	# 通知手牌节点触发 CardLogic 的飘红与回弹动画
 	player_hand_deck.reject_action(runtime_card)
 
-# 弃牌
+
+# 主动弃牌预检：只校验手牌归属、输入锁与卡面状态，不扣费。
+func can_discard_card(runtime_card: RuntimeCard) -> bool:
+	if runtime_card == null or player_hand_deck == null or player_hand_deck.is_input_locked:
+		return false
+	var current_index := hand_pile.find(runtime_card)
+	if current_index == -1:
+		return false
+	var card_ui := player_hand_deck.find_card_ui(runtime_card)
+	if card_ui != null and card_ui.state not in [CardLogic.CardState.IDLE, CardLogic.CardState.REQUESTING_DISCARD]:
+		return false
+	return true
+
+
+# 执行一次已获上层批准的主动弃牌：只移动手牌到弃牌堆并发通知，本身绝不扣 AP。
 func discard_card(runtime_card: RuntimeCard) -> bool:
-	var current_index = hand_pile.find(runtime_card)
-	if current_index == -1 or player_hand_deck.is_input_locked:
+	if not can_discard_card(runtime_card):
 		player_hand_deck.reject_action(runtime_card)
 		return false
 
 	if not player_hand_deck.confirm_discard(runtime_card):
 		player_hand_deck.reject_action(runtime_card)
 		return false
-	hand_pile.remove_at(current_index)
-
+	var current_index := hand_pile.find(runtime_card)
+	if current_index >= 0:
+		hand_pile.remove_at(current_index)
 	discard_pile.append(runtime_card)
 	card_discarded.emit(runtime_card)
 	return true
@@ -261,12 +298,20 @@ func discard_all_hand_pile() -> void:
 		card_discarded.emit(card)
 	hand_pile_cleared.emit()
 
-# 开局补齐手牌并返回实际抽牌数。
+# 补满至当前 hand_limit 并返回实际抽牌数（供兼容调用；开局请用 draw_initial_hand）。
 func draw_cards_to_limit() -> int:
 	var draw_amount = hand_limit - hand_pile.size()
 	if draw_amount > 0:
 		return draw_cards(draw_amount)
 	return 0
+
+
+# 手牌容器向上转发的主动弃牌意图，转发给 BattleManager 统一仲裁。
+func _on_hand_deck_card_discard_requested(runtime_card: RuntimeCard) -> void:
+	if not hand_pile.has(runtime_card):
+		player_hand_deck.reject_action(runtime_card)
+		return
+	card_discard_requested.emit(runtime_card)
 #endregion
 
 #region 内部方法

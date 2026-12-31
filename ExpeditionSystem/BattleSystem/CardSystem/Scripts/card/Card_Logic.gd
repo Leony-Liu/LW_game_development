@@ -3,6 +3,8 @@
 extends Control
 class_name CardLogic
 
+const TextFormatter = preload("res://Scripts/CardData/CardTextFormatter.gd")
+
 # 定义卡牌 UI 当前所处的交互状态。
 enum CardState {
 	DRAWING,
@@ -40,6 +42,8 @@ signal hovered_stats_updated(runtime_card: RuntimeCard)
 
 # 保存当前 UI 对应的 RuntimeCard。
 var runtime_card: RuntimeCard
+# 保存静态展示模板引用，供语言切换通知直接重算文本，不创建实例。
+var _displayed_card_data: CardData = null
 # 保存当前卡牌 UI 状态。
 var state: CardState = CardState.DRAWING
 # 保存鼠标当前是否位于卡牌范围。
@@ -47,6 +51,8 @@ var is_hovered: bool = false
 var _is_system_locked: bool = false
 var _discard_mode_active: bool = false
 @onready var _cost_label: Label = cost_digits.get_node("Digit")
+@onready var _name_size := name_label.get_theme_font_size("font_size")
+@onready var _description_size := description.get_theme_font_size("font_size")
 # 保留兼容属性并通过状态判断是否锁定。
 var is_locked: bool:
 	get:
@@ -55,6 +61,7 @@ var is_locked: bool:
 # 初始化组件并准备抽牌动画。
 func _ready() -> void:
 	animation.setup(self, %Visuals)
+	resized.connect(_fit_card_text)
 	if presentation_only:
 		return
 	animation.prepare_draw()
@@ -73,8 +80,9 @@ func _ready() -> void:
 # 注入 RuntimeCard 并在布局完成后播放抽牌动画。
 func setup(in_runtime_card: RuntimeCard) -> void:
 	runtime_card = in_runtime_card
-	
-	runtime_card.stats_updated.connect(_update_visuals)
+	_displayed_card_data = null
+	if not runtime_card.stats_updated.is_connected(_update_visuals):
+		runtime_card.stats_updated.connect(_update_visuals)
 	_update_visuals()
 	
 	# 等待 HBoxContainer 完成 Card 的最终尺寸和排版。
@@ -92,6 +100,7 @@ func display_instance(card: CardInstance) -> void:
 		push_error("[CardLogic] 静态展示失败：必须启用 presentation_only。")
 		return
 	if card.card_data == null:
+		_displayed_card_data = null
 		name_label.text = "模板不可用（ID %d）" % card.card_id
 		description.text = ""
 		cost_digits.hide()
@@ -105,32 +114,79 @@ func display_card_data(data: CardData) -> void:
 	if not presentation_only or data == null:
 		push_error("[CardLogic] 模板展示失败：需要静态展示模式和有效 CardData。")
 		return
-	var resource_type := CardData.resource_for_card_type(data.card_type)
-	var cost := data.stamina_cost if resource_type == "stamina" else data.mana_cost
-	_display_data(data.name, data.description, maxi(cost, 0), data.card_type)
+	_displayed_card_data = data
+	var cost := maxi(data.action_cost, 0)
+	var text_data := TextFormatter.format_static_card(data)
+	_display_data(str(text_data["name"]), str(text_data["description"]), cost, data.category)
 
-# 静态和战斗卡面共用名称、效果和白色费用。
+# 静态和战斗卡面共用名称、效果和白色费用；换行交给 Label 自动换行与翻译文本显式换行。
 func _display_data(card_name: String, card_description: String, cost: int, card_type: int) -> void:
-	name_label.text = tr(card_name)
-	description.text = tr(card_description).replace("，", "，\n").replace("并使", "并使\n")
+	name_label.text = card_name
+	description.text = card_description
 	if type_label != null:
 		type_label.text = CardData.CardType.find_key(card_type)
 	_cost_label.text = str(cost)
 	cost_digits.show()
+	_fit_card_text()
 
-# 按战斗实例刷新当前费用，保留悬停预告通知。
+# 按卡面逻辑尺寸分配空间，避免多语言切换或动态数值改变后沿用缩小的字号。
+func _fit_card_text() -> void:
+	var title := name_label.get_parent() as MarginContainer
+	var body := description.get_parent() as MarginContainer
+	var cost := cost_digits.get_parent() as MarginContainer
+	_fit_label(name_label, _name_size, title.custom_minimum_size.y)
+	var available := size.y - cost.get_combined_minimum_size().y - title.custom_minimum_size.y
+	if type_label != null and type_label.get_parent().visible:
+		available -= type_label.get_parent().get_combined_minimum_size().y
+	_fit_label(description, _description_size, available)
+
+# 使用 Label 实际换行和字体度量，二分寻找满足行数与高度限制的最大字号。
+func _fit_label(label: Label, original: int, height: float) -> void:
+	var margin := label.get_parent() as MarginContainer
+	var width := size.x - margin.get_theme_constant("margin_left") - margin.get_theme_constant("margin_right")
+	height -= margin.get_theme_constant("margin_top") + margin.get_theme_constant("margin_bottom")
+	if width <= 0 or height <= 0:
+		return
+	label.size.x = width
+	var low := 1
+	var high := original
+	var candidate := original
+	while low <= high:
+		label.add_theme_font_size_override("font_size", candidate)
+		var fits_lines := label.max_lines_visible < 0 or label.get_line_count() <= label.max_lines_visible
+		if fits_lines and label.get_minimum_size().y <= height:
+			if candidate == original:
+				return
+			low = candidate + 1
+		else:
+			high = candidate - 1
+		candidate = (low + high) >> 1
+	label.add_theme_font_size_override("font_size", maxi(1, high))
+
+# 按战斗实例刷新当前有效数值与本地化文本，保留悬停预告通知。
 func _update_visuals() -> void:
 	if not runtime_card:
 		return
-	
+	var text_data := TextFormatter.format_runtime_card(runtime_card)
 	_display_data(
-		str(runtime_card.card_data.get("name", "未命名")),
-		str(runtime_card.card_data.get("description", "")),
+		str(text_data["name"]),
+		str(text_data["description"]),
 		runtime_card.get_resource_cost(),
-		int(runtime_card.card_data.get("card_type", 0))
+		runtime_card.get_category()
 	)
 	if is_hovered and state == CardState.IDLE:
 		hovered_stats_updated.emit(runtime_card)
+
+# 语言切换时 Godot 原生广播该通知，直接按原模板/RuntimeCard 重算文本而不重建实例或重复连信号。
+func _notification(what: int) -> void:
+	if what != NOTIFICATION_TRANSLATION_CHANGED:
+		return
+	if not is_node_ready() or not is_instance_valid(name_label) or not is_instance_valid(description):
+		return
+	if runtime_card != null:
+		_update_visuals()
+	elif _displayed_card_data != null and presentation_only:
+		display_card_data(_displayed_card_data)
 
 #region 交互触发
 # 左键按当前手牌模式发送请求并等待上层确认。
@@ -187,24 +243,28 @@ func _clear_hover_for_action() -> void:
 #endregion
 
 #region 动画触发
-# 上层确认出牌成功后才播放出牌动画。
+# 上层确认出牌成功后进入离场态；即使无离场动画也补发离场通知，保证节点与状态收口。
 func confirm_play() -> bool:
-	if state != CardState.REQUESTING_PLAY:
+	if state != CardState.REQUESTING_PLAY and state != CardState.IDLE:
 		return false
-	
-	if not animation.play_card_played():
-		return false
+
 	state = CardState.EXITING
+	_clear_hover_for_action()
+	if not animation.play_card_played():
+		exit_finished.emit.call_deferred(runtime_card)
 	return true
 
-# 上层确认弃牌成功后才播放弃牌动画。
+# 上层确认弃牌成功后进入离场态；支持直接业务调用与卡面点击，缺动画时补发离场通知。
 func confirm_discard() -> bool:
-	if state != CardState.REQUESTING_DISCARD:
+	if state != CardState.REQUESTING_DISCARD and state != CardState.IDLE:
 		return false
-	
+
 	state = CardState.EXITING
+	_clear_hover_for_action()
 	animation.set_discard_target(false)
 	animation.play_discard()
+	if not bool(animation.get("is_transform_initialized")):
+		exit_finished.emit.call_deferred(runtime_card)
 	return true
 
 # 上层拒绝请求后恢复交互并播放错误反馈。

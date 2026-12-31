@@ -3,6 +3,8 @@
 class_name RuntimeCard
 extends RefCounted
 
+const TextFormatter = preload("res://Scripts/CardData/CardTextFormatter.gd")
+
 signal stats_updated 
 
 var card_id: int
@@ -20,9 +22,11 @@ func _init(id: int, raw_data: Variant, instance_uid: String = "") -> void:
 		card_data = raw_data.duplicate(true)
 	elif raw_data != null and raw_data.has_method("get_property_list"):
 		for prop in raw_data.get_property_list():
-			var prop_name = prop["name"]
+			var prop_name := String(prop["name"])
+			if prop_name in ["stamina_cost", "mana_cost", "card_type"]:
+				continue
 			var value = raw_data.get(prop_name)
-			if typeof(value) == TYPE_DICTIONARY:
+			if typeof(value) in [TYPE_DICTIONARY, TYPE_ARRAY]:
 				card_data[prop_name] = value.duplicate(true)
 			else:
 				card_data[prop_name] = value
@@ -72,24 +76,48 @@ func consume_action_event() -> void:
 #endregion
 
 #region 让外部脚本读取数据
-# 返回本牌出牌时需要支付的资源键。
+# 统一支付资源键恒为 action_points，与主分类无关。
 func get_resource_type() -> String:
-	return CardData.resource_for_card_type(int(card_data.get("card_type", CardData.CardType.Attack)))
+	return "action_points"
 
-# 获取资源消耗
+# 获取当前实际生效的 AP 费用（读取 action_cost 并应用合法费用 Buff，结果非负）。
 func get_resource_cost() -> int:
-	var cost_key := get_resource_type() + "_cost"
-	var base_res_cost = float(card_data.get(cost_key, 0.0))
-	return _calculate_property("resource_cost", base_res_cost)
+	var base_res_cost := float(card_data.get("action_cost", 0.0))
+	return maxi(0, _calculate_property("resource_cost", base_res_cost))
+
+# 统一行动力费用的显式只读别名。
+func get_action_cost() -> int:
+	return get_resource_cost()
+
+# 获取唯一主分类（ATTACK / DEFENSE / UTILITY）。
+func get_category() -> int:
+	return int(card_data.get("category", CardData.CardType.UTILITY))
+
+# 查询是否拥有指定行为标签（比对内部稳定 StringName，兼容中英文输入归一）。
+func has_tag(tag: StringName) -> bool:
+	var canonical := CardData.normalize_tag(String(tag))
+	if canonical == &"":
+		return false
+	var raw_tags: Variant = card_data.get("tags", [])
+	if raw_tags is Array:
+		for item in raw_tags:
+			if StringName(String(item)) == canonical:
+				return true
+	return false
 
 # 获取时间消耗
 func get_time_cost() -> int:
 	var base_time_cost = float(card_data.get("time_cost", 0.0))
 	return _calculate_property("time_cost", base_time_cost)
 
-# 获取行动名称
+# 获取伤害有效值（供行动生成与动态描述展示共用同一计算依据）
+func get_damage() -> int:
+	var base_damage := float(card_data.get("damage", 0.0))
+	return _calculate_property("damage", base_damage)
+
+# 获取行动名称（经统一格式化入口按当前语言解析，业务身份仍只使用 card_id）
 func get_action_name() -> String:
-	return card_data.get("name", "Unknown Action")
+	return TextFormatter.get_runtime_name(self)
 
 # 获取优先级
 func get_priority() -> int:
@@ -127,13 +155,12 @@ func create_action(source_id: String, target_id: String, current_timeline: int) 
 	action.source_id = source_id
 	action.target_id = target_id
 	action.is_player = true
-	action.is_player_attack = int(card_data.get("card_type", CardData.CardType.Attack)) == CardData.CardType.Attack
+	action.is_player_attack = get_category() == CardData.CardType.ATTACK
 	action.priority = get_priority()
 	action.trigger_time = current_timeline + get_time_cost()
 
-	# 1. 计算伤害效果并装配为负向 HP 变更
-	var base_damage = float(card_data.get("damage", 0))
-	var final_damage = _calculate_property("damage", base_damage)
+	# 1. 计算伤害效果并装配为负向 HP 变更（与展示共用 get_damage 计算依据）
+	var final_damage := get_damage()
 	if final_damage > 0:
 		action.add_attribute_impact("hp", -float(final_damage))
 

@@ -167,6 +167,7 @@ func _run() -> void:
 	_key(KEY_W, false)
 	await _test_wall(world)
 	_test_tuner(em, world)
+	await _test_ap_stamina_isolation(em, world)
 	current_scene = null
 	exp.queue_free()
 	await process_frame
@@ -241,7 +242,8 @@ func _test_tuner(em, world) -> void:
 	base.visual_only = true
 	base.world_visual = tuner.world_visual
 	root.add_child(base)
-	_check(base._visual_controls_ready and base._bar_rows.is_empty() and base._player.get_tab_count() == 0, "基地模式不创建玩家调节项")
+	_check(base._visual_controls_ready and base._bar_rows.is_empty() and base._player.get_tab_count() == 0
+		and not base._navigation.has("战斗") and not base._navigation.has("行动力") and base._ap_tab_index == -1 and base._hand_tab_index == -1, "基地 visual_only 模式不创建玩家调节项也不开放战斗/行动力调参导航")
 	base.queue_free()
 	if not FileAccess.file_exists(_preset):
 		var legacy := ConfigFile.new()
@@ -262,3 +264,54 @@ func _test_tuner(em, world) -> void:
 	_check(world.get_debug_stamina().config == Stamina.defaults(), "恢复默认值")
 	tuner._set_panel_open(false)
 	_check(not paused, "关闭修改器")
+
+
+# R02 战斗 AP 与探索体力严格双向隔离：消耗/恢复/调参互不改写对方余额、进度、上限或样式。
+func _test_ap_stamina_isolation(em, world) -> void:
+	var bar = em.stamina_bar
+	world.restore_debug_stamina()
+	world.set_debug_stamina(Stamina.defaults(), true)
+	for i in 8:
+		world.player_visual.movement_resolved.emit(4.0, false, false)
+	var exp_before: Dictionary = world.get_stamina_snapshot().duplicate(true)
+	var bar_style_before: Dictionary = bar.get_style()
+	var bar_split_before: float = bar._split
+
+	var bm = em.battle_manager
+	bm.action_transition_delay = 0.0
+	var cards: Dictionary = root.get_node("AllCardData").get_cards()
+	var deck: Array[CardInstance] = []
+	for i in 10:
+		deck.append(CardInstance.new(1004, cards[1004], "iso_ap_%d_%d" % [OS.get_process_id(), i]))
+	var ed := EntityData.new("player", "player")
+	ed.max_hp = 100.0
+	ed.current_hp = 100.0
+	_check(bm.start_battle(deck, ed, 1001), "隔离 AP 战斗正常启动")
+	bm.set_presentation_ready(true)
+	bm.timeline.action_line.clear()
+	bm.entity_manager.has_enemy_actions = false
+	var ap_start: int = bm.entity_manager.get_player_action_points()
+
+	# 战斗内等待推进 AP 恢复（探索体力应完全不动）
+	bm.request_advance_time()
+	for i in 10:
+		await process_frame
+		if not bm.timeline.is_advancing:
+			break
+	bm.apply_combat_tuning(CombatTuning.create_defaults())
+	bm.set_current_action_points(0)
+	bm.refill_action_points()
+	var exp_after: Dictionary = world.get_stamina_snapshot()
+	_check(is_equal_approx(float(exp_after.current), float(exp_before.current)) and int(exp_after.maximum) == int(exp_before.maximum) and int(exp_after.segments) == int(exp_before.segments) and bar.get_style() == bar_style_before and bar._split == bar_split_before, "战斗 AP 消耗/等待恢复/调参/清空/回满均不改变探索体力与体力条")
+	_check(ap_start == 5, "战斗 AP 初始独立为 5")
+
+	# 探索体力变化也不影响战斗 AP（直接在探索侧推进体力模型快照对照战斗 AP 前后）
+	bm.set_current_action_points(2)
+	var ap_before_exp: int = bm.entity_manager.get_player_action_points()
+	world.set_debug_stamina({"segments": 4, "drain": 30.0, "regen": 20.0, "rest_delay": 1.0, "empty_delay": 2.0, "restart": 20.0}, true)
+	_check(bm.entity_manager.get_player_action_points() == ap_before_exp, "调整探索体力参数与当前值不改变战斗 AP 余额")
+
+	bm._finalize_battle_end(true)
+	await process_frame
+	world.set_debug_stamina(Stamina.defaults(), true)
+	world.restore_debug_stamina()

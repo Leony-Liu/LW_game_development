@@ -1,9 +1,11 @@
 [gd_scene format=3 uid="uid://b5bqwwplbqjgj"]
 
 [ext_resource type="Script" uid="uid://bs05jrql004kf" path="res://ExpeditionSystem/BattleSystem/CardSystem/Scripts/card/Card_Logic.gd" id="1_avhnj"]
-[ext_resource type="Texture2D" path="res://ExpeditionSystem/BattleSystem/CardSystem/Arts/CardInk.png" id="2_g70b8"]
+[ext_resource type="Texture2D" uid="uid://b77oddph1gonl" path="res://ExpeditionSystem/BattleSystem/CardSystem/Arts/CardInk.png" id="2_g70b8"]
 [ext_resource type="FontFile" uid="uid://dd5wvuws1n7tu" path="res://Arts/Fort/SourceHanSansSC-Medium.otf" id="3_3iwyx"]
+[ext_resource type="Theme" uid="uid://wupdljc1nnfi" path="res://Arts/Theme/GlobalTheme.tres" id="3_43ckt"]
 [ext_resource type="Script" uid="uid://cyjo1bc5py8rc" path="res://ExpeditionSystem/BattleSystem/CardSystem/Scripts/card/Card_Interaction.gd" id="4_to4ic"]
+[ext_resource type="FontFile" uid="uid://be7jksq40hbl2" path="res://Arts/Fort/平方塞北体.ttf" id="4_vbltu"]
 [ext_resource type="Script" uid="uid://dwwcgqwfwfb4u" path="res://ExpeditionSystem/BattleSystem/CardSystem/Scripts/card/Card_Animation.gd" id="5_elktq"]
 
 [node name="Card" type="Control" unique_id=1187461178 node_paths=PackedStringArray("cost_digits", "name_label", "description", "type_label", "interaction", "animation")]
@@ -49,6 +51,8 @@ layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
 mouse_filter = 2
 theme_override_constants/separation = 0
 
@@ -69,10 +73,13 @@ layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
-mouse_filter = 2
+grow_horizontal = 2
+grow_vertical = 2
+theme = ExtResource("3_43ckt")
 theme_type_variation = &"InkHeavyMedium"
 theme_override_colors/font_color = Color(1, 1, 1, 1)
-theme_override_font_sizes/font_size = 28
+theme_override_fonts/font = ExtResource("4_vbltu")
+theme_override_font_sizes/font_size = 52
 text = "1"
 vertical_alignment = 1
 
@@ -86,10 +93,11 @@ theme_override_constants/margin_right = 12
 [node name="NameLable" type="Label" parent="Visuals/VBoxContainer/MarginContainer2" unique_id=1383310763]
 unique_name_in_owner = true
 layout_mode = 2
-mouse_filter = 2
+theme = ExtResource("3_43ckt")
 theme_type_variation = &"InkHeavyLarge"
 theme_override_colors/font_color = Color(1, 1, 1, 1)
-theme_override_font_sizes/font_size = 38
+theme_override_fonts/font = ExtResource("4_vbltu")
+theme_override_font_sizes/font_size = 50
 text = "卡牌名称"
 horizontal_alignment = 1
 vertical_alignment = 1
@@ -106,11 +114,12 @@ theme_override_constants/margin_right = 26
 [node name="Description" type="Label" parent="Visuals/VBoxContainer/MarginContainer3" unique_id=1411763969]
 unique_name_in_owner = true
 layout_mode = 2
-mouse_filter = 2
+theme = ExtResource("3_43ckt")
 theme_type_variation = &"InkBoldBody"
 theme_override_colors/font_color = Color(1, 1, 1, 1)
 theme_override_constants/line_spacing = 4
-theme_override_font_sizes/font_size = 20
+theme_override_fonts/font = ExtResource("4_vbltu")
+theme_override_font_sizes/font_size = 30
 text = "卡牌效果"
 autowrap_mode = 3
 

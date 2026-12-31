@@ -3,6 +3,7 @@
 extends Control
 
 const InkStyle = preload("res://UI/InkTextStyle.gd")
+const TextFormatter = preload("res://Scripts/CardData/CardTextFormatter.gd")
 
 signal transfer_requested(container_id: String, uid: String)
 signal card_dropped(data: Dictionary, destination_id: String)
@@ -12,6 +13,7 @@ var container_id: String
 var card_uid: String
 var session_id: int
 var _display_name: String
+var _card_instance: CardInstance = null
 var _interaction_enabled: bool = true
 var _selection_enabled := false
 
@@ -49,9 +51,20 @@ func display_card(card: CardInstance, source_id: String, session: int) -> void:
 	container_id = source_id
 	card_uid = card.unique_id
 	session_id = session
+	_card_instance = card
 	%CardView.display_instance(card)
 	_display_name = %CardView.name_label.text
 	tooltip_text = %CardView.description.text
+
+
+# 语言切换时同步拖拽预览名称与悬停提示，不依赖父子通知先后顺序。
+func _notification(what: int) -> void:
+	if what != NOTIFICATION_TRANSLATION_CHANGED or not is_node_ready():
+		return
+	if _card_instance == null or not is_instance_valid(_card_instance.card_data):
+		return
+	_display_name = TextFormatter.get_card_name(_card_instance.card_data)
+	tooltip_text = TextFormatter.get_card_description(_card_instance.card_data)
 
 # 右键只通知当前容器和实例身份。
 func _gui_input(event: InputEvent) -> void:

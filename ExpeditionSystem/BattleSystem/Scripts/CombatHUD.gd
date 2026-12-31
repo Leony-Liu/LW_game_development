@@ -6,13 +6,18 @@ extends Control
 const QUICK_SLOT_COUNT := 4
 const CombatUILayoutType = preload("res://ExpeditionSystem/BattleSystem/Scripts/CombatUILayout.gd")
 const InkStyle = preload("res://UI/InkTextStyle.gd")
+const TextFormatter = preload("res://Scripts/CardData/CardTextFormatter.gd")
 
 @export_group("Player Status")
 @export var player_hp_bar: ProgressBar
 @export var player_hp_label: Label
 @export var resource_values_label: Label
-@export var stamina_pips: Control
-@export var mana_pips: Control
+@export var action_point_pips: Control
+@export var action_point_value_label: Label
+@export var action_point_title_label: Label
+@export var recovery_bar: ProgressBar
+@export var action_point_preview_label: Label
+@export_range(0.2, 10.0, 0.1) var ap_feedback_duration: float = 1.6
 @export_group("Enemy Status")
 @export var enemy_hp_bar: TextureProgressBar
 @export var enemy_hp_label: Label
@@ -55,6 +60,11 @@ var _hovered_slot_index: int = -1
 var _layout_baseline: Dictionary = {}
 var _applied_layout: CombatUILayoutType = null
 var _layout_baseline_ready: bool = false
+var _last_snapshot: Dictionary = {}
+var _ap_filled_style: StyleBoxFlat = null
+var _ap_empty_style: StyleBoxFlat = null
+var _ap_feedback_text: String = ""
+var _ap_feedback_serial: int = 0
 
 @onready var _enemy_hp_fill: TextureRect = get_node_or_null("%EnemyHealthFill")
 
@@ -62,6 +72,7 @@ var _layout_baseline_ready: bool = false
 func _ready() -> void:
 	if not validate_configuration():
 		return
+	_ensure_ap_styles()
 	enemy_hp_bar.changed.connect(_update_enemy_hp_fill)
 	enemy_hp_bar.value_changed.connect(_update_enemy_hp_fill.unbind(1))
 	_update_enemy_hp_fill()
@@ -71,6 +82,9 @@ func _ready() -> void:
 	InkStyle.apply_button(draw_button, &"action")
 	InkStyle.apply_button(discard_button, &"action")
 	InkStyle.apply_button(advance_button, &"action")
+	_update_action_button_labels()
+	_update_ap_static_labels()
+	_sync_ap_pips(5, 5)
 	for i in range(QUICK_SLOT_COUNT):
 		var slot_button := quick_slot_bar.get_child(i) as Button
 		slot_button.focus_mode = Control.FOCUS_NONE
@@ -99,8 +113,11 @@ func _ready() -> void:
 
 # 必需控件缺失时阻止依赖此界面继续启动。
 func validate_configuration() -> bool:
-	if player_hp_bar == null or player_hp_label == null or resource_values_label == null or stamina_pips == null or mana_pips == null:
+	if player_hp_bar == null or player_hp_label == null or resource_values_label == null or action_point_pips == null:
 		push_error("[CombatHUD] 玩家状态控件引用缺失。")
+		return false
+	if action_point_value_label == null or action_point_title_label == null or recovery_bar == null or action_point_preview_label == null:
+		push_error("[CombatHUD] 行动力数值、标题、恢复条或预览控件引用缺失。")
 		return false
 	if enemy_hp_bar == null or enemy_hp_label == null or _enemy_hp_fill == null or not _enemy_hp_fill.material is ShaderMaterial:
 		push_error("[CombatHUD] 敌人血量控件引用缺失。")
@@ -141,8 +158,10 @@ func _capture_layout_baseline() -> bool:
 		"player_hp_text": player_hp_label,
 		"enemy_health_group": enemy_health_group,
 		"enemy_hp_text": enemy_hp_label,
-		"stamina_pips": stamina_pips,
-		"mana_pips": mana_pips,
+		"action_point_pips": action_point_pips,
+		"action_point_value_label": action_point_value_label,
+		"action_point_preview_label": action_point_preview_label,
+		"recovery_bar": recovery_bar,
 		"intent_row": intent_row,
 		"intent_template": intent_template,
 		"quickbar": quick_slot_bar,
@@ -156,13 +175,7 @@ func _capture_layout_baseline() -> bool:
 	}
 	for key: String in controls:
 		_layout_baseline[key] = _capture_node_baseline(controls[key])
-	for pair in [["stamina_pips", stamina_pips], ["mana_pips", mana_pips]]:
-		var mins: Array[Vector2] = []
-		for child in (pair[1] as Control).get_children():
-			if child is Control:
-				mins.append((child as Control).custom_minimum_size)
-		_layout_baseline[pair[0] + "_pip_mins"] = mins
-	for pair in [["stamina_sep", stamina_pips], ["mana_sep", mana_pips], ["intent_sep", intent_row], ["quickbar_sep", quick_slot_bar]]:
+	for pair in [["ap_sep", action_point_pips], ["intent_sep", intent_row], ["quickbar_sep", quick_slot_bar]]:
 		var c: Control = pair[1]
 		_layout_baseline[pair[0]] = {
 			"has_override": c.has_theme_constant_override("separation"),
@@ -189,7 +202,8 @@ func _has_layout_nodes() -> bool:
 		return false
 	for node: Control in [
 		player_information, health_panel, player_hp_label, enemy_health_group, enemy_hp_label,
-		stamina_pips, mana_pips, intent_row, intent_template, quick_slot_bar,
+		action_point_pips, action_point_value_label, action_point_preview_label, recovery_bar,
+		intent_row, intent_template, quick_slot_bar,
 		draw_button, discard_button, advance_button,
 		intent_tooltip, intent_tooltip_label, slot_tooltip, slot_tooltip_label,
 	]:
@@ -203,8 +217,10 @@ func get_layout_defaults() -> CombatUILayoutType:
 	if not _layout_baseline_ready:
 		return null
 	var layout := CombatUILayoutType.new()
-	layout.stamina_gap = float(_layout_baseline.stamina_sep.value)
-	layout.mana_gap = float(_layout_baseline.mana_sep.value)
+	layout.action_points_gap = float(_layout_baseline.ap_sep.value)
+	var bar_base: Dictionary = _layout_baseline.recovery_bar
+	layout.recovery_bar_width = maxf(float((bar_base.min_size as Vector2).x), float(bar_base.offset_right) - float(bar_base.offset_left))
+	layout.recovery_bar_height = maxf(float((bar_base.min_size as Vector2).y), float(bar_base.offset_bottom) - float(bar_base.offset_top))
 	layout.intent_gap = float(_layout_baseline.intent_sep.value)
 	layout.quickbar_gap = float(_layout_baseline.quickbar_sep.value)
 	layout.intent_tip_width = float(_layout_baseline.intent_tooltip.min_size.x)
@@ -237,13 +253,13 @@ func apply_layout(layout: CombatUILayoutType) -> bool:
 	if not can_apply_layout(layout):
 		return false
 	_apply_player_layout(layout)
+	_applied_layout = layout.duplicate_layout()
 	_apply_resource_layout(layout)
 	_apply_enemy_layout(layout)
 	_apply_intent_layout(layout)
 	_apply_action_layout(layout)
 	_apply_quickbar_layout(layout)
 	_apply_tooltip_layout(layout)
-	_applied_layout = layout.duplicate_layout()
 	return true
 
 
@@ -276,22 +292,65 @@ func _apply_player_layout(layout: CombatUILayoutType) -> void:
 
 
 func _apply_resource_layout(layout: CombatUILayoutType) -> void:
-	_apply_control_layout(stamina_pips, _layout_baseline.stamina_pips, Vector2(layout.stamina_x, layout.stamina_y), 1.0, "center")
-	_apply_control_layout(mana_pips, _layout_baseline.mana_pips, Vector2(layout.mana_x, layout.mana_y), 1.0, "center")
-	_apply_pip_sizes(stamina_pips, _layout_baseline["stamina_pips_pip_mins"], layout.stamina_scale)
-	_apply_pip_sizes(mana_pips, _layout_baseline["mana_pips_pip_mins"], layout.mana_scale)
-	_apply_separation(stamina_pips, _layout_baseline.stamina_sep, layout.stamina_gap)
-	_apply_separation(mana_pips, _layout_baseline.mana_sep, layout.mana_gap)
+	_apply_control_layout(action_point_pips, _layout_baseline.action_point_pips, Vector2(layout.action_points_x, layout.action_points_y), 1.0, "center")
+	_apply_separation(action_point_pips, _layout_baseline.ap_sep, layout.action_points_gap)
+	_apply_control_layout(recovery_bar, _layout_baseline.recovery_bar, Vector2.ZERO, 1.0, "center")
+	_fit_action_point_pips(layout)
 
 
-func _apply_pip_sizes(group: Control, base_mins: Array, icon_scale: float) -> void:
-	if not is_instance_valid(group):
+# 在普通 Control 容器内按基准可用宽度左对齐排布槽位，并让数值、预览与恢复条跟随实际菱形行位置。
+func _fit_action_point_pips(layout: CombatUILayoutType) -> void:
+	if not is_instance_valid(action_point_pips) or layout == null:
 		return
-	var index := 0
-	for child in group.get_children():
-		if child is Control and index < base_mins.size():
-			(child as Control).custom_minimum_size = (base_mins[index] as Vector2) * icon_scale
-			index += 1
+	var count := 0
+	for child in action_point_pips.get_children():
+		if child is Control and (child as Control).visible:
+			count += 1
+	var max_w := 600.0
+	var avail_h := 32.0
+	if _layout_baseline.has("action_point_pips"):
+		var b: Dictionary = _layout_baseline.action_point_pips
+		max_w = maxf(60.0, float(b.offset_right) - float(b.offset_left))
+		avail_h = maxf(24.0, float(b.offset_bottom) - float(b.offset_top))
+		action_point_pips.scale = b.scale as Vector2
+	var gap := maxf(0.0, float(layout.action_points_gap))
+	var natural_w := maxf(1.0, float(count) * 22.0 + float(maxi(0, count - 1)) * gap)
+	var total_scale := maxf(0.01, minf(float(layout.action_points_scale), max_w / natural_w))
+	var row_w := natural_w * total_scale if count > 0 else 0.0
+	var slot_y := maxf(0.0, (avail_h - 24.0 * total_scale) * 0.5)
+	var vis_idx := 0
+	for child in action_point_pips.get_children():
+		if child is Control and (child as Control).visible:
+			var slot := child as Control
+			slot.custom_minimum_size = Vector2.ZERO
+			slot.pivot_offset = Vector2.ZERO
+			slot.scale = Vector2.ONE
+			slot.size = Vector2(22, 24)
+			slot.position = Vector2(float(vis_idx) * (22.0 + gap) * total_scale, slot_y)
+			slot.scale = Vector2.ONE * total_scale
+			vis_idx += 1
+	action_point_pips.size = Vector2(row_w, avail_h)
+	action_point_pips.pivot_offset = Vector2(row_w * 0.5, avail_h * 0.5)
+	_position_ap_companions(layout, row_w, avail_h)
+
+
+# 数值紧跟菱形右缘、预览文本紧跟数值、恢复条居中于菱形行正下方，避免固定宽间距造成的重叠或脱节。
+func _position_ap_companions(layout: CombatUILayoutType, row_w: float, row_h: float) -> void:
+	if is_instance_valid(action_point_value_label):
+		action_point_value_label.position = Vector2(action_point_pips.position.x + row_w + 16.0, action_point_pips.position.y)
+		action_point_value_label.size = Vector2(96.0, row_h)
+	if is_instance_valid(action_point_preview_label):
+		var preview_x := action_point_pips.position.x + row_w + 126.0 if is_instance_valid(action_point_value_label) else action_point_pips.position.x + row_w + 16.0
+		action_point_preview_label.position = Vector2(preview_x, action_point_pips.position.y)
+		action_point_preview_label.size = Vector2(360.0, row_h)
+	if is_instance_valid(recovery_bar):
+		var bar_w := clampf(float(layout.recovery_bar_width), 40.0, 1200.0)
+		var bar_h := clampf(float(layout.recovery_bar_height), 2.0, 40.0)
+		var bar_left := action_point_pips.position.x + (row_w - bar_w) * 0.5 + float(layout.recovery_bar_x)
+		var bar_top := action_point_pips.position.y + row_h + 6.0 + float(layout.recovery_bar_y)
+		recovery_bar.position = Vector2(bar_left, bar_top)
+		recovery_bar.custom_minimum_size = Vector2(bar_w, bar_h)
+		recovery_bar.size = Vector2(bar_w, bar_h)
 
 
 func _apply_separation(control: Control, sep_baseline: Dictionary, gap_value: float) -> void:
@@ -378,13 +437,16 @@ func _on_layout_resized() -> void:
 		apply_layout(_applied_layout)
 
 
-# 读取快照显示值，仅在行动图标节点保留对应的显示字段。
+# 读取快照显示值，仅绘制本场景控件，不访问任何战斗实体或管理器。
 func display_state(snapshot: Dictionary) -> void:
 	if not validate_configuration():
 		return
 	if not snapshot.has_all(["player", "enemies", "piles", "current_time", "future_actions", "preview_action_ids", "scheduled_actions", "input_allowed", "is_advancing", "has_pending_action", "battle_ended"]):
 		push_error("[CombatHUD] 显示快照缺少必需字段。")
 		return
+	_last_snapshot = snapshot.duplicate()
+	_update_ap_static_labels()
+	_update_action_button_labels()
 	var player: Dictionary = snapshot.player
 	var enemies: Array = snapshot.enemies
 	_input_allowed = bool(snapshot.input_allowed)
@@ -395,19 +457,11 @@ func display_state(snapshot: Dictionary) -> void:
 		player_hp_bar.max_value = 1.0
 		player_hp_bar.value = 0.0
 		player_hp_label.text = "—"
-		resource_values_label.text = "体力 —  ·  法力 —"
-		_set_pips(stamina_pips, 0.0, 1.0)
-		_set_pips(mana_pips, 0.0, 1.0)
 	else:
 		player_hp_bar.max_value = maxf(float(player.max_hp), 1.0)
 		player_hp_bar.value = clampf(float(player.hp), 0.0, player_hp_bar.max_value)
 		player_hp_label.text = "%s/%s" % [_format_number(player.hp), _format_number(player.max_hp)]
-		resource_values_label.text = "体力 %s/%s  ·  法力 %s/%s" % [
-			_format_number(player.stamina), _format_number(player.max_stamina),
-			_format_number(player.mana), _format_number(player.max_mana),
-		]
-		_set_pips(stamina_pips, float(player.stamina), float(player.max_stamina))
-		_set_pips(mana_pips, float(player.mana), float(player.max_mana))
+	_render_action_points(snapshot)
 	if enemies.is_empty():
 		enemy_hp_label.text = "—/—"
 		enemy_hp_bar.max_value = 1.0
@@ -447,6 +501,242 @@ func _update_buttons() -> void:
 	InkStyle.refresh_button_style(draw_button)
 	InkStyle.refresh_button_style(discard_button)
 	InkStyle.refresh_button_style(advance_button)
+
+
+# 查询当前菱形实心/空心状态数组副本（true 为实心已拥有，false 为低亮度空心），供只读验证。
+func get_action_point_pip_states() -> Array:
+	var states: Array = []
+	if not is_instance_valid(action_point_pips):
+		return states
+	for child in action_point_pips.get_children():
+		if child is Control and child.visible:
+			states.append(bool(child.get_meta("filled", false)))
+	return states
+
+
+# 查询当前 AP 区域预览/状态标签文本。
+func get_action_point_preview_text() -> String:
+	return action_point_preview_label.text if is_instance_valid(action_point_preview_label) else ""
+
+
+# 显示短暂明确的行动力不足提示（暗红色低干扰白墨，自动按真实时间消退且不刷屏）。
+func show_ap_feedback(text: String) -> void:
+	_ap_feedback_text = text
+	_ap_feedback_serial += 1
+	var serial := _ap_feedback_serial
+	if not _last_snapshot.is_empty():
+		_render_action_points(_last_snapshot)
+	elif is_instance_valid(action_point_preview_label):
+		action_point_preview_label.text = text
+		action_point_preview_label.add_theme_color_override("font_color", Color(1.0, 0.52, 0.46))
+	if is_inside_tree():
+		get_tree().create_timer(ap_feedback_duration, true, false, true).timeout.connect(_on_ap_feedback_timeout.bind(serial))
+
+
+# 立即清除行动力不足提示并使在途计时回调失效。
+func clear_ap_feedback() -> void:
+	_ap_feedback_serial += 1
+	_ap_feedback_text = ""
+	if is_instance_valid(action_point_preview_label) and not _last_snapshot.is_empty():
+		_render_action_points(_last_snapshot)
+
+
+func _on_ap_feedback_timeout(serial: int) -> void:
+	if serial != _ap_feedback_serial:
+		return
+	_ap_feedback_text = ""
+	if is_instance_valid(action_point_preview_label) and not _last_snapshot.is_empty():
+		_render_action_points(_last_snapshot)
+
+
+# 语言切换时重绘本地化标签与当前快照文本，不创建或修改玩法状态。
+func _notification(what: int) -> void:
+	if what != NOTIFICATION_TRANSLATION_CHANGED or not is_node_ready() or not validate_configuration():
+		return
+	_update_action_button_labels()
+	_update_ap_static_labels()
+	if not _last_snapshot.is_empty():
+		_render_action_points(_last_snapshot)
+
+
+func _ctext(key: String, fallback_zh: String, params: Dictionary = {}) -> String:
+	var text := String(TranslationServer.translate(StringName(key)))
+	if text.is_empty() or text == key:
+		text = fallback_zh
+	return TextFormatter.format_template(text, params)
+
+
+func _update_action_button_labels() -> void:
+	if not is_instance_valid(draw_button) or not is_instance_valid(discard_button) or not is_instance_valid(advance_button):
+		return
+	var draw_text := _ctext("combat.action.draw", "补牌")
+	var discard_text := _ctext("combat.action.discard", "弃牌")
+	var wait_text := _ctext("combat.action.wait", "等待")
+	if draw_button.text != draw_text:
+		draw_button.text = draw_text
+	if discard_button.text != discard_text:
+		discard_button.text = discard_text
+	if advance_button.text != wait_text:
+		advance_button.text = wait_text
+	_sync_button_wrappers()
+
+
+func _update_ap_static_labels() -> void:
+	if is_instance_valid(action_point_title_label):
+		var title := _ctext("combat.ap.name", "行动力")
+		if action_point_title_label.text != title:
+			action_point_title_label.text = title
+
+
+# 确保白钻实心/低亮度空心两种样式各只创建一次（共享只读，不逐帧分配）。
+func _ensure_ap_styles() -> void:
+	if _ap_filled_style == null:
+		var filled := StyleBoxFlat.new()
+		filled.bg_color = Color(0.97, 0.96, 0.92, 1.0)
+		filled.border_color = Color(1, 1, 1, 1)
+		filled.set_border_width_all(1)
+		_ap_filled_style = filled
+	if _ap_empty_style == null:
+		var empty := StyleBoxFlat.new()
+		empty.bg_color = Color(0.06, 0.06, 0.06, 0.3)
+		empty.border_color = Color(0.95, 0.95, 0.92, 0.5)
+		empty.set_border_width_all(2)
+		_ap_empty_style = empty
+
+
+# 维护与最大 AP 一致数量的几何菱形节点（旋转 45 度 Panel），立即增删使子节点数精确对应。
+func _sync_ap_pips(current: float, maximum: float) -> void:
+	if not is_instance_valid(action_point_pips):
+		return
+	_ensure_ap_styles()
+	var total := maxi(0, int(roundf(maximum)))
+	var cur := clampi(int(roundf(current)), 0, total)
+	while action_point_pips.get_child_count() > total:
+		var extra := action_point_pips.get_child(action_point_pips.get_child_count() - 1)
+		action_point_pips.remove_child(extra)
+		extra.queue_free()
+	while action_point_pips.get_child_count() < total:
+		var slot := _create_ap_pip_slot(action_point_pips.get_child_count() + 1)
+		action_point_pips.add_child(slot)
+	for index in range(total):
+		var slot := action_point_pips.get_child(index) as Control
+		if slot == null:
+			continue
+		slot.visible = true
+		slot.custom_minimum_size = Vector2.ZERO
+		slot.set_meta("filled", index < cur)
+		slot.set_meta("pip_index", index)
+		slot.modulate = Color(1, 1, 1, 1.0) if index < cur else Color(1, 1, 1, 0.85)
+		var diamond := slot.get_node_or_null("Diamond") as Panel
+		if diamond == null:
+			diamond = _make_ap_diamond_panel()
+			slot.add_child(diamond)
+		diamond.add_theme_stylebox_override("panel", _ap_filled_style if index < cur else _ap_empty_style)
+		diamond.pivot_offset = Vector2(7, 7)
+	var layout := _applied_layout if _applied_layout != null else get_layout_defaults()
+	_fit_action_point_pips(layout)
+
+
+func _create_ap_pip_slot(index: int) -> Control:
+	var slot := Control.new()
+	slot.name = "Pip%d" % index
+	slot.custom_minimum_size = Vector2.ZERO
+	slot.size = Vector2(22, 24)
+	slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	slot.add_child(_make_ap_diamond_panel())
+	return slot
+
+
+func _make_ap_diamond_panel() -> Panel:
+	var diamond := Panel.new()
+	diamond.name = "Diamond"
+	diamond.anchor_left = 0.5
+	diamond.anchor_top = 0.5
+	diamond.anchor_right = 0.5
+	diamond.anchor_bottom = 0.5
+	diamond.offset_left = -7.0
+	diamond.offset_top = -7.0
+	diamond.offset_right = 7.0
+	diamond.offset_bottom = 7.0
+	diamond.rotation_degrees = 45.0
+	diamond.pivot_offset = Vector2(7, 7)
+	diamond.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return diamond
+
+
+# 根据 AP 快照与悬停预览字典绘制菱形、数值、恢复进度条与预览文本；满额或恢复量为 0 时隐藏并清空恢复条。
+func _render_action_points(snap: Dictionary) -> void:
+	var player: Dictionary = snap.get("player", {})
+	var player_empty := player.is_empty()
+	var battle_ended := bool(snap.get("battle_ended", false))
+	var ap: Dictionary = snap.get("action_points", {})
+	var cur := maxi(0, int(roundf(float(ap.get("current", 0)))))
+	var mx := maxi(0, int(roundf(float(ap.get("max", 0)))))
+	var progress := maxf(0.0, float(ap.get("progress", 0.0)))
+	var interval := maxf(0.0, float(ap.get("interval", 0)))
+	var amount := maxf(0.0, float(ap.get("amount", 0)))
+	if player_empty:
+		_sync_ap_pips(0, 0)
+	else:
+		# 非战斗隐藏态（如探索初始化前 AP 属性尚未注册）仍保留默认 5 槽位供布局基准使用
+		var display_max = mx if mx > 0 else 5
+		_sync_ap_pips(cur, display_max)
+		action_point_value_label.text = "%d / %d" % [cur, mx]
+	if player_empty:
+		action_point_value_label.text = "—"
+
+	var is_full := mx > 0 and cur >= mx
+	var show_bar := (not player_empty) and (not battle_ended) and mx > 0 and not is_full and amount > 0.0 and interval > 0.0
+	if show_bar:
+		recovery_bar.max_value = interval
+		recovery_bar.value = clampf(progress, 0.0, interval)
+		recovery_bar.show()
+	else:
+		recovery_bar.hide()
+		recovery_bar.value = 0.0
+
+	var preview: Dictionary = snap.get("ap_preview", {})
+	var text := ""
+	var insufficient := false
+	if not _ap_feedback_text.is_empty():
+		text = _ap_feedback_text
+		insufficient = true
+	elif bool(preview.get("active", false)) and not player_empty and not battle_ended:
+		if not bool(preview.get("can_afford", true)):
+			insufficient = true
+			text = _ctext("combat.ap.preview_insufficient", "行动力不足 · 需 {cost}", {"cost": int(preview.get("cost", 0))})
+		else:
+			text = _ctext("combat.ap.preview_compact", "{current} -> {remaining}  [-{paid}/+{restored}]", {
+				"current": int(preview.get("current_ap", cur)),
+				"remaining": int(preview.get("remaining", cur)),
+				"paid": int(preview.get("paid", 0)),
+				"restored": int(preview.get("restored", 0)),
+			})
+		resource_values_label.text = _ctext("combat.ap.hover_detail", "费用 {cost} · 恢复 +{restored} · 余 {remaining}/{maximum}", {
+			"cost": int(preview.get("cost", 0)),
+			"restored": int(preview.get("restored", 0)),
+			"remaining": int(preview.get("remaining", cur)),
+			"maximum": int(preview.get("max_ap", mx)),
+		})
+	else:
+		if player_empty:
+			text = ""
+		elif is_full:
+			text = _ctext("combat.ap.progress_full", "行动力已满")
+		elif amount <= 0.0 or interval <= 0.0:
+			text = _ctext("combat.ap.progress_disabled", "自然恢复未启用")
+		else:
+			text = _ctext("combat.ap.progress_line", "恢复 {progress} / {interval}", {"progress": _format_number(progress), "interval": int(roundf(interval))})
+
+	if not (bool(preview.get("active", false)) and not player_empty and not battle_ended):
+		resource_values_label.text = _ctext("combat.ap.summary", "行动力 {current}/{maximum}", {"current": cur, "maximum": mx}) if not player_empty else "—"
+
+	if action_point_preview_label.text != text:
+		action_point_preview_label.text = text
+	if insufficient:
+		action_point_preview_label.add_theme_color_override("font_color", Color(1.0, 0.52, 0.46))
+	else:
+		action_point_preview_label.remove_theme_color_override("font_color")
 
 
 # 仅显示血条对应敌人在现有未来窗口内的行动，并保留每个行动实例的身份。
@@ -632,6 +922,7 @@ func _on_hud_visibility_changed() -> void:
 	if not is_visible_in_tree():
 		hide_intent_tooltip()
 		clear_intent_preview()
+		clear_ap_feedback()
 		_hovered_slot_index = -1
 		if slot_tooltip != null:
 			slot_tooltip.hide()
@@ -646,16 +937,6 @@ func _on_hud_visibility_changed() -> void:
 			var flash := slot_button.get_node_or_null("FlashOverlay") as ColorRect
 			if flash != null:
 				flash.modulate.a = 0.0
-
-
-# 菱形数量固定为四格，亮度只表示当前资源比例。
-func _set_pips(group: Control, current: float, maximum: float) -> void:
-	var pip_count := group.get_child_count()
-	var ratio := clampf(current / maximum, 0.0, 1.0) if maximum > 0.0 else 0.0
-	for index in range(pip_count):
-		var pip := group.get_child(index) as CanvasItem
-		if pip != null:
-			pip.modulate.a = 1.0 if float(index + 1) / pip_count <= ratio else 0.25
 
 
 # 整数省略小数位，其余显示一位小数。

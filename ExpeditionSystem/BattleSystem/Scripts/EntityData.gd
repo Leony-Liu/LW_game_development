@@ -1,3 +1,4 @@
+## 单场战斗实体初始化输入数据：统一使用行动力 AP，不再包含战斗体力/法力双资源。
 class_name EntityData
 extends RefCounted
 
@@ -10,14 +11,12 @@ var max_hp: float = 100.0
 var current_hp: float = 100.0
 var shield: float = 0.0
 
-# 资源类属性
-var max_stamina: float = 10.0
-var current_stamina: float = 10.0
-var stamina_regen_rate: float = 1.0 # 每回复 1 点体力所需的逻辑时间。
-
-var max_mana: float = 5.0
-var current_mana: float = 5.0
-var mana_regen_rate: float = 0.5 # 每回复 1 点法力所需的逻辑时间。
+# 统一行动力（AP）及自然恢复参数
+var current_action_points: int = 5
+var max_action_points: int = 5
+var action_recovery_interval: int = 40
+var action_recovery_amount: int = 1
+var action_recovery_progress: float = 0.0
 
 # 预留自定义拓展属性字典（仅用于特殊被动、特殊抗性等非标准字段）
 var custom_properties: Dictionary = {}
@@ -32,14 +31,11 @@ func export_to_attribute_map() -> Dictionary:
 		"max_hp": max_hp,
 		"hp": current_hp,
 		"shield": shield,
-		"max_stamina": max_stamina,
-		"stamina": current_stamina,
-		"stamina_regen": stamina_regen_rate,
-		"max_mana": max_mana,
-		"mana": current_mana,
-		"mana_regen": mana_regen_rate
+		"max_action_points": max_action_points,
+		"action_points": current_action_points,
+		"action_recovery_interval": action_recovery_interval,
+		"action_recovery_amount": action_recovery_amount,
 	}
-	# 合并自定义拓展属性
 	for key in custom_properties.keys():
 		map[key] = custom_properties[key]
 	return map

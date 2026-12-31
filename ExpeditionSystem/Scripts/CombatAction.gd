@@ -5,7 +5,7 @@ extends RefCounted
 
 # 单个属性影响的原子数据结构
 class AttributeImpact extends RefCounted:
-	var attribute_name: String # 目标属性名称（如 "hp", "shield", "mana"）
+	var attribute_name: String # 目标属性名称（如 "hp", "shield", "action_points"）
 	var value: float           # 调整数值（正数为增加，负数为扣减）
 
 	func _init(p_name: String, p_val: float) -> void:

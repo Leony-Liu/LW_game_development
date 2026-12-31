@@ -2820,12 +2820,10 @@ func _make_battle_entity_data(hp_now: float = 50.0) -> EntityData:
 	data.max_hp = 100.0
 	data.current_hp = hp_now
 	data.shield = 12.0
-	data.max_stamina = 5.0
-	data.current_stamina = 5.0
-	data.stamina_regen_rate = 40.0
-	data.max_mana = 5.0
-	data.current_mana = 5.0
-	data.mana_regen_rate = 80.0
+	data.max_action_points = 5
+	data.current_action_points = 5
+	data.action_recovery_interval = 40
+	data.action_recovery_amount = 1
 	return data
 
 
@@ -2950,13 +2948,12 @@ func _scenario_battle_consumable_direct() -> bool:
 		var def = _catalog.get_consumable(all_ids[k])
 		_check(int(def.get_heal_amount()) == expected_cfg[k][0] and int(def.get_cooldown_duration()) == expected_cfg[k][1], "D1 第 %d 档血针 CSV 配置为 %d/%d" % [k, expected_cfg[k][0], expected_cfg[k][1]])
 		var t0: int = bm.timeline.current_time
-		var stamina0: float = bm.entity_manager.player_entity.attribute_set.get_value("stamina")
-		var mana0: float = bm.entity_manager.player_entity.attribute_set.get_value("mana")
+		var ap0: float = bm.entity_manager.player_entity.attribute_set.get_value("action_points")
 		var shield0: float = bm.entity_manager.player_entity.attribute_set.get_value("shield")
 		var hand0: int = bm.card_manager.hand_pile.size()
 		var draw0: int = bm.card_manager.draw_pile.size()
 		var discard0: int = bm.card_manager.discard_pile.size()
-		var regen0: Dictionary = bm.entity_manager._player_resource_regen_progress.duplicate()
+		var regen0: float = bm.entity_manager.get_action_recovery_progress()
 		var action_line0: Array = bm.timeline.action_line.duplicate()
 		var slots_before: Array = epd.get_quick_slots_snapshot()
 		var res = bm.request_battle_consumable_use(_battle_use_req(k))
@@ -2976,13 +2973,12 @@ func _scenario_battle_consumable_direct() -> bool:
 			"槽 %d 使用后逻辑时间不变且冷却结束时刻=当前+该针配置时长" % k
 		)
 		_check(
-			bm.entity_manager.player_entity.attribute_set.get_value("stamina") == stamina0
-			and bm.entity_manager.player_entity.attribute_set.get_value("mana") == mana0
+			bm.entity_manager.player_entity.attribute_set.get_value("action_points") == ap0
 			and bm.entity_manager.player_entity.attribute_set.get_value("shield") == shield0
 			and bm.card_manager.hand_pile.size() == hand0 and bm.card_manager.draw_pile.size() == draw0 and bm.card_manager.discard_pile.size() == discard0
-			and bm.entity_manager._player_resource_regen_progress == regen0 and bm._pending_next_attack_buffs.is_empty()
+			and bm.entity_manager.get_action_recovery_progress() == regen0 and bm._pending_next_attack_buffs.is_empty()
 			and bm.timeline.action_line.size() == action_line0.size(),
-			"槽 %d 使用前后体力/法力/护盾/牌堆/恢复进度/待用增益/排期完全不变" % k
+			"槽 %d 使用前后 AP/护盾/牌堆/恢复进度/待用增益/排期完全不变" % k
 		)
 		var other_slot := (k + 1) % 4
 		var other_btn = bm.combat_hud.quick_slot_bar.get_child(other_slot)
@@ -3119,7 +3115,7 @@ func _scenario_battle_consumable_direct() -> bool:
 		var done: Callable = pbm.notify_visual_completed.bind(id, effect)
 		if not visual.show_attack_feedback(id, wait, done):
 			done.call())
-	var flags: Dictionary[String, bool] = {"enemy_invincible": true, "stamina": true}
+	var flags: Dictionary[String, bool] = {"enemy_invincible": true, "action_points": true}
 	var enemy_hp: float = pbm.entity_manager.enemy_entity.attribute_set.get_value("hp")
 	_check(pbm.set_debug_modifiers(flags) and pbm.set_debug_action_delay(0.85) and not pbm.set_debug_action_delay(-1.0), "双帧测试启用敌人无敌、拒绝越界间隔")
 	pbm.timeline.action_line.clear()
@@ -3339,8 +3335,7 @@ func _find_idle_affordable_card_ui(bm):
 	for child in bm.card_manager.player_hand_deck.get_children():
 		if child is CardLogic and child.state == CardLogic.CardState.IDLE and child.runtime_card != null:
 			var cost: int = child.runtime_card.get_resource_cost()
-			var rtype: String = child.runtime_card.get_resource_type()
-			if bm.entity_manager.can_player_afford(cost, rtype):
+			if bm.entity_manager.can_player_afford(cost):
 				return child
 	return null
 
@@ -3597,25 +3592,31 @@ func _scenario_battle_consumables_e2e() -> bool:
 		"第二场真实点击槽 1 使用新补血针：精确恢复/清槽/冷却且不计入出牌或弃牌、不推进时间"
 	)
 
+	# R02 可控选牌：明确优先选 1004 快砍（time_cost=10 确定大于 0）的 IDLE 卡面，并用正式调试入口备好足够 AP，消除随机牌型偶发；真实点击与全部严格断言不变。
+	await _wait_until(func() -> bool: return _hand_visuals_idle(bm), 600, true)
 	var picked_card = null
-	for i in 600:
-		picked_card = _find_idle_affordable_card_ui(bm)
-		if picked_card != null:
+	for child in bm.card_manager.player_hand_deck.get_children():
+		if child is CardLogic and child.state == CardLogic.CardState.IDLE and child.runtime_card != null and child.runtime_card.card_id == 1004:
+			picked_card = child
 			break
-		await process_frame
-	_check(picked_card != null, "第二场找到处于 IDLE 且可支付的手牌用于真实点击出牌")
+	if picked_card == null:
+		picked_card = _find_idle_affordable_card_ui(bm)
+	_check(picked_card != null, "第二场找到处于 IDLE 的明确目标手牌用于真实点击出牌")
 	if picked_card != null:
+		var picked_cost: int = maxi(0, int(picked_card.runtime_card.get_resource_cost()))
+		bm.set_current_action_points(picked_cost + 1)
 		var t_pre_card: int = bm.timeline.current_time
+		var expected_time_cost: int = int(picked_card.runtime_card.get_time_cost())
 		var cd_end_pre_card: int = int(bm._cooldown_ready_at.get(&"healing", 0))
 		var discard_pre_card: int = bm.card_manager.discard_pile.size()
 		_click_control(picked_card)
 		var card_lock_on_click: bool = not bm.is_battle_consumable_window_open()
 		var card_idle_ok: bool = await _await_battle_idle(bm, 15000)
 		_check(
-			card_lock_on_click and card_idle_ok and bm.timeline.current_time > t_pre_card
+			card_lock_on_click and card_idle_ok and expected_time_cost > 0 and bm.timeline.current_time == t_pre_card + expected_time_cost
 			and bm.card_manager.discard_pile.size() == discard_pre_card + 1
 			and bm.get_battle_cooldown_remaining(&"healing") == maxi(0, cd_end_pre_card - bm.timeline.current_time),
-			"真实左键点击手牌出牌：出牌即锁窗口、逻辑时间推进、仅 1 张入弃牌堆且冷却按时间减少"
+			"真实左键点击手牌出牌：出牌即锁窗口、按卡牌逻辑耗时精确推进、仅 1 张入弃牌堆且冷却按时间减少"
 		)
 
 	if not await _win_current_battle():

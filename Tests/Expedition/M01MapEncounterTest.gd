@@ -2089,7 +2089,7 @@ func _stage_s8_failure_and_attribute_reset() -> bool:
 		_check(not bool(bm.get("is_battle_active")) and int(bm.get("battle_result")) == 0 and not bool(bm.get("battle_ui").get("visible")), "start_battle 成功后准备失败也能中止激活中的未开放 Battle")
 		_check(inst.is_available_for_encounter(), "准备失败后目标实例恢复 ALIVE")
 		_check(int(_world.get("current_state")) == _world_state_explore and bool(_world.player_visual.player.get("is_active")) and not bool(_em.get("_is_starting_battle")), "准备失败后恢复 EXPLORE 与启动门闩")
-		_check(bool(bm.get("entity_manager").get("_debug_flags").get("stamina")), "中止与属性清理后并行的调试 _debug_flags（stamina）跨场保留未被清除")
+		_check(bool(bm.get("entity_manager").get("_debug_flags").get("action_points")), "中止与属性清理后并行的调试 _debug_flags（action_points）跨场保留未被清除")
 		_check(is_equal_approx(float(_em.get("_expedition_player_data").call("get_current_hp")), hp_before), "准备中止后 HP 未变")
 
 		# 缺接近依赖预检拒绝：临时置 head=null -> can_present_battle false -> 不启动 Battle 且 pending 释放
@@ -2176,7 +2176,7 @@ func _stage_s8_failure_and_attribute_reset() -> bool:
 		var player_hp_combat: float = pe.get("attribute_set").get_value("hp")
 		var exp_hp_after1: float = float(_em.get("_expedition_player_data").call("get_current_hp"))
 		_check(is_equal_approx(player_hp_combat, exp_hp_after1) and exp_hp_after1 < 100.0, "第 2 场继承远征上一场战后 HP（当前 %.2f）" % exp_hp_after1)
-		_check(bool(bm.get("entity_manager").get("_debug_flags").get("stamina")), "连续正常战斗后并行调试 _debug_flags 仍保留")
+		_check(bool(bm.get("entity_manager").get("_debug_flags").get("action_points")), "连续正常战斗后并行调试 _debug_flags 仍保留")
 		_check(await _win_current_battle_real(), "第 2 场胜利恢复探索")
 
 	await _free_exp()
@@ -2185,7 +2185,7 @@ func _stage_s8_failure_and_attribute_reset() -> bool:
 
 # 构造类型化 Dictionary[String, bool] 供并行调试接口 set_debug_modifiers 使用。
 func _make_debug_flags(stamina_on: bool) -> Dictionary[String, bool]:
-	return {"invincible": false, "lethal": false, "stamina": stamina_on, "mana": false}
+	return {"invincible": false, "lethal": false, "action_points": stamina_on}
 
 
 func ri_has_instance_node(rd: RoomData, instance_id: int) -> bool:

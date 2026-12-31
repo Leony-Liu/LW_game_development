@@ -1,4 +1,4 @@
-## 远征开发修改器，负责两级分类、暂停、拖动与视觉预设。
+## 基地与远征开发修改器，负责分类、暂停、拖动、画面显隐与视觉预设。
 ## 玩家页与战斗 UI 页只提交操作意图并展示协调链返回的结果。
 extends CanvasLayer
 
@@ -11,12 +11,15 @@ signal debug_value_requested(id: String, raw: String)
 signal debug_toggle_requested(id: String, enabled: bool)
 signal combat_layout_refresh_requested
 signal combat_layout_change_requested(layout: CombatUILayoutType)
+signal combat_tuning_requested(values: Dictionary)
+signal combat_ap_command_requested(command: String, value: int)
 
 enum Category { RENDER, HANDS, PLAYER, COMBAT_UI }
 
 const RenderTuning = preload("res://addons/runtime_tuner/RenderTuning.gd")
 const TuningPreset = preload("res://addons/runtime_tuner/TuningPreset.gd")
 const CombatUITuningScript = preload("res://addons/runtime_tuner/CombatUITuning.gd")
+const CombatTuningScript = preload("res://ExpeditionSystem/BattleSystem/Scripts/CombatTuning.gd")
 const CombatUILayoutType = preload("res://ExpeditionSystem/BattleSystem/Scripts/CombatUILayout.gd")
 const ROW = preload("res://addons/runtime_tuner/TuningRow.tscn")
 const InkStyle = preload("res://UI/InkTextStyle.gd")
@@ -84,7 +87,31 @@ var _combat_pages: Dictionary = {}
 var _combat_reset_buttons: Dictionary = {}
 var _combat_pending_message := ""
 var _combat_result_serial := 0
+# R02E 行动力与手牌调参页控件与快照缓存（仅缓存显示副本，不持有玩法状态）
+var combat_tuning_preset_path: String = CombatTuningScript.PRESET_PATH
+var _ap_page: VBoxContainer = null
+var _hand_action_page: VBoxContainer = null
+var _ap_rows: Dictionary = {}
+var _hand_action_rows: Dictionary = {}
+var _ap_current_row: Control = null
+var _ap_progress_label: Label = null
+var _ap_infinite_switch: CheckButton = null
+var _ap_refill_button: Button = null
+var _ap_clear_button: Button = null
+var _hand_action_summary: Label = null
+var _combat_tuning_values: Dictionary = {}
+var _combat_tuning_initialized: bool = false
+var _updating_combat_tuning: bool = false
+var _combat_tuning_serial: int = 0
+var _combat_tuning_pending_message: String = ""
+var _ap_tab_index: int = -1
+var _hand_tab_index: int = -1
+var _first_layout_tab_index: int = 0
 var _open_allowed := true
+@onready var _hide_ui: Button = $Blocker/Frame/Body/View/UI
+@onready var _hide_hands: Button = $Blocker/Frame/Body/View/Hands
+@onready var _clean_view: Button = $Blocker/Frame/Body/View/Clean
+var _view_offsets: Dictionary[CanvasLayer, Vector2] = {}
 var _visual_controls_ready := false
 
 # 发布构建移除调试界面；正式视觉由场景 WorldVisual 独立持有。
@@ -139,6 +166,8 @@ func _initialize_visual_controls() -> void:
 	_build_tabs(_render.get_definitions())
 	if not visual_only:
 		_build_player_controls()
+		_build_action_point_controls()
+		_build_hand_action_controls()
 		_build_combat_pages_shell()
 	else:
 		_player.visible = false
@@ -156,6 +185,9 @@ func _initialize_visual_controls() -> void:
 		_player.tab_changed.connect(func(_index: int) -> void: debug_refresh_requested.emit())
 		_combat_tuning.tab_changed.connect(func(_index: int) -> void: _on_combat_page_selected())
 	_body.get_node("Top/Close").pressed.connect(_set_panel_open.bind(false))
+	_hide_ui.toggled.connect(_apply_view.unbind(1))
+	_hide_hands.toggled.connect(_apply_view.unbind(1))
+	_clean_view.toggled.connect(_toggle_clean_view)
 	_body.get_node("Top/Title").gui_input.connect(_drag_title)
 	_body.get_node("Actions/Save").pressed.connect(_save_preset)
 	_body.get_node("Actions/Load").pressed.connect(_load_preset)
@@ -191,11 +223,47 @@ func set_open_allowed(allowed: bool) -> void:
 func is_panel_open() -> bool:
 	return is_inside_tree() and visible
 
-# 物理键兼容不同布局，输入框有焦点时也能关闭；无许可时不能打开。
+# 纯净画面覆盖单项选择，沿用关闭面板时的暂停与鼠标恢复流程。
+func _toggle_clean_view(enabled: bool) -> void:
+	_hide_ui.disabled = enabled
+	_hide_hands.disabled = enabled
+	_apply_view()
+	if enabled:
+		_set_panel_open(false)
+
+# 只移动当前场景的屏幕画布，保留各界面自行更新的显隐状态和三维灯光。
+func _apply_view() -> void:
+	_restore_view()
+	var clean := _clean_view.button_pressed
+	var shift := Vector2(get_viewport().get_visible_rect().size.x * 3.0, 0.0)
+	for node in get_parent().find_children("*", "CanvasLayer", true, false):
+		var canvas := node as CanvasLayer
+		if canvas == self or canvas.get_viewport() != get_viewport():
+			continue
+		var hands := canvas.is_in_group(&"tuner_hands") or canvas.name == &"AttackEffects"
+		if clean or (_hide_hands.button_pressed if hands else _hide_ui.button_pressed):
+			_view_offsets[canvas] = canvas.offset
+			canvas.offset += shift
+
+# 仅还原本面板移动过且仍存在的画布。
+func _restore_view() -> void:
+	for canvas in _view_offsets:
+		if is_instance_valid(canvas):
+			canvas.offset = _view_offsets[canvas]
+	_view_offsets.clear()
+
+# F10 独立于面板开关，模态界面阻止打开面板时仍允许恢复画面。
 func _input(event: InputEvent) -> void:
 	if not OS.is_debug_build() or not _visual_controls_ready or _render == null:
 		return
 	if not event is InputEventKey or not event.pressed or event.echo:
+		return
+	if event.keycode == KEY_F10 or event.physical_keycode == KEY_F10:
+		get_viewport().set_input_as_handled()
+		if _open_allowed or _clean_view.button_pressed:
+			_clean_view.button_pressed = not _clean_view.button_pressed
+		elif _hide_ui.button_pressed:
+			_hide_ui.button_pressed = false
 		return
 	if event.physical_keycode == KEY_QUOTELEFT or event.keycode == KEY_QUOTELEFT or (visible and event.keycode == KEY_ESCAPE):
 		if not visible and not _open_allowed:
@@ -243,6 +311,8 @@ func _drag_title(event: InputEvent) -> void:
 
 # 保证浮窗始终能拖回，按逻辑分辨率计算四分之一宽度。
 func _fit_frame() -> void:
+	if not _view_offsets.is_empty():
+		_apply_view()
 	var area := get_viewport().get_visible_rect().size
 	_frame.size = Vector2(minf(maxf(area.x * 0.25, 410.0), area.x), area.y * 0.9)
 	_frame.position = _frame.position.clamp(Vector2.ZERO, (area - _frame.size).max(Vector2.ZERO))
@@ -259,7 +329,10 @@ func _build_navigation() -> void:
 		_navigation["玩家"] = [[_player, 0, "基础属性"], [_player, 1, "随身资源"]]
 		_navigation["探索"] = [[_player, 4, "移动与体力"], [_player, 3, "遇敌距离"]]
 		_navigation["战斗"] = [[_player, 2, "战斗修改"]]
-		for index in _combat_tuning.get_tab_count():
+		if _ap_tab_index >= 0 and _hand_tab_index >= 0:
+			_navigation["战斗"].append([_combat_tuning, _ap_tab_index, "行动力"])
+			_navigation["战斗"].append([_combat_tuning, _hand_tab_index, "手牌与行动"])
+		for index in range(_first_layout_tab_index, _combat_tuning.get_tab_count()):
 			_navigation["战斗"].append([_combat_tuning, index, _combat_tuning.get_tab_title(index)])
 	_navigation["界面"] = [[_text_tabs, 0, "文字样式"]]
 	if not visual_only:
@@ -307,6 +380,9 @@ func _select_page(index: int) -> void:
 		_select_category(category)
 	else:
 		_category.current_tab = category
+	_sync_bottom_action_labels()
+	if _is_combat_tuning_page_active():
+		debug_refresh_requested.emit()
 
 
 # 使用实际 Ink 样式预览暗底亮字及白底单层反显。
@@ -474,8 +550,7 @@ func _build_player_controls() -> void:
 	_add_switch(battle, "enemy_invincible", "敌人无敌", "保留受击反馈，与秒杀互斥")
 	_add_switch(battle, "invincible", "玩家无敌", "免疫直接伤害，保留护盾")
 	_add_switch(battle, "lethal", "秒杀", "玩家命中时击穿护盾并击杀目标")
-	_add_switch(battle, "stamina", "无限体力", "出牌与补牌免体力费用")
-	_add_switch(battle, "mana", "无限法力", "出牌免法力费用")
+	_add_switch(battle, "action_points", "无限行动力", "卡牌、补牌、弃牌、等待免除 AP 费用，不改动当前 AP 余额")
 	_delay_row = ROW.instantiate()
 	battle.add_child(_delay_row)
 	_delay_row.configure({"id": "action_delay", "label": "动作间隔（秒）", "initial": 0.5, "low": 0.0, "high": 1.0, "step": 0.01})
@@ -692,6 +767,10 @@ func refresh_player_debug(snapshot: Dictionary) -> void:
 			count += 1
 	_clear.disabled = not snapshot.enabled or count == 0
 	InkStyle.refresh_button_style(_clear)
+	if is_instance_valid(_ap_infinite_switch):
+		_updating_combat_tuning = true
+		_ap_infinite_switch.set_pressed_no_signal(bool(snapshot.flags.get("action_points", false)))
+		_updating_combat_tuning = false
 	_status.text = "本次远征   ·   已启用 %d 项战斗修改" % count
 	if _player.current_tab in [4, 5]:
 		_status.text = "实时预览   ·   保存后下次远征自动加载"
@@ -720,6 +799,9 @@ func _save_preset() -> void:
 		return
 	if _render == null:
 		return
+	if not visual_only and _is_combat_tuning_page_active():
+		_save_combat_tuning_preset()
+		return
 	if not visual_only and _category.current_tab == Category.COMBAT_UI:
 		_save_combat_preset()
 		return
@@ -735,6 +817,9 @@ func _load_preset() -> void:
 		_load_text_style()
 		return
 	if _render == null:
+		return
+	if not visual_only and _is_combat_tuning_page_active():
+		_load_combat_tuning_preset()
 		return
 	if not visual_only and _category.current_tab == Category.COMBAT_UI:
 		_load_combat_preset()
@@ -755,6 +840,9 @@ func _reset_defaults() -> void:
 		_apply_text(InkStyle.text_defaults())
 		return
 	if _render == null:
+		return
+	if not visual_only and _is_combat_tuning_page_active():
+		_reset_combat_tuning_defaults()
 		return
 	if not visual_only and _category.current_tab == Category.COMBAT_UI:
 		_reset_combat_defaults()
@@ -786,11 +874,10 @@ func _select_category(index: int) -> void:
 		_status.text = "玩家数据未连接"
 		debug_refresh_requested.emit()
 	elif _combat_tuning.visible:
-		_body.get_node("Actions/Reset").text = "恢复全部默认"
-		_body.get_node("Actions/Load").text = "读取布局"
-		_body.get_node("Actions/Save").text = "保存布局"
+		_sync_bottom_action_labels()
 		_status.text = "已应用   ·   战斗 UI 实时预览" if _combat_layout_ready else "待战斗界面初始化"
 		combat_layout_refresh_requested.emit()
+		debug_refresh_requested.emit()
 	for action_name: String in ["Reset", "Load", "Save"]:
 		InkStyle.refresh_button_style(_body.get_node("Actions/" + action_name) as Button)
 	if not _placed_for_hands and _hands.visible:
@@ -803,8 +890,9 @@ func _refresh_rows() -> void:
 	for id: String in _rows:
 		_rows[id].set_value_silent(values[id])
 
-# 建立六个战斗 UI 页面骨架与分组恢复按钮；参数行在收到真实默认快照后生成一次。
+# 建立布局分组页面骨架与分组恢复按钮（排在「行动力」「手牌与行动」两页之后）；参数行收到默认快照后生成。
 func _build_combat_pages_shell() -> void:
+	_first_layout_tab_index = _combat_tuning.get_tab_count()
 	for group: Dictionary in CombatUITuningScript.GROUPS:
 		var key: String = group.key
 		var page := _make_page(_combat_tuning, group.title)
@@ -875,7 +963,12 @@ func _set_combat_controls_enabled(enabled: bool) -> void:
 		_combat_reset_buttons[key].disabled = not enabled
 
 func _on_combat_page_selected() -> void:
-	if _combat_tuning.visible and _combat_layout_ready:
+	if not _combat_tuning.visible:
+		return
+	_sync_bottom_action_labels()
+	if _is_combat_tuning_page_active():
+		debug_refresh_requested.emit()
+	elif _combat_layout_ready:
 		combat_layout_refresh_requested.emit()
 
 # 单参数变化构建候选快照并发出请求；未接入协调器时还原显示。
@@ -1020,6 +1113,7 @@ func display_hand_layout_metrics(metrics: Dictionary) -> void:
 
 # 切场时归还自己接管的暂停/鼠标/焦点；共享渲染实例由 WorldVisual 释放。
 func _exit_tree() -> void:
+	_restore_view()
 	if visible:
 		_set_panel_open(false)
 	if is_instance_valid(world_visual) and world_visual.visual_initialized.is_connected(_on_world_visual_initialized):
@@ -1031,6 +1125,10 @@ func _exit_tree() -> void:
 	_combat_reset_buttons.clear()
 	_combat_layout_ready = false
 	_combat_ui = null
+	_ap_rows.clear()
+	_hand_action_rows.clear()
+	_combat_tuning_values.clear()
+	_combat_tuning_initialized = false
 
 
 # 旧版只读速度对；新版整组体力参数由世界层校验，缺项不拼接。
@@ -1068,3 +1166,348 @@ func _save_movement_settings() -> void:
 		config.set_value("stamina_bar", key, _bar_style[key])
 	var result := config.save(_movement_path)
 	_status.text = "移动设置已保存" if result == OK else "移动设置保存失败：" + error_string(result)
+
+
+# ---------------------------------------------------------------------------
+# R02E 行动力与手牌/行动调参页（只提交意图，正式数值与状态由 BattleManager 快照回传）
+# ---------------------------------------------------------------------------
+
+# 构建「行动力」页：当前 AP、恢复进度、无限行动力、回满/清空与 AP 配置参数行。
+func _build_action_point_controls() -> void:
+	var page := _make_page(_combat_tuning, "行动力")
+	_ap_page = page
+	_ap_tab_index = _combat_tuning.get_tab_count() - 1
+	_add_tuner_info_label(page, "当前 AP 与恢复进度只读显示；当前 AP 修改立即生效，初始/上限等按规则生效。", 16)
+	_ap_progress_label = _add_tuner_info_label(page, "当前未进入战斗", 17)
+
+	_ap_current_row = ROW.instantiate()
+	page.add_child(_ap_current_row)
+	_ap_current_row.configure({
+		"id": "current_action_points", "label": "当前行动力（即时设置）",
+		"initial": 0, "low": 0.0, "high": 30.0, "step": 1.0,
+	})
+	_ap_current_row.value_changed.connect(_on_current_ap_row_changed)
+	_ap_current_row.tooltip_text = "立即设置当前战斗 AP，截断到 0～当前最大 AP；无活动战斗时禁用"
+
+	_ap_infinite_switch = CheckButton.new()
+	_ap_infinite_switch.name = "InfiniteActionPoints"
+	_ap_infinite_switch.text = "无限行动力"
+	_ap_infinite_switch.custom_minimum_size.y = 38
+	_ap_infinite_switch.toggled.connect(_on_ap_infinite_toggled)
+	page.add_child(_ap_infinite_switch)
+	InkStyle.apply_button(_ap_infinite_switch, &"button")
+	_add_tuner_info_label(page, "免除合法行动的 AP 费用（实付为 0），不改动当前 AP 余额；恢复仍按正式规则进行。", 15)
+
+	var cmd_row := HBoxContainer.new()
+	cmd_row.add_theme_constant_override("separation", 8)
+	page.add_child(cmd_row)
+	_ap_refill_button = _button(cmd_row, "立即回满", func() -> void: combat_ap_command_requested.emit("refill", 0))
+	_ap_refill_button.name = "RefillAP"
+	_ap_clear_button = _button(cmd_row, "清空行动力", func() -> void: combat_ap_command_requested.emit("clear", 0))
+	_ap_clear_button.name = "ClearAP"
+
+	_add_tuner_info_label(page, "行动力与恢复参数", 19)
+	for def: Dictionary in CombatTuningScript.get_definitions():
+		if def.group == "action_points":
+			_add_tuning_param_row(page, def, _ap_rows)
+
+
+# 构建「手牌与行动」页：补牌/弃牌/等待费用、等待耗时、初始手牌与手牌上限。
+func _build_hand_action_controls() -> void:
+	var page := _make_page(_combat_tuning, "手牌与行动")
+	_hand_action_page = page
+	_hand_tab_index = _combat_tuning.get_tab_count() - 1
+	_hand_action_summary = _add_tuner_info_label(page, "手牌与主动行动参数", 16)
+	for def: Dictionary in CombatTuningScript.get_definitions():
+		if def.group == "hand_action":
+			_add_tuning_param_row(page, def, _hand_action_rows)
+	_add_tuner_info_label(page, "防死锁：当等待费用大于 0 且当前 AP 不足时，自动执行免费基础等待（实付 0，仍推进等待耗时）。", 15)
+
+
+func _add_tuner_info_label(parent: VBoxContainer, text_value: String, font_size: int) -> Label:
+	var label := Label.new()
+	label.text = text_value
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.add_theme_font_size_override("font_size", font_size)
+	parent.add_child(label)
+	InkStyle.apply_label(label, &"compact")
+	return label
+
+
+func _add_tuning_param_row(parent: VBoxContainer, def: Dictionary, target_dict: Dictionary) -> void:
+	var row := ROW.instantiate()
+	parent.add_child(row)
+	row.configure(def)
+	row.tooltip_text = String(def.description)
+	row.get_node("Header/Caption").tooltip_text = String(def.description)
+	row.value_changed.connect(_on_tuning_param_value_changed)
+	row.reset_requested.connect(_on_tuning_reset_one)
+	row.enable_reset_button()
+	target_dict[def.id] = row
+
+
+# 判断当前修改器是否处于「行动力」或「手牌与行动」页（底部按钮路由到独立 combat_tuning.cfg）。
+func _is_combat_tuning_page_active() -> bool:
+	if visual_only or _ap_tab_index < 0 or _hand_tab_index < 0 or not is_instance_valid(_combat_tuning):
+		return false
+	return _combat_tuning.visible and _category.current_tab == Category.COMBAT_UI and _combat_tuning.current_tab in [_ap_tab_index, _hand_tab_index]
+
+
+func _sync_bottom_action_labels() -> void:
+	if _is_combat_tuning_page_active():
+		_body.get_node("Actions/Reset").text = "恢复默认"
+		_body.get_node("Actions/Load").text = "读取预设"
+		_body.get_node("Actions/Save").text = "保存预设"
+	elif _combat_tuning.visible and _category.current_tab == Category.COMBAT_UI:
+		_body.get_node("Actions/Reset").text = "恢复全部默认"
+		_body.get_node("Actions/Load").text = "读取布局"
+		_body.get_node("Actions/Save").text = "保存布局"
+	for action_name: String in ["Reset", "Load", "Save"]:
+		var btn := _body.get_node("Actions/" + action_name) as Button
+		InkStyle.refresh_button_style(btn)
+
+
+func _on_current_ap_row_changed(_id: String, value: Variant) -> void:
+	if _updating_combat_tuning:
+		return
+	combat_ap_command_requested.emit("set", int(roundf(float(value))))
+
+
+func _on_ap_infinite_toggled(active: bool) -> void:
+	if _updating_combat_tuning:
+		return
+	debug_toggle_requested.emit("action_points", active)
+
+
+func _on_tuning_param_value_changed(id: String, value: Variant) -> void:
+	if _updating_combat_tuning or not _combat_tuning_initialized:
+		return
+	_submit_tuning_param_change(id, value, "")
+
+
+func _on_tuning_reset_one(id: String) -> void:
+	if _updating_combat_tuning or not _combat_tuning_initialized:
+		return
+	if not CombatTuningScript.PARAM_DEFS.has(id):
+		_sync_combat_tuning_rows(_combat_tuning_values)
+		_status.text = "未知参数，无法恢复默认"
+		return
+	var def_val := int(CombatTuningScript.PARAM_DEFS[id]["default"])
+	_submit_tuning_param_change(id, def_val, "已恢复单项默认   ·   磁盘预设未更改")
+
+
+# 构建单项候选并做明确的跨字段联动（初始 AP<=上限、初始手牌<=上限），通过后整份提交正式入口。
+func _submit_tuning_param_change(id: String, value: Variant, custom_message: String) -> void:
+	var base := _combat_tuning_values if not _combat_tuning_values.is_empty() else CombatTuningScript.create_defaults().to_dictionary()
+	var candidate := base.duplicate()
+	candidate[id] = int(roundf(float(value)))
+	var link_note := ""
+	if int(candidate.initial_action_points) > int(candidate.max_action_points):
+		candidate["initial_action_points"] = int(candidate.max_action_points)
+		link_note = "初始行动力已联动调整为 %d（不超过最大行动力）" % int(candidate.initial_action_points)
+	if int(candidate.initial_hand_size) > int(candidate.hand_limit):
+		candidate["initial_hand_size"] = int(candidate.hand_limit)
+		var hand_note := "初始手牌已联动调整为 %d（不超过手牌上限）" % int(candidate.initial_hand_size)
+		link_note = (link_note + "；" if not link_note.is_empty() else "") + hand_note
+	var parsed := CombatTuningScript.from_dictionary(candidate)
+	if not bool(parsed.get("ok", false)):
+		_sync_combat_tuning_rows(_combat_tuning_values)
+		_status.text = "参数组合无效：" + String(parsed.get("error", "")) + "，已回显当前生效值"
+		return
+	var success_msg := custom_message
+	if not link_note.is_empty():
+		success_msg = link_note
+	_submit_combat_tuning(candidate, success_msg)
+
+
+# 经 combat_tuning_requested 正式信号链提交候选；未收到同步回执时恢复显示上次生效值。
+func _submit_combat_tuning(candidate: Dictionary, success_message: String) -> void:
+	_combat_tuning_pending_message = success_message
+	var serial := _combat_tuning_serial
+	combat_tuning_requested.emit(candidate)
+	if _combat_tuning_serial == serial:
+		_combat_tuning_pending_message = ""
+		_sync_combat_tuning_rows(_combat_tuning_values)
+		_status.text = "战斗参数未连接协调器，已保留当前生效值"
+
+
+# 恢复统一默认配置（不改写磁盘预设与玩家存档）。
+func _reset_combat_tuning_defaults() -> void:
+	var defaults := CombatTuningScript.create_defaults().to_dictionary()
+	_submit_combat_tuning(defaults, "已恢复行动力与手牌默认参数   ·   磁盘预设未更改")
+
+
+# 接收正式确认的参数与状态快照：静默回写全部控件，阻止刷新反向重复提交，并按真实状态门控按钮。
+func refresh_combat_tuning(snapshot: Dictionary) -> void:
+	if snapshot == null:
+		return
+	_combat_tuning_serial += 1
+	var prev_guard := _updating_combat_tuning
+	_updating_combat_tuning = true
+	var values: Dictionary = snapshot.get("values", {})
+	if not values.is_empty():
+		_combat_tuning_values = values.duplicate()
+		_combat_tuning_initialized = true
+		_sync_combat_tuning_rows(_combat_tuning_values)
+
+	var in_battle := bool(snapshot.get("in_battle", false))
+	var max_ap_live := maxi(1, int(snapshot.get("max_ap", values.get("max_action_points", 5)))) if in_battle else maxi(1, int(values.get("max_action_points", 5)))
+	if is_instance_valid(_ap_current_row):
+		(_ap_current_row.get_node("Slider") as Range).max_value = float(max_ap_live)
+		(_ap_current_row.get_node("Header/Number") as Range).max_value = float(max_ap_live)
+		_ap_current_row.set_value_silent(int(snapshot.get("current_ap", 0)) if in_battle else 0)
+	var fallback_infinite := false
+	if _switches.has("action_points") and is_instance_valid(_switches.get("action_points")):
+		fallback_infinite = (_switches["action_points"] as CheckButton).button_pressed
+	var infinite_now := bool(snapshot.get("infinite_ap", fallback_infinite))
+	if is_instance_valid(_ap_infinite_switch):
+		_ap_infinite_switch.set_pressed_no_signal(infinite_now)
+	if _switches.has("action_points") and is_instance_valid(_switches["action_points"]):
+		_switches["action_points"].set_pressed_no_signal(infinite_now)
+
+	var amount_val := int(values.get("recovery_amount", 1))
+	var zero_regen_note := ""
+	if amount_val <= 0:
+		zero_regen_note = "\n注意：单次恢复量为 0，行动力无法自然恢复（可用「立即回满」补充）"
+	if is_instance_valid(_ap_progress_label):
+		if in_battle:
+			var progress_text := String.num(float(snapshot.get("progress", 0.0)), 2).trim_suffix(".0")
+			var extra := "   ·   无限行动力开启" if infinite_now else ""
+			_ap_progress_label.text = "当前行动力：%d / %d    当前恢复进度：%s / %d\n当前手牌：%d / %d%s%s" % [
+				int(snapshot.get("current_ap", 0)), int(snapshot.get("max_ap", max_ap_live)),
+				progress_text, int(snapshot.get("interval", values.get("recovery_interval", 40))),
+				int(snapshot.get("hand_size", 0)), int(snapshot.get("hand_limit", values.get("hand_limit", 5))),
+				extra, zero_regen_note,
+			]
+		else:
+			_ap_progress_label.text = "当前未进入战斗（当前 AP 设置、立即回满、清空行动力不可用）\n当前配置可调整并作用于后续战斗" + zero_regen_note
+	if is_instance_valid(_hand_action_summary):
+		_hand_action_summary.text = "主动补牌 %d  AP  ·  主动弃牌 %d  AP  ·  主动等待 %d  AP / %d 耗时\n初始手牌 %d（下一战）  ·  手牌上限 %d（即时）" % [
+			int(values.get("draw_cost", 1)), int(values.get("discard_cost", 0)),
+			int(values.get("wait_cost", 0)), int(values.get("wait_time", 10)),
+			int(values.get("initial_hand_size", 5)), int(values.get("hand_limit", 5)),
+		]
+
+	var can_edit := OS.is_debug_build() and bool(snapshot.get("can_edit_config", false)) and bool(snapshot.get("permitted", true))
+	for dict_ref: Dictionary in [_ap_rows, _hand_action_rows]:
+		for key: String in dict_ref:
+			var row: Control = dict_ref[key]
+			(row.get_node("Slider") as Range).editable = can_edit
+			(row.get_node("Header/Number") as Range).editable = can_edit
+			if row.has_method("set_reset_enabled"):
+				row.set_reset_enabled(can_edit)
+	var can_cur := OS.is_debug_build() and bool(snapshot.get("can_modify_current_ap", false)) and bool(snapshot.get("permitted", true))
+	if is_instance_valid(_ap_current_row):
+		(_ap_current_row.get_node("Slider") as Range).editable = can_cur
+		(_ap_current_row.get_node("Header/Number") as Range).editable = can_cur
+		_ap_current_row.set_reset_enabled(false)
+	for btn: Button in [_ap_refill_button, _ap_clear_button]:
+		if is_instance_valid(btn):
+			btn.disabled = not can_cur
+			InkStyle.refresh_button_style(btn)
+	if is_instance_valid(_ap_infinite_switch):
+		_ap_infinite_switch.disabled = not can_edit
+		InkStyle.refresh_button_style(_ap_infinite_switch)
+
+	_updating_combat_tuning = prev_guard
+
+	var pending := _combat_tuning_pending_message
+	_combat_tuning_pending_message = ""
+	var msg := String(snapshot.get("message", ""))
+	if not pending.is_empty() and not msg.begins_with("未"):
+		_status.text = pending
+	elif not msg.is_empty():
+		_status.text = msg
+	elif not pending.is_empty():
+		_status.text = pending
+	elif _is_combat_tuning_page_active():
+		_status.text = "注意：当前单次恢复量为 0，行动力无法自然恢复" if amount_val <= 0 else ("已连接实时战斗状态" if in_battle else "当前未进入战斗 · 配置调整作用于后续战斗")
+
+
+# 静默把已确认配置写回全部配置行（不触发任何 value_changed 信号）。
+func _sync_combat_tuning_rows(values: Dictionary) -> void:
+	if values.is_empty():
+		return
+	var prev_guard := _updating_combat_tuning
+	_updating_combat_tuning = true
+	for key: String in _ap_rows:
+		if values.has(key):
+			_ap_rows[key].set_value_silent(values[key])
+	for key: String in _hand_action_rows:
+		if values.has(key):
+			_hand_action_rows[key].set_value_silent(values[key])
+	_updating_combat_tuning = prev_guard
+
+
+# 返回当前修改器缓存的最近已确认配置独立副本（只读调试用，非游戏权威来源）。
+func get_confirmed_combat_tuning_values() -> Dictionary:
+	return _combat_tuning_values.duplicate()
+
+
+# 保存最近一次已通过正式链生效的 10 项配置到 user://combat_tuning.cfg（不含当前 AP、进度、无限开关）。
+func _save_combat_tuning_preset() -> Error:
+	if not OS.is_debug_build():
+		_status.text = "正式构建不支持调试预设"
+		return ERR_UNAVAILABLE
+	if not combat_tuning_preset_path.begins_with("user://"):
+		_status.text = "预设路径无效，未写入"
+		return ERR_INVALID_PARAMETER
+	var parsed := CombatTuningScript.from_dictionary(_combat_tuning_values)
+	if _combat_tuning_values.is_empty() or not bool(parsed.get("ok", false)):
+		_status.text = "当前无已生效的合法战斗配置，未保存"
+		return ERR_UNCONFIGURED
+	var path := ProjectSettings.globalize_path(combat_tuning_preset_path)
+	var error := DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	if error != OK:
+		_status.text = "创建预设目录失败：" + error_string(error)
+		return error
+	var config := ConfigFile.new()
+	config.set_value("meta", "version", CombatTuningScript.PRESET_VERSION)
+	for key: String in CombatTuningScript.PARAM_ORDER:
+		config.set_value("values", key, int(_combat_tuning_values[key]))
+	var temp_path := path + ".tmp"
+	error = config.save(temp_path)
+	if error == OK:
+		error = DirAccess.rename_absolute(temp_path, path)
+	if error != OK and FileAccess.file_exists(temp_path):
+		DirAccess.remove_absolute(temp_path)
+	_status.text = "已保存战斗参数预设（10 项配置，不含当前 AP/开关）" if error == OK else ("保存战斗参数预设失败：" + error_string(error))
+	return error
+
+
+# 手动读取预设：先完整校验整份候选，非法则零提交零部分生效，合法则经正式入口提交。
+func _load_combat_tuning_preset() -> bool:
+	if not OS.is_debug_build():
+		_status.text = "正式构建不支持调试预设"
+		return false
+	if not combat_tuning_preset_path.begins_with("user://"):
+		_status.text = "预设路径无效，未读取"
+		return false
+	if not FileAccess.file_exists(combat_tuning_preset_path):
+		_status.text = "暂无战斗参数预设文件"
+		return false
+	var config := ConfigFile.new()
+	var err := config.load(combat_tuning_preset_path)
+	if err != OK:
+		_sync_combat_tuning_rows(_combat_tuning_values)
+		_status.text = "读取预设失败：文件损坏或无法解析，已保留当前配置"
+		return false
+	var version: Variant = config.get_value("meta", "version", null)
+	if typeof(version) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(float(version)) or float(version) != float(int(version)) or int(version) != CombatTuningScript.PRESET_VERSION:
+		_sync_combat_tuning_rows(_combat_tuning_values)
+		_status.text = "读取预设失败：版本不受支持，已保留当前配置"
+		return false
+	if not config.has_section("values"):
+		_sync_combat_tuning_rows(_combat_tuning_values)
+		_status.text = "读取预设失败：缺少 values 段，已保留当前配置"
+		return false
+	var values := {}
+	for key: String in config.get_section_keys("values"):
+		values[key] = config.get_value("values", key, null)
+	var parsed := CombatTuningScript.from_dictionary(values)
+	if not bool(parsed.get("ok", false)) or parsed.get("tuning") == null:
+		_sync_combat_tuning_rows(_combat_tuning_values)
+		_status.text = "读取预设失败：" + String(parsed.get("error", "参数非法")) + "，已整份拒绝"
+		return false
+	_submit_combat_tuning(parsed["tuning"].to_dictionary(), "已读取并应用战斗参数预设")
+	return true

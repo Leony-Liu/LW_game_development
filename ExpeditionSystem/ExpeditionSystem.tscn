@@ -50,12 +50,6 @@ player_entity_id = "player"
 player_entity_name = "player"
 player_max_hp = 100.0
 player_current_hp = 100.0
-player_max_stamina = 5.0
-player_current_stamina = 5.0
-player_stamina_regen_rate = 40.0
-player_max_mana = 5.0
-player_current_mana = 5.0
-player_mana_regen_rate = 80.0
 
 [node name="WorldSystem" type="Node" parent="." unique_id=114827851 node_paths=PackedStringArray("world_generator", "room_set", "door_set", "player_visual")]
 script = ExtResource("1_b0kv7")

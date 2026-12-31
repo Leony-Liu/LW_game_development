@@ -1,0 +1,4 @@
+card_id,order,effect_type,operation,value
+1003,1,next_attack_damage,ADD,15
+2001,1,next_attack_damage,ADD,25
+2002,1,next_attack_damage,MULTIPLY,1.5

@@ -12,6 +12,7 @@ const LootContracts = preload("res://ExpeditionSystem/Scripts/ExpeditionLootCont
 const CONFIG = preload("res://Scripts/NewGame.tres")
 
 const GLOBAL_THEME_PATH := "res://Arts/Theme/GlobalTheme.tres"
+const CARD_FONT := "res://Arts/Fort/平方塞北体.ttf"
 const FONT_HEAVY := "res://Arts/Fort/SourceHanSansSC-Heavy.otf"
 const FONT_BOLD := "res://Arts/Fort/SourceHanSansSC-Bold.otf"
 const FONT_MEDIUM := "res://Arts/Fort/SourceHanSansSC-Medium.otf"
@@ -109,7 +110,7 @@ func _label_ink_ok(label: Label, expected_font_path: String = "") -> bool:
 	if label == null or not is_instance_valid(label) or label.label_settings != null:
 		return false
 	var font := label.get_theme_font("font")
-	if font == null or font.resource_path not in [FONT_HEAVY, FONT_BOLD, FONT_MEDIUM]:
+	if font == null or (expected_font_path.is_empty() and font.resource_path not in [FONT_HEAVY, FONT_BOLD, FONT_MEDIUM]):
 		return false
 	if expected_font_path != "" and font.resource_path != expected_font_path:
 		return false
@@ -385,7 +386,7 @@ func _test_theme_and_mapping() -> void:
 	_check(theme != null, "GlobalTheme.tres 加载成功")
 	if theme == null:
 		return
-	_check(theme.default_font_size == 22, "default_font_size 保留原值 22")
+	_check(theme.default_font_size == 32, "default_font_size 保留原值 32")
 	for vname: String in VARIATIONS.keys():
 		var spec: Array = VARIATIONS[vname]
 		_check(theme.get_type_variation_base(vname) == &"Label", vname + " base_type 为 Label")
@@ -432,7 +433,7 @@ func _test_labels_and_b1_compat() -> void:
 	_track(plain)
 	await process_frame
 	_check(_label_ink_ok(plain, FONT_BOLD), "未设局部覆盖的普通 Label 进入 SceneTree 获得 Bold+硬阴影")
-	_check(plain.get_theme_font_size("font_size") == 22, "普通 Label 默认字号 22")
+	_check(plain.get_theme_font_size("font_size") == 32, "普通 Label 默认字号 32")
 	_check(plain.get_theme_color("font_color") == Color(1, 1, 1, 1), "普通 Label 默认白色")
 	_check(plain.get_theme_constant("shadow_offset_x") == -2 and plain.get_theme_constant("shadow_offset_y") == 2, "普通 Label 运行时偏移 (-2,2)")
 
@@ -482,9 +483,9 @@ func _test_labels_and_b1_compat() -> void:
 	var c_name := card.get("name_label") as Label
 	var c_desc := card.get("description") as Label
 	var c_cost := card.get("cost_digits").get_node("Digit") as Label
-	_check(c_name.theme_type_variation == &"InkHeavyLarge" and c_name.get_theme_font_size("font_size") == 38 and _label_ink_ok(c_name, FONT_HEAVY), "B1 卡牌名称 HeavyLarge 38 (-4,4)")
-	_check(c_cost.theme_type_variation == &"InkHeavyMedium" and c_cost.get_theme_font_size("font_size") == 28 and _label_ink_ok(c_cost, FONT_HEAVY), "B1 卡牌费用 HeavyMedium 28 (-3,3)")
-	_check(c_desc.theme_type_variation == &"InkBoldBody" and c_desc.get_theme_font_size("font_size") == 20 and _label_ink_ok(c_desc, FONT_BOLD), "B1 卡牌描述 BoldBody 20 (-2,2)")
+	_check(c_name.theme_type_variation == &"InkHeavyLarge" and c_name.get_theme_font_size("font_size") == 50 and _label_ink_ok(c_name, CARD_FONT), "B1 卡牌名称 HeavyLarge 50 (-4,4)")
+	_check(c_cost.theme_type_variation == &"InkHeavyMedium" and c_cost.get_theme_font_size("font_size") == 52 and _label_ink_ok(c_cost, CARD_FONT), "B1 卡牌费用 HeavyMedium 52 (-3,3)")
+	_check(c_desc.theme_type_variation == &"InkBoldBody" and c_desc.get_theme_font_size("font_size") == 30 and _label_ink_ok(c_desc, CARD_FONT), "B1 卡牌描述 BoldBody 30 (-2,2)")
 	_check(c_desc.get_theme_constant("line_spacing") == 4 and card.custom_minimum_size == Vector2(240, 360), "B1 行距 4 与卡面 240x360 不变")
 	card.modulate = Color(1.0, 0.5, 0.5, 0.8)
 	card.call("_display_data", "动态测试名称", "第一行效果，并使第二项", 12, 0)
@@ -1304,10 +1305,10 @@ func _test_real_scenes_combat_menu_cards() -> void:
 	var scales_ok := true
 	for s: float in [0.7, 0.9, 1.0, 1.2]:
 		wdc.call("set_card_scale", s)
-		if cv.scale != Vector2.ONE * s or cv_name.get_theme_font_size("font_size") != 38 or cv_name.get_theme_constant("shadow_offset_x") != -4:
+		if cv.scale != Vector2.ONE * s or cv_name.get_theme_font_size("font_size") != 50 or cv_name.get_theme_constant("shadow_offset_x") != -4:
 			scales_ok = false
 	_check(cv_name.theme_type_variation == &"InkHeavyLarge" and cv_cost.theme_type_variation == &"InkHeavyMedium" and cv_desc.theme_type_variation == &"InkBoldBody", "WeaponDeckCard 复用 B1 卡面三种 Variation")
-	_check(scales_ok and _label_ink_ok(cv_name, FONT_HEAVY) and _label_ink_ok(cv_desc, FONT_BOLD), "卡牌 0.7/0.9/1.0/1.2 缩放保持逻辑字号/偏移不变且阴影随缩放")
+	_check(scales_ok and _label_ink_ok(cv_name, CARD_FONT) and _label_ink_ok(cv_desc, CARD_FONT), "卡牌 0.7/0.9/1.0/1.2 缩放保持逻辑字号/偏移不变且阴影随缩放")
 
 	var editor := (load("res://BaseSystem/UI/WeaponDeckEditor.tscn") as PackedScene).instantiate() as Control
 	_track(editor)
@@ -1518,12 +1519,17 @@ func _test_real_expedition_and_tuner() -> void:
 		_check((s_line.get_node("InkLineEditOverlay/InkText") as Label).text == s_line.text, "静默更新后行内 SpinBox 覆盖文字即时匹配")
 		first_row.call("set_value_silent", orig_v)
 
-		# 切到战斗 UI 分类检查底部按钮文案覆盖同步。
-		cat_bar.current_tab = 3
-		tuner.call("_select_category", 3)
+		# 切到战斗 UI 分类：先验证新「行动力」调参页底部预设按钮覆盖同步，再切到布局页验证布局按钮覆盖同步。
+		tuner.call("_select_group", 4)
+		tuner.call("_select_page", 1)
 		await process_frame
 		var save_b := (tuner.get("_body") as Node).get_node("Actions/Save") as Button
 		var reset_gb := (tuner.get("_body") as Node).get_node("Actions/Reset") as Button
+		_check(save_b.text == "保存预设" and _button_overlay(save_b).text == "保存预设" and reset_gb.text == "恢复默认" and _button_overlay(reset_gb).text == "恢复默认", "行动力调参页底部按钮文案切换同步到覆盖 Label")
+		tuner.call("_select_page", 3)
+		cat_bar.current_tab = 3
+		tuner.call("_select_category", 3)
+		await process_frame
 		_check(save_b.text == "保存布局" and _button_overlay(save_b).text == "保存布局" and reset_gb.text == "恢复全部默认" and _button_overlay(reset_gb).text == "恢复全部默认", "战斗 UI 分类底部按钮文案切换同步到覆盖 Label")
 		cat_bar.current_tab = 0
 		tuner.call("_select_category", 0)

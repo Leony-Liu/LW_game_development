@@ -3,6 +3,8 @@
 class_name CardInstance
 extends RefCounted
 
+const TextFormatter = preload("res://Scripts/CardData/CardTextFormatter.gd")
+
 var card_id: int          # 静态数据的ID
 var card_data: CardData   # 原始卡牌数据
 var modifiers: Array      # 修改器列表
@@ -74,8 +76,8 @@ static func from_dictionary(data: Dictionary, template: CardData) -> CardInstanc
 	instance.modifiers = data.get("modifiers", []).duplicate(true)
 	return instance
 
-# 获取卡牌名称
+# 获取当前语言下的卡牌展示名称（仅展示用途，业务身份仍使用 card_id）
 func get_card_name() -> String:
 	if card_data:
-		return card_data.name
+		return TextFormatter.get_card_name(card_data)
 	return "未知卡牌"

@@ -1,0 +1,8 @@
+id,key,editor_name_zh,category,tags,action_cost,damage,time_cost,priority
+1001,heavy_slash,重劈,ATTACK,武器攻击|重型,2,70,60,3
+1002,leap_slash,迅跃斩,ATTACK,武器攻击,1,25,30,3
+1003,lethal_slash,致命斩击,ATTACK,武器攻击|增伤|下一击,2,20,30,3
+1004,quick_slash,快砍,ATTACK,武器攻击|快速,1,20,10,3
+1005,slash,劈砍,ATTACK,武器攻击,1,30,30,3
+2001,charge_up,蓄力,UTILITY,增伤|下一击,1,0,5,0
+2002,stagger_step,崩势步,UTILITY,增伤|下一击,2,0,5,0

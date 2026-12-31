@@ -122,6 +122,30 @@ tooltip_text = "关闭浮窗，已应用的修改继续生效"
 theme_override_colors/font_color = Color(1, 1, 1, 1)
 theme_override_font_sizes/font_size = 30
 
+[node name="View" type="HBoxContainer" parent="Blocker/Frame/Body"]
+layout_mode = 2
+
+[node name="UI" type="Button" parent="Blocker/Frame/Body/View"]
+layout_mode = 2
+size_flags_horizontal = 3
+toggle_mode = true
+text = "隐藏 UI"
+tooltip_text = "隐藏游戏界面，保留修改器和手部"
+
+[node name="Hands" type="Button" parent="Blocker/Frame/Body/View"]
+layout_mode = 2
+size_flags_horizontal = 3
+toggle_mode = true
+text = "隐藏手部"
+tooltip_text = "隐藏双手和攻击特效，保留提灯照明"
+
+[node name="Clean" type="Button" parent="Blocker/Frame/Body/View"]
+layout_mode = 2
+size_flags_horizontal = 3
+toggle_mode = true
+text = "纯净 F10"
+tooltip_text = "隐藏界面、手部并关闭修改器。再按 F10 恢复之前的选择"
+
 [node name="Navigation" type="VBoxContainer" parent="Blocker/Frame/Body"]
 layout_mode = 2
 theme_override_constants/separation = 6

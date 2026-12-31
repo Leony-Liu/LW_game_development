@@ -5,6 +5,7 @@ extends SceneTree
 
 const LayoutScript = preload("res://ExpeditionSystem/BattleSystem/Scripts/CombatUILayout.gd")
 const TuningModelScript = preload("res://addons/runtime_tuner/CombatUITuning.gd")
+const CombatTuningScript = preload("res://ExpeditionSystem/BattleSystem/Scripts/CombatTuning.gd")
 const Manager = preload("res://PlayerLoadoutSystem/player_loadout_manager.gd")
 const Storage = preload("res://Scripts/SaveManager.gd")
 const CONFIG = preload("res://Scripts/NewGame.tres")
@@ -37,7 +38,11 @@ var _visual_hash := ""
 var _default_combat_preset := "user://debug/combat_ui_tuning.cfg"
 var _default_combat_existed := false
 var _default_combat_hash := ""
+var _default_ct_preset := "user://combat_tuning.cfg"
+var _default_ct_existed := false
+var _default_ct_hash := ""
 var _isolated_preset_user := ""
+var _isolated_ct_preset_user := ""
 var _temp_nodes: Array[Node] = []
 var _world_explore := 1
 var _world_battle := 3
@@ -99,11 +104,14 @@ func _run() -> void:
 	_visual_hash = _file_sha256(_visual_preset_path)
 	_default_combat_existed = FileAccess.file_exists(_default_combat_preset)
 	_default_combat_hash = _file_sha256(_default_combat_preset)
+	_default_ct_existed = FileAccess.file_exists(_default_ct_preset)
+	_default_ct_hash = _file_sha256(_default_ct_preset)
 
 	_begin_section("环境隔离")
 	_check(OS.is_debug_build(), "测试以调试构建运行")
 	var stamp := "%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()]
 	_isolated_preset_user = "user://debug/v05a_combat_ui_test_" + stamp + ".cfg"
+	_isolated_ct_preset_user = "user://debug/r02_ct_test_" + stamp + ".cfg"
 	_slot = "combat_ui_tuning_test_" + stamp
 	_path = Storage.SAVE_DIR + _slot + ".json"
 	for suffix in ["", ".tmp", ".bak"]:
@@ -112,7 +120,7 @@ func _run() -> void:
 			await _cleanup()
 			_finish()
 			return
-	_check(not FileAccess.file_exists(_isolated_preset_user), "隔离布局预设路径未被占用")
+	_check(not FileAccess.file_exists(_isolated_preset_user) and not FileAccess.file_exists(_isolated_ct_preset_user), "隔离布局与调参预设路径均未被占用")
 
 	var catalog: Node = root.get_node("ContentCatalog")
 	var loot_defs := {}
@@ -158,6 +166,7 @@ func _run() -> void:
 		if await _enter_battle(0):
 			_test_tuner_input_safety_in_battle()
 			await _test_tuner_slider_and_window_drag_in_battle()
+			await _test_combat_tuning_preset_and_hud_in_battle()
 			_test_presets_via_tuner_buttons()
 			await _test_multi_resolution_hud()
 			await _close_tuner_and_settle()
@@ -176,6 +185,7 @@ func _run() -> void:
 	_check(_snapshot_path_unchanged(_default_save_path, _default_save_existed, _default_save_hash), "默认玩家存档未创建或哈希未变")
 	_check(_snapshot_path_unchanged(_visual_preset_path, _visual_existed, _visual_hash), "原视觉预设 render_tuning.cfg 未被触碰")
 	_check(_snapshot_path_unchanged(_default_combat_preset, _default_combat_existed, _default_combat_hash), "默认路径 combat_ui_tuning.cfg 未被测试覆盖")
+	_check(_snapshot_path_unchanged(_default_ct_preset, _default_ct_existed, _default_ct_hash), "默认路径 combat_tuning.cfg 未被测试覆盖")
 	_finish()
 
 
@@ -216,11 +226,12 @@ func _cleanup() -> void:
 		var target: String = _path + suffix
 		if FileAccess.file_exists(target):
 			DirAccess.remove_absolute(target)
-	if FileAccess.file_exists(_isolated_preset_user):
-		DirAccess.remove_absolute(_isolated_preset_user)
-	var temp_preset := ProjectSettings.globalize_path(_isolated_preset_user) + ".tmp"
-	if FileAccess.file_exists(temp_preset):
-		DirAccess.remove_absolute(temp_preset)
+	for preset_to_clean: String in [_isolated_preset_user, _isolated_ct_preset_user]:
+		if FileAccess.file_exists(preset_to_clean):
+			DirAccess.remove_absolute(preset_to_clean)
+		var temp_preset := ProjectSettings.globalize_path(preset_to_clean) + ".tmp"
+		if FileAccess.file_exists(temp_preset) and not DirAccess.dir_exists_absolute(temp_preset):
+			DirAccess.remove_absolute(temp_preset)
 
 
 # ---------------------------------------------------------------------------
@@ -228,8 +239,9 @@ func _cleanup() -> void:
 # ---------------------------------------------------------------------------
 func _make_defaults_layout() -> CombatUILayout:
 	var layout := CombatUILayout.new()
-	layout.stamina_gap = 24.0
-	layout.mana_gap = 24.0
+	layout.action_points_gap = 10.0
+	layout.recovery_bar_width = 360.0
+	layout.recovery_bar_height = 6.0
 	layout.intent_gap = 16.0
 	layout.quickbar_gap = 8.0
 	layout.hand_scale = 0.9
@@ -274,7 +286,7 @@ func _test_layout_contract() -> void:
 	for id in ids:
 		unique[id] = true
 	_check(unique.size() == 51, "51 个参数 ID 唯一")
-	_check(LayoutScript.RANGES.size() == 51 and LayoutScript.SCALE_IDS.size() == 11, "范围表覆盖 51 项且 11 项为缩放小数步长")
+	_check(LayoutScript.RANGES.size() == 51 and LayoutScript.SCALE_IDS.size() == 10, "范围表覆盖 51 项且 10 项为缩放小数步长")
 	var layout := _make_defaults_layout()
 	_check(layout.is_valid(), "默认布局快照 is_valid 通过")
 	var copy := layout.duplicate_layout()
@@ -286,7 +298,7 @@ func _test_layout_contract() -> void:
 	_check(LayoutScript.from_values(layout.to_values()) != null, "合法字典可由 from_values 还原")
 	_check(LayoutScript.from_values({"player_group_x": 1.0}) == null, "from_values 拒绝缺字段字典")
 	_check(LayoutScript.from_values(_dict_set(dict, "unknown_id", 1.0)) == null, "from_values 拒绝多余未知字段")
-	_check(LayoutScript.from_values(_dict_remove(dict, "mana_x")) == null, "from_values 拒绝缺少必要字段")
+	_check(LayoutScript.from_values(_dict_remove(dict, "action_points_x")) == null and LayoutScript.from_values(_dict_remove(dict, "recovery_bar_width")) == null, "from_values 拒绝缺少必要 AP/恢复条字段")
 	_check(LayoutScript.from_values(_dict_set(dict, "player_group_x", "10")) == null, "from_values 拒绝字符串类型")
 	_check(LayoutScript.from_values(_dict_set(dict, "player_group_x", true)) == null, "from_values 拒绝布尔类型")
 	_check(LayoutScript.from_values(_dict_set(dict, "player_group_x", NAN)) == null, "from_values 拒绝 NaN")
@@ -305,7 +317,6 @@ func _test_tuning_model() -> void:
 	_check(TuningModelScript.PRESET_PATH == "user://debug/combat_ui_tuning.cfg" and TuningModelScript.PRESET_VERSION == 1, "默认预设路径与版本 1 正确")
 	_check(model.preset_path != TuningModelScript.PRESET_PATH, "测试模型使用隔离预设路径")
 	var defs: Dictionary = model.get_definitions()
-	var expected_groups := {"player": 16, "enemy": 9, "hand": 7, "actions": 9, "quickbar": 4, "tooltip": 6}
 	var group_counts := {}
 	var step_scale_count := 0
 	for id: String in defs:
@@ -313,11 +324,16 @@ func _test_tuning_model() -> void:
 		group_counts[def.group] = int(group_counts.get(def.group, 0)) + 1
 		if float(def.step) < 1.0:
 			step_scale_count += 1
-	_check(group_counts.size() == 6 and int(group_counts.get("player", 0)) == 16 and int(group_counts.get("enemy", 0)) == 9
-		and int(group_counts.get("hand", 0)) == 7 and int(group_counts.get("actions", 0)) == 9
-		and int(group_counts.get("quickbar", 0)) == 4 and int(group_counts.get("tooltip", 0)) == 6, "六个分组参数数量分别为 16/9/7/9/4/6")
-	_check(is_equal_approx(float(defs.stamina_gap.initial), 24.0) and is_equal_approx(float(defs.hand_scale.initial), 0.9)
-		and is_equal_approx(float(defs.hand_left.initial), 0.0) and is_equal_approx(float(defs.hand_gap.initial), 1.0), "场景相关参数默认值取实际场景值而非写死估计值")
+	_check(group_counts.size() == 7 and int(group_counts.get("action_points", 0)) == 8 and int(group_counts.get("player", 0)) == 8
+		and int(group_counts.get("enemy", 0)) == 9 and int(group_counts.get("hand", 0)) == 7 and int(group_counts.get("actions", 0)) == 9
+		and int(group_counts.get("quickbar", 0)) == 4 and int(group_counts.get("tooltip", 0)) == 6, "七个分组参数数量分别为 8/8/9/7/9/4/6（合计 51）")
+	_check(is_equal_approx(float(defs.action_points_gap.initial), 10.0) and is_equal_approx(float(defs.action_points_scale.initial), 1.0)
+		and is_equal_approx(float(defs.recovery_bar_width.initial), 360.0) and is_equal_approx(float(defs.recovery_bar_height.initial), 6.0)
+		and is_equal_approx(float(defs.hand_scale.initial), 0.9) and is_equal_approx(float(defs.hand_left.initial), 0.0) and is_equal_approx(float(defs.hand_gap.initial), 1.0), "AP/恢复条/手牌参数默认值取自传入场景基准快照")
+	for new_id: String in ["action_points_x", "action_points_y", "action_points_scale", "action_points_gap", "recovery_bar_x", "recovery_bar_y", "recovery_bar_width", "recovery_bar_height"]:
+		_check(defs.has(new_id) and LayoutScript.RANGES.has(new_id), "包含新布局参数 " + new_id)
+	for old_id: String in ["stamina_x", "stamina_y", "stamina_scale", "stamina_gap", "mana_x", "mana_y", "mana_scale", "mana_gap"]:
+		_check(not defs.has(old_id) and not LayoutScript.RANGES.has(old_id), "正式布局定义已移除旧双资源字段 " + old_id)
 	var ranges_match := true
 	for id: String in defs:
 		var def: Dictionary = defs[id]
@@ -345,28 +361,29 @@ func _test_tuning_model() -> void:
 			fractional_ok = false
 	_check(min_max_ok, "全部 51 项 min/max 边界候选均合法")
 	_check(invalid_rejected, "全部 51 项越界、字符串、布尔、null、非有限数值均被拒绝")
-	_check(fractional_ok and step_scale_count == 11, "11 项缩放支持小数步长，40 项整数参数拒绝非整数")
+	_check(fractional_ok and step_scale_count == 10, "10 项缩放支持小数步长，41 项整数参数拒绝非整数")
 	_check(model.build_value_candidate("not_exist", 1.0) == null, "未知参数 ID 候选返回 null")
 	var neg = model.build_value_candidate("player_group_x", -321.0)
 	_check(neg != null and is_equal_approx(neg.player_group_x, -321.0), "负偏移候选构建成功")
 
 	var vals: Dictionary = model.get_values()
 	_check(model.validate_values(vals), "validate_values 接受默认完整集合")
-	_check(not model.validate_values(_dict_remove(vals, "mana_gap")), "validate_values 拒绝缺失必要字段")
+	_check(not model.validate_values(_dict_remove(vals, "action_points_gap")), "validate_values 拒绝缺失必要字段")
 	_check(not model.validate_values(_dict_set(vals, "extra_field", 0.0)), "validate_values 拒绝多余未知字段")
 	_check(not model.validate_values(_dict_set(vals, "draw_scale", "1.0")), "validate_values 拒绝字符串数值")
 
 	var mixed: Dictionary = model.get_values()
 	mixed["player_hp_x"] = 200.0
-	mixed["stamina_gap"] = 40.0
+	mixed["action_points_gap"] = 40.0
+	mixed["recovery_bar_width"] = 500.0
 	mixed["enemy_hp_x"] = -150.0
 	model.commit_layout(LayoutScript.from_values(mixed))
 	var one_reset = model.build_reset_candidate("player_hp_x")
-	_check(one_reset != null and one_reset.player_hp_x == 0.0 and one_reset.stamina_gap == 40.0 and one_reset.enemy_hp_x == -150.0, "单项恢复仅重置目标 ID")
-	var grp_reset = model.build_reset_candidate("player")
-	_check(grp_reset != null and grp_reset.player_hp_x == 0.0 and grp_reset.stamina_gap == 24.0 and grp_reset.enemy_hp_x == -150.0, "分组恢复仅重置玩家信息组")
-	var sec_reset = model.build_reset_candidate("体力组件")
-	_check(sec_reset != null and sec_reset.stamina_gap == 24.0 and is_equal_approx(sec_reset.player_hp_x, 200.0), "小节名称也可作为分组恢复目标")
+	_check(one_reset != null and one_reset.player_hp_x == 0.0 and one_reset.action_points_gap == 40.0 and one_reset.enemy_hp_x == -150.0, "单项恢复仅重置目标 ID")
+	var grp_reset = model.build_reset_candidate("action_points")
+	_check(grp_reset != null and grp_reset.action_points_gap == 10.0 and is_equal_approx(grp_reset.recovery_bar_width, 360.0) and is_equal_approx(grp_reset.player_hp_x, 200.0) and grp_reset.enemy_hp_x == -150.0, "分组恢复仅重置行动力布局组")
+	var sec_reset = model.build_reset_candidate("恢复进度条")
+	_check(sec_reset != null and is_equal_approx(sec_reset.recovery_bar_width, 360.0) and is_equal_approx(sec_reset.action_points_gap, 40.0) and is_equal_approx(sec_reset.player_hp_x, 200.0), "小节名称（恢复进度条）也可作为分组恢复目标且不带动行动力组件间隔")
 	var all_reset = model.build_reset_candidate()
 	_check(all_reset != null and all_reset.to_values() == model.get_defaults(), "全部恢复候选等于场景默认值")
 	_check(model.build_reset_candidate("bogus_group") == null, "未知分组恢复返回 null 而不误清全部")
@@ -376,6 +393,18 @@ func _test_tuning_model() -> void:
 # ---------------------------------------------------------------------------
 # 预设持久化与异常测试（全部写入 PID 独占隔离路径）
 # ---------------------------------------------------------------------------
+func good_legacy_source(id: String) -> Variant:
+	return _make_model().get_defaults()[id]
+
+
+func _write_raw_values_config(user_path: String, values: Dictionary, version_value: Variant) -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("meta", "version", version_value)
+	for key in values.keys():
+		cfg.set_value("values", String(key), values[key])
+	cfg.save(user_path)
+
+
 func _preset_raw_path() -> String:
 	return ProjectSettings.globalize_path(_isolated_preset_user)
 
@@ -425,6 +454,46 @@ func _test_preset_persistence() -> void:
 		if not cfg.has_section_key("values", id):
 			_check(false, "预设缺少键 " + id)
 	_check(true, "预设逐项包含全部 51 个固定参数 ID")
+	var has_legacy_key := false
+	for legacy_key in ["stamina_x", "stamina_y", "stamina_scale", "stamina_gap", "mana_x", "mana_y", "mana_scale", "mana_gap"]:
+		if cfg.has_section_key("values", legacy_key):
+			has_legacy_key = true
+	_check(not has_legacy_key, "新保存的预设只写新 AP/恢复条键，不写旧 stamina/mana 键")
+
+	# 旧预设兼容：旧 stamina 映射到 action_points，旧 mana 忽略（即使越界/非数值），缺失恢复条用默认值。
+	var confirmed_before_legacy: Dictionary = model.get_values()
+	var legacy_values := {}
+	for id: String in LayoutScript.field_ids():
+		if not LayoutScript.ACTION_POINT_IDS.has(id) and not LayoutScript.RECOVERY_BAR_IDS.has(id):
+			legacy_values[id] = float(good_legacy_source(id))
+	legacy_values["stamina_x"] = 33.0
+	legacy_values["stamina_y"] = -44.0
+	legacy_values["stamina_scale"] = 1.3
+	legacy_values["stamina_gap"] = 27.0
+	legacy_values["mana_x"] = 999999.0
+	legacy_values["mana_y"] = "ignored_mana"
+	legacy_values["mana_scale"] = -50.0
+	legacy_values["mana_gap"] = 88.0
+	_write_raw_values_config(_isolated_preset_user, legacy_values, 1)
+	var legacy_loaded: Dictionary = model.load_preset()
+	_check(bool(legacy_loaded.get("ok", false)) and legacy_loaded.layout != null, "旧 stamina/mana 布局预设成功读取")
+	if legacy_loaded.layout != null:
+		var ll: CombatUILayout = legacy_loaded.layout
+		_check(is_equal_approx(ll.action_points_x, 33.0) and is_equal_approx(ll.action_points_y, -44.0) and is_equal_approx(ll.action_points_scale, 1.3) and is_equal_approx(ll.action_points_gap, 27.0), "旧 stamina_x/y/scale/gap 正确映射为 action_points_x/y/scale/gap")
+		_check(is_equal_approx(ll.recovery_bar_width, float(model.get_defaults()["recovery_bar_width"])) and is_equal_approx(ll.recovery_bar_height, float(model.get_defaults()["recovery_bar_height"])), "旧预设缺少恢复条布局字段时使用当前默认配置")
+		_check(is_equal_approx(ll.player_group_x, float(good_legacy_source("player_group_x"))), "旧预设其余合法 HUD 布局数据保持不变")
+
+	# 新旧字段同时存在：优先有效新字段；非法新字段不得静默回退旧字段。
+	var mixed_old_new: Dictionary = model.get_defaults()
+	mixed_old_new["action_points_x"] = 22.0
+	mixed_old_new["stamina_x"] = 111.0
+	_write_raw_values_config(_isolated_preset_user, mixed_old_new, 1)
+	var mixed_loaded: Dictionary = model.load_preset()
+	_check(bool(mixed_loaded.get("ok", false)) and is_equal_approx(mixed_loaded.layout.action_points_x, 22.0), "新旧字段同时存在时优先采用有效的新字段")
+	mixed_old_new["action_points_x"] = 99999.0
+	_write_raw_values_config(_isolated_preset_user, mixed_old_new, 1)
+	var mixed_bad: Dictionary = model.load_preset()
+	_check(not bool(mixed_bad.get("ok", false)) and model.get_values() == confirmed_before_legacy, "同时存在时非法新字段明确拒绝且不静默使用旧字段或改当前值")
 
 	var a_vals: Dictionary = model.get_values()
 	a_vals["player_group_x"] = 137.0
@@ -485,7 +554,8 @@ func _test_preset_abnormal() -> void:
 	cases.append({"name": "参数为布尔", "text": _preset_text(_dict_set(good_values, "player_group_x", true))})
 	cases.append({"name": "参数为 NaN", "text": _preset_text(_dict_set(good_values, "player_group_x", "nan"))})
 	cases.append({"name": "参数为 inf", "text": _preset_text(_dict_set(good_values, "player_group_x", "inf"))})
-	cases.append({"name": "缺少必要字段", "text": _preset_text(good_values, "version=1", ["mana_gap"])})
+	cases.append({"name": "缺少必要字段", "text": _preset_text(good_values, "version=1", ["action_points_gap"])})
+	cases.append({"name": "缺少另一必要新AP字段", "text": _preset_text(good_values, "version=1", ["action_points_y"])})
 	cases.append({"name": "含未知多余字段", "text": _preset_text(good_values, "version=1", [], "mystery_param=3")})
 
 	var all_rejected := true
@@ -876,10 +946,10 @@ func _control_for_param(id: String) -> Control:
 		return hud.get("player_hp_label")
 	if id.begins_with("player_hp_"):
 		return hud.get("health_panel")
-	if id.begins_with("stamina_"):
-		return hud.get("stamina_pips")
-	if id.begins_with("mana_"):
-		return hud.get("mana_pips")
+	if id.begins_with("action_points_"):
+		return hud.get("action_point_pips")
+	if id.begins_with("recovery_bar_"):
+		return hud.get("recovery_bar")
 	if id.begins_with("enemy_hp_text_"):
 		return hud.get("enemy_hp_label")
 	if id.begins_with("enemy_hp_"):
@@ -908,13 +978,13 @@ func _param_signature(id: String) -> Array:
 	var node := _control_for_param(id)
 	if node == null:
 		return []
-	var sep: float = float(node.get_theme_constant("separation")) if node is Container else -1.0
+	var sep: float = float(node.get_theme_constant("separation")) if (node is Container or id.begins_with("action_points_")) else -1.0
 	var sig: Array = [node.position.x, node.position.y, node.scale.x, node.size.x, node.size.y, node.custom_minimum_size.x, node.custom_minimum_size.y, sep]
 	var child: Control = null
-	if id.begins_with("stamina_") and node.get_child_count() > 0:
+	if id.begins_with("action_points_") and node.get_child_count() > 0:
 		child = node.get_child(0) as Control
-	elif id.begins_with("mana_") and node.get_child_count() > 0:
-		child = node.get_child(0) as Control
+		sig.append(child.scale.x)
+		sig.append(child.position.x)
 	elif id.begins_with("intent_") and not id.begins_with("intent_tip_"):
 		var tpl: Control = _hud().get("intent_template")
 		sig.append(tpl.custom_minimum_size.x)
@@ -979,6 +1049,7 @@ func _test_hud_parameters_in_explore() -> void:
 	var defaults: CombatUILayout = bm.get_debug_layout_defaults()
 	_check(defaults != null and tuner.get("_combat_layout_ready") == true, "修改器在隐藏 HUD 下已获取场景默认快照并完成初始化")
 	_check(defaults != null and tuner._combat_ui.get_defaults() == defaults.to_values(), "修改器默认值与 BattleManager 收集基准完全一致")
+	_check(defaults != null and is_equal_approx(defaults.action_points_gap, 10.0) and is_equal_approx(defaults.recovery_bar_width, 360.0) and is_equal_approx(defaults.recovery_bar_height, 6.0) and is_equal_approx(defaults.action_points_scale, 1.0), "场景行动力与恢复条布局默认值来自真实 CombatHUD.tscn 实例")
 	if defaults == null:
 		return
 	for pair in [
@@ -1028,7 +1099,7 @@ func _test_hud_parameters_in_explore() -> void:
 		await process_frame
 		if _sig_differs(_param_signature(id), baseline_sigs[id]):
 			all_restored_ok = false
-			_check(false, "单项恢复默认后节点布局未回基准：" + id)
+			_check(false, "单项恢复默认后节点布局未回基准：%s before=%s after=%s" % [id, str(baseline_sigs[id]), str(_param_signature(id))])
 	_check(all_individual_ok and baseline_sigs.size() == 47, "除 4 项提示框偏移外其余 47 项参数逐一在隐藏态真实节点产生预期效果（4 项提示框偏移在可见态专项验证）")
 	_check(all_restored_ok and not hud.is_visible_in_tree(), "逐项恢复后节点回到原始基准且 HUD 仍保持隐藏")
 
@@ -1067,7 +1138,8 @@ func _test_hud_parameters_in_explore() -> void:
 	# 反复应用 20 次复合布局不累加
 	var combo := _layout_from_values(defaults, {
 		"player_group_x": 55.0, "player_group_scale": 1.15, "player_hp_x": -20.0, "player_hp_scale": 1.2,
-		"enemy_hp_x": 60.0, "enemy_hp_scale": 1.1, "stamina_scale": 1.4, "stamina_gap": 12.0, "intent_scale": 1.5, "intent_gap": 22.0,
+		"enemy_hp_x": 60.0, "enemy_hp_scale": 1.1, "action_points_scale": 1.4, "action_points_gap": 12.0, "intent_scale": 1.5, "intent_gap": 22.0,
+		"recovery_bar_width": 500.0, "recovery_bar_height": 10.0,
 		"draw_x": -30.0, "draw_scale": 1.2, "quickbar_x": 18.0, "quickbar_scale": 1.12, "quickbar_gap": 15.0,
 		"intent_tip_width": 320.0, "slot_tip_width": 380.0, "hand_scale": 0.8, "hand_gap": 10.0,
 	})
@@ -1075,7 +1147,7 @@ func _test_hud_parameters_in_explore() -> void:
 	await process_frame
 	await process_frame
 	var sig_once := {}
-	for key in ["player_information", "health_panel", "enemy_health_group", "stamina_pips", "intent_row", "draw_button", "quick_slot_bar", "hand"]:
+	for key in ["player_information", "health_panel", "enemy_health_group", "action_point_pips", "recovery_bar", "intent_row", "draw_button", "quick_slot_bar", "hand"]:
 		var node: Control = hand if key == "hand" else hud.get(key)
 		sig_once[key] = [node.position, node.scale, node.size]
 	for i in 20:
@@ -1105,20 +1177,23 @@ func _test_tuner_pages_and_routing_in_explore() -> void:
 	_check(tuner.visible and paused, "真实反引号键打开修改器并暂停 SceneTree")
 	tuner.get("_group").item_selected.emit(4)
 	tuner.get("_page").item_selected.emit(3)
-	_check(tuner.get("_combat_tuning").visible and tuner.get("_combat_tuning").current_tab == 2, "战斗下拉导航切换到手牌布局")
+	var page_titles: Array = []
+	for pg_entry in tuner.get("_navigation")["战斗"]:
+		page_titles.append(String(pg_entry[2]))
+	_check(page_titles == ["战斗修改", "行动力", "手牌与行动", "行动力布局", "玩家信息", "敌人信息", "手牌布局", "战斗操作", "快捷道具", "提示信息"], "「战斗」双下拉二级页顺序为战斗修改/行动力/手牌与行动/行动力布局/其余布局页")
+	_check(tuner.get("_combat_tuning").visible and tuner.get("_combat_tuning").current_tab == 2 and tuner.get("_page").get_item_text(tuner.get("_page").selected) == "行动力布局", "战斗下拉导航切换到行动力布局页")
 	var cat: TabBar = tuner.get("_category")
 	_check(cat.tab_count == 4 and cat.get_tab_title(0) == "渲染调整" and cat.get_tab_title(1) == "手部调整"
-		and cat.get_tab_title(2) == "玩家数据" and cat.get_tab_title(3) == "战斗 UI 调整", "一级分类顺序保留原三项并追加「战斗 UI 调整」")
+		and cat.get_tab_title(2) == "玩家数据" and cat.get_tab_title(3) == "战斗 UI 调整", "一级分类顺序保留原四项内部 Tab 结构")
 	cat.current_tab = 3
-	# TabBar.current_tab 赋值触发 tab_changed；防御直接调用确保一致
 	tuner._select_category(3)
 	var ct: TabContainer = tuner.get("_combat_tuning")
 	_check(ct.visible and not tuner.get("_tabs").visible and not tuner.get("_hands").visible and not tuner.get("_player").visible, "战斗 UI 分类显示独立 TabContainer 并隐藏其它页面容器")
-	_check(ct.get_tab_count() == 6 and ct.get_tab_title(0) == "玩家信息" and ct.get_tab_title(1) == "敌人信息"
-		and ct.get_tab_title(2) == "手牌布局" and ct.get_tab_title(3) == "战斗操作"
-		and ct.get_tab_title(4) == "快捷道具" and ct.get_tab_title(5) == "提示信息", "六个二级页面标题正确")
+	_check(ct.get_tab_count() == 9 and ct.get_tab_title(0) == "行动力" and ct.get_tab_title(1) == "手牌与行动" and ct.get_tab_title(2) == "行动力布局"
+		and ct.get_tab_title(3) == "玩家信息" and ct.get_tab_title(4) == "敌人信息" and ct.get_tab_title(5) == "手牌布局"
+		and ct.get_tab_title(6) == "战斗操作" and ct.get_tab_title(7) == "快捷道具" and ct.get_tab_title(8) == "提示信息", "九个二级页（2 个调参页 + 7 个布局页）标题正确")
 	var rows: Dictionary = tuner.get("_combat_rows")
-	_check(rows.size() == 51, "生成 51 个独立战斗 UI 参数行（不重复重建）")
+	_check(rows.size() == 51 and tuner.get("_ap_rows").size() == 4 and tuner.get("_hand_action_rows").size() == 6, "生成 51 个布局参数行与 10 个独立调参配置行且互不混用")
 	var combat_rows_ok := true
 	var visual_rows_clean := true
 	for id in rows:
@@ -1131,20 +1206,28 @@ func _test_tuner_pages_and_routing_in_explore() -> void:
 			visual_rows_clean = false
 	if tuner.get("_delay_row") != null and (tuner.get("_delay_row") as Control).get_node_or_null("Header/ResetOne") != null:
 		visual_rows_clean = false
-	_check(combat_rows_ok and visual_rows_clean, "战斗 UI 行有单项恢复按钮，原渲染/手部/动作间隔行不新增按钮且字典互不混用")
-	for key in ["player", "enemy", "hand", "actions", "quickbar", "tooltip"]:
+	_check(combat_rows_ok and visual_rows_clean, "布局行有单项恢复按钮，原渲染/手部/动作间隔行不新增按钮且字典互不混用")
+	var expected_map := {"action_points": 8, "player": 8, "enemy": 9, "hand": 7, "actions": 9, "quickbar": 4, "tooltip": 6}
+	for key in expected_map:
 		var page: VBoxContainer = tuner.get("_combat_pages")[key]
 		var count_rows := 0
 		for child in page.get_children():
 			if child.has_method("enable_reset_button"):
 				count_rows += 1
-		var expected_map := {"player": 16, "enemy": 9, "hand": 7, "actions": 9, "quickbar": 4, "tooltip": 6}
 		if count_rows != int(expected_map[key]):
 			_check(false, "页面 %s 行数不符：%d" % [key, count_rows])
-	_check(true, "六个页面各自包含对应分组参数行与「恢复本组默认」按钮")
+	_check(true, "七个布局页面各自包含对应分组参数行与「恢复本组默认」按钮")
 
 	var actions: Control = tuner.get("_body").get_node("Actions")
-	_check(actions.visible and actions.get_node("Reset").text == "恢复全部默认" and actions.get_node("Load").text == "读取布局" and actions.get_node("Save").text == "保存布局", "战斗 UI 分类底部按钮显示「恢复全部默认 / 读取布局 / 保存布局」")
+	_check(actions.visible and actions.get_node("Reset").text == "恢复全部默认" and actions.get_node("Load").text == "读取布局" and actions.get_node("Save").text == "保存布局", "布局页底部按钮显示「恢复全部默认 / 读取布局 / 保存布局」")
+
+	# 新增「行动力」「手牌与行动」下拉页路由与底部独立预设按钮文案，再切回布局页供后续布局测试使用。
+	tuner.get("_page").item_selected.emit(1)
+	_check(ct.current_tab == tuner.get("_ap_tab_index") and actions.get_node("Save").text == "保存预设" and actions.get_node("Load").text == "读取预设" and actions.get_node("Reset").text == "恢复默认", "下拉切到「行动力」页且底部按钮路由为独立调参预设")
+	tuner.get("_page").item_selected.emit(2)
+	_check(ct.current_tab == tuner.get("_hand_tab_index") and actions.get_node("Save").text == "保存预设", "下拉切到「手牌与行动」页且底部保存预设按钮生效")
+	tuner.get("_page").item_selected.emit(3)
+	_check(ct.current_tab == 2 and actions.get_node("Save").text == "保存布局", "切回「行动力布局」页恢复布局预设按钮")
 
 	# 渲染分类恢复与切换不触碰战斗布局
 	var combat_vals_before: Dictionary = tuner._combat_ui.get_values()
@@ -1197,11 +1280,13 @@ func _test_explore_adjust_and_pending() -> void:
 
 	# 分组恢复按钮
 	(r_x.get_node("Slider") as HSlider).value = 33.0
-	(rows["stamina_gap"].get_node("Slider") as HSlider).value = 51.0
+	(rows["action_points_gap"].get_node("Slider") as HSlider).value = 51.0
 	(rows["enemy_hp_x"].get_node("Slider") as HSlider).value = -44.0
 	tuner._reset_combat_group("player")
-	_check(is_equal_approx(float(tuner._combat_ui.get_values()["player_group_x"]), 0.0) and is_equal_approx(float(tuner._combat_ui.get_values()["stamina_gap"]), 24.0)
-		and is_equal_approx(float(tuner._combat_ui.get_values()["player_hp_scale"]), 1.0), "玩家分组恢复重置玩家整体/血条/体力参数")
+	_check(is_equal_approx(float(tuner._combat_ui.get_values()["player_group_x"]), 0.0) and is_equal_approx(float(tuner._combat_ui.get_values()["action_points_gap"]), 51.0)
+		and is_equal_approx(float(tuner._combat_ui.get_values()["player_hp_scale"]), 1.0), "玩家分组恢复重置玩家整体/血条参数且不影响行动力组间隔")
+	tuner._reset_combat_group("action_points")
+	_check(is_equal_approx(float(tuner._combat_ui.get_values()["action_points_gap"]), float(tuner._combat_ui.get_defaults()["action_points_gap"])), "行动力布局分组恢复将 action_points_gap 重置回场景默认")
 	_check(is_equal_approx(float(tuner._combat_ui.get_values()["enemy_hp_x"]), -44.0), "玩家分组恢复不影响敌人组参数")
 	(rows["enemy_hp_x"].get_node("Header/ResetOne") as Button).pressed.emit()
 	(rows["player_hp_scale"].get_node("Header/ResetOne") as Button).pressed.emit()
@@ -1390,9 +1475,9 @@ func _test_tuner_slider_and_window_drag_in_battle() -> void:
 	var tuner = _tuner()
 	var hud = _hud()
 	_check(tuner.visible and paused, "拖拽测试在修改器暂停期间执行")
-	# 先前导航测试选中了手牌页，实际拖拽前从下拉菜单进入玩家信息。
+	# 先前导航测试可能停留在调参页，实际拖拽前从下拉菜单进入「玩家信息」布局页（索引 4）。
 	tuner.get("_group").item_selected.emit(4)
-	tuner.get("_page").item_selected.emit(1)
+	tuner.get("_page").item_selected.emit(4)
 	await process_frame
 	await process_frame
 	var r_x: Control = tuner.get("_combat_rows")["player_group_x"]
@@ -1908,11 +1993,73 @@ func _test_expedition_roundtrip_and_manual_load() -> void:
 	# 手动读取预设恢复
 	tuner._combat_ui.preset_path = _isolated_preset_user
 	tuner.call("_set_panel_open", true)
-	tuner._category.current_tab = 3
-	tuner._select_category(3)
+	tuner._select_group(4)
+	tuner._select_page(4)
 	(tuner.get("_body").get_node("Actions/Load") as Button).pressed.emit()
 	_check(tuner._combat_ui.get_values() == _saved_layout_values
 		and absf((_hud().get("player_information") as Control).offset_left - float(_saved_layout_values["player_group_x"])) < 0.05
 		and is_equal_approx(float(_hand().get("hand_scale_ratio")), float(_saved_layout_values["hand_scale"])), "第二次远征手动「读取布局」准确恢复全部 51 项已保存参数到真实节点 " + _values_diff_text(_saved_layout_values, tuner._combat_ui.get_values()) + " status=" + String(tuner.get("_status").text))
 	_tuner_close()
 	_check(not paused, "第二次远征关闭修改器后未暂停")
+
+
+# R02E 战斗中调参即时刷新 HUD、独立 combat_tuning.cfg 与布局预设互不覆盖。
+func _test_combat_tuning_preset_and_hud_in_battle() -> void:
+	_begin_section("AP调参即时刷新与独立预设")
+	var tuner = _tuner()
+	var bm = _bm()
+	var hud = _hud()
+	_check(String(CombatTuningScript.PRESET_PATH) == "user://combat_tuning.cfg" and String(CombatTuningScript.PRESET_PATH) != String(TuningModelScript.PRESET_PATH), "默认调参预设路径与布局预设完全独立")
+	tuner.set("combat_tuning_preset_path", _isolated_ct_preset_user)
+	tuner._select_group(4)
+	tuner._select_page(1)
+	await process_frame
+	_check(bool(tuner.call("_is_combat_tuning_page_active")), "修改器切到行动力调参页")
+	_check(not tuner.get("_ap_refill_button").disabled and not tuner.get("_ap_clear_button").disabled, "活动战斗中立即回满/清空按钮可用")
+
+	(tuner.get("_ap_rows")["max_action_points"].get_node("Slider") as HSlider).value = 10.0
+	_check(int(bm.get("_combat_tuning").get("max_action_points")) == 10 and bm.entity_manager.get_player_max_action_points() == 10, "修改器最大 AP 立即应用到 EntityManager")
+	_check((hud.get("action_point_pips") as Control).get_child_count() == 10 and String(hud.get("action_point_value_label").text).contains("/ 10"), "修改最大 AP 后 HUD 菱形数量与上限文本立即刷新（10 个）")
+
+	(tuner.get("_ap_current_row").get_node("Slider") as HSlider).value = 5.0
+	_check(bm.entity_manager.get_player_action_points() == 5 and String(hud.get("action_point_value_label").text) == "5 / 10", "当前 AP 滑块即时设置为 5 且 HUD 立即显示 5 / 10")
+
+	bm.entity_manager.advance_player_resource_regeneration(20)
+	bm.call("_refresh_hud")
+	var bar: ProgressBar = hud.get("recovery_bar")
+	_check(bar.visible and is_equal_approx(float(bar.max_value), 40.0) and is_equal_approx(float(bar.value), 20.0), "逻辑时间推进后恢复进度条显示 20/40")
+
+	(tuner.get("_ap_rows")["recovery_interval"].get_node("Slider") as HSlider).value = 60.0
+	_check(is_equal_approx(bm.entity_manager.get_action_recovery_progress(), 30.0) and is_equal_approx(float(bar.max_value), 60.0) and is_equal_approx(float(bar.value), 30.0), "修改恢复间隔 40->60 后进度按比例折算为 30/60 且 HUD 进度条立即刷新")
+
+	# 在「手牌与行动」页修改补牌费用并保存独立调参预设
+	tuner._select_page(2)
+	(tuner.get("_hand_action_rows")["draw_cost"].get_node("Slider") as HSlider).value = 3.0
+	_check(int(bm.get("_combat_tuning").get("draw_cost")) == 3, "手牌与行动页补牌费用改为 3 生效")
+	var layout_vals_before: Dictionary = tuner._combat_ui.get_values()
+	(tuner.get("_body").get_node("Actions/Save") as Button).pressed.emit()
+	_check(FileAccess.file_exists(_isolated_ct_preset_user), "AP 页底部「保存预设」写入隔离 combat_tuning 路径")
+	var ct_cfg := ConfigFile.new()
+	var cfg_ok := ct_cfg.load(_isolated_ct_preset_user) == OK
+	_check(cfg_ok and ct_cfg.get_section_keys("values").size() == 10 and not ct_cfg.has_section_key("values", "draw_cost_current_ap"), "独立 combat_tuning.cfg 含 10 个配置键")
+	_check(tuner._combat_ui.get_values() == layout_vals_before, "保存独立 combat_tuning 不影响战斗 UI 布局预设模型")
+
+	# 调参联动：max_action_points 降到低于 initial_action_points 时联动回显
+	(tuner.get("_hand_action_rows")["initial_hand_size"].get_node("Slider") as HSlider).value = 8.0
+	_check(int(bm.get("_combat_tuning").get("initial_hand_size")) == 5 and String(tuner.get("_status").text).contains("联动"), "初始手牌超出手牌上限时明确联动并回显实际生效值")
+
+	# 调回 draw_cost 后读取预设恢复为 3
+	(tuner.get("_hand_action_rows")["draw_cost"].get_node("Slider") as HSlider).value = 0.0
+	(tuner.get("_body").get_node("Actions/Load") as Button).pressed.emit()
+	_check(int(bm.get("_combat_tuning").get("draw_cost")) == 3 and int(tuner.get("_combat_tuning_values").get("draw_cost")) == 3, "底部「读取预设」经正式链恢复 combat_tuning.cfg 参数")
+
+	# 恢复量为 0 时修改器明确提示且恢复条不显示可恢复假象
+	(tuner.get("_ap_rows")["recovery_amount"].get_node("Slider") as HSlider).value = 0.0
+	_check(String(tuner.get("_ap_progress_label").text).contains("无法自然恢复") and not bar.visible, "恢复量设为 0 时修改器明确警示且 HUD 恢复条隐藏")
+	tuner._reset_combat_tuning_defaults()
+	bm.refill_action_points()
+	_check(bm.get("_combat_tuning").to_dictionary() == CombatTuningScript.create_defaults().to_dictionary() and bm.card_manager.hand_limit == 5, "恢复默认配置按钮恢复统一默认值且不改写磁盘预设")
+	tuner._select_group(4)
+	tuner._select_page(4)
+	await process_frame
+	_check(tuner.get("_body").get_node("Actions/Save").text == "保存布局", "测试结束切回布局页供后续布局预设按钮测试使用")

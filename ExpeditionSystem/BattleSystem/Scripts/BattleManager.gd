@@ -3,8 +3,10 @@
 class_name BattleManager
 extends Node
 
-const PLAYER_ADVANCE_TIME: int = 10
-const DRAW_TO_FULL_STAMINA_COST: int = 1
+const CombatTuningType = preload("res://ExpeditionSystem/BattleSystem/Scripts/CombatTuning.gd")
+const LocalizationType = preload("res://Scripts/Content/ContentLocalization.gd")
+const TextFormatter = preload("res://Scripts/CardData/CardTextFormatter.gd")
+const COMBAT_LOC_PATH := "res://Data/Localization/combat.csv"
 const BattleEndedEvent = preload("res://ExpeditionSystem/BattleSystem/Scripts/BattleEndedEvent.gd")
 const ConsumableContracts = preload("res://PlayerLoadoutSystem/consumable_contracts.gd")
 const ExpConsumableContracts = preload("res://ExpeditionSystem/Scripts/ExpeditionConsumableContracts.gd")
@@ -38,6 +40,7 @@ signal enemy_attack_started(source_id: String, execution_id: int, effect_id: int
 signal health_damage_applied(target_id: String, source_id: String, amount: float, execution_id: int, effect_id: int)
 signal action_presentation_cancelled(execution_id: int)
 signal hand_layout_metrics_changed(metrics: Dictionary)
+signal combat_tuning_changed
 #endregion
 
 # 内部状态
@@ -68,6 +71,12 @@ var _cooldown_ready_at: Dictionary = {}
 var _cooldown_total_by_group: Dictionary = {}
 var _consumable_snapshot_query: Callable = Callable()
 var _consumable_slot_consume: Callable = Callable()
+# 当前有效战斗基础调参配置（唯一配置实例；不含当前 AP、进度或作弊开关）
+var _combat_tuning: CombatTuningType = CombatTuningType.create_defaults()
+# 同步结算重入保护：扣费、抽牌、弃牌提交期间阻止重入或重复扣费
+var _action_settlement_active: bool = false
+var _combat_localization: RefCounted = null
+var _last_ap_feedback: String = ""
 
 
 # 远征调试开关只交给已初始化的实体系统，不改战斗配置。
@@ -80,6 +89,7 @@ func set_debug_modifiers(flags: Dictionary[String, bool]) -> bool:
 
 # 连接各个子系统的中介信号
 func _ready() -> void:
+	_setup_combat_localization()
 	if not _validate_dependencies():
 		_apply_initialization_failure_state()
 		return
@@ -93,6 +103,41 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	clear_battle_consumable_bridge()
+	if _combat_localization != null:
+		_combat_localization.unregister_translations()
+		_combat_localization = null
+
+
+# 由战斗生命周期持有 combat.csv 语言表：独立注册，不影响卡牌语言表或外部三表数据包。
+func _setup_combat_localization() -> void:
+	if _combat_localization != null:
+		return
+	if not FileAccess.file_exists(COMBAT_LOC_PATH):
+		push_error("[BattleManager] 缺少战斗语言表：" + COMBAT_LOC_PATH)
+		return
+	var loc = LocalizationType.new()
+	var errors: Array = loc.load_from_csv(COMBAT_LOC_PATH)
+	if not errors.is_empty():
+		push_error("[BattleManager] 战斗语言表校验失败：" + "; ".join(errors))
+		return
+	var reg: Dictionary = loc.register_translations()
+	if not bool(reg.get("ok", false)):
+		push_error("[BattleManager] 战斗语言表注册失败：" + String(reg.get("error", "")))
+		return
+	_combat_localization = loc
+
+
+# 查询战斗领域本地化文本并填入具名参数；缺键时回退简体中文原文，不显示原始 key。
+func get_combat_text(key: String, fallback_zh: String, params: Dictionary = {}) -> String:
+	var text := String(TranslationServer.translate(StringName(key)))
+	if text.is_empty() or text == key:
+		text = fallback_zh
+	return TextFormatter.format_template(text, params)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_TRANSLATION_CHANGED and _dependencies_ready and is_inside_tree():
+		_queue_hud_refresh()
 
 
 # 通过 InputMap 动作接收战斗键盘输入，物理按键可在运行时重绑。
@@ -222,6 +267,7 @@ func _setup_connections() -> void:
 	combat_hud.consumable_slot_requested.connect(_on_hud_consumable_slot_requested)
 	card_manager.discard_empty_area_clicked.connect(_on_discard_empty_area_clicked)
 	card_manager.card_discarded.connect(_on_hud_card_discarded.unbind(1))
+	card_manager.card_discard_requested.connect(request_discard_card)
 	card_manager.player_hand_deck.discard_mode_changed.connect(combat_hud.set_discard_mode)
 	card_manager.player_hand_deck.discard_mode_changed.connect(_on_preview_discard_mode_changed)
 	card_manager.card_hover_changed.connect(_on_card_hover_changed)
@@ -268,7 +314,7 @@ func start_battle(
 
 	# 转换本身不修改 Battle 子系统状态。
 	var runtime_deck: Array[RuntimeCard] = _convert_deck_to_runtime(external_deck)
-	if not entity_manager.can_initialize(external_player_data, enemy_id):
+	if not entity_manager.can_initialize(external_player_data, enemy_id, _combat_tuning):
 		_secure_failed_startup_state()
 		return false
 	if not card_manager.can_initialize(runtime_deck):
@@ -276,9 +322,11 @@ func start_battle(
 		return false
 
 	_is_starting_battle = true
+	_action_settlement_active = false
 	_pending_next_attack_buffs.clear()
 	clear_battle_consumable_bridge()
 	_hovered_runtime_card = null
+	_clear_ap_feedback()
 	combat_hud.clear_intent_preview()
 	battle_result = BattleResult.NONE
 	_presentation_input_ready = false
@@ -295,10 +343,12 @@ func start_battle(
 	_reset_card_exit_tracking()
 	_enemy_action_schedule_succeeded = false
 	_last_replenished_enemy_action = null
-	if not entity_manager.initialize(external_player_data, enemy_id) or (entity_manager.has_enemy_actions and not _enemy_action_schedule_succeeded):
+	if not entity_manager.initialize(external_player_data, enemy_id, _combat_tuning) or (entity_manager.has_enemy_actions and not _enemy_action_schedule_succeeded):
 		push_error("BattleManager: EntityManager 初始化失败。")
 		_secure_failed_startup_state()
 		return false
+	card_manager.hand_limit = _combat_tuning.hand_limit
+	card_manager.initial_hand_size = _combat_tuning.initial_hand_size
 	if not card_manager.initialize(runtime_deck):
 		push_error("BattleManager: CardManager 初始化失败。")
 		_secure_failed_startup_state()
@@ -315,6 +365,7 @@ func start_battle(
 	_internal_input_locked = false
 	_apply_battle_presentation()
 	_apply_effective_input_lock()
+	_refresh_hud()
 	battle_started.emit()
 	print("[BattleManager] 战斗系统已激活，各子系统装配完毕")
 	return true
@@ -360,12 +411,21 @@ func _validate_startup_inputs(
 	if external_player_data == null:
 		push_error("BattleManager: external_player_data 为空。")
 		return false
+	if _combat_tuning == null or not bool(_combat_tuning.validate().get("ok", false)):
+		push_error("BattleManager: 当前 CombatTuning 参数非法，拒绝启动战斗。")
+		return false
 	return true
 
 
-# 将失败后的 Battle 保持为未激活、隐藏且锁定状态。
+# 将失败后的 Battle 保持为未激活、隐藏且锁定状态，并清理本场活动 AP 状态。
 func _secure_failed_startup_state() -> void:
+	_action_settlement_active = false
+	_hovered_runtime_card = null
 	_pending_next_attack_buffs.clear()
+	if is_instance_valid(entity_manager):
+		entity_manager.clear_player_action_points_state()
+	if is_instance_valid(combat_hud):
+		combat_hud.clear_ap_feedback()
 	clear_battle_consumable_bridge()
 	_clear_action_presentation(true)
 	_reset_card_exit_tracking()
@@ -414,29 +474,126 @@ func _can_accept_player_control() -> bool:
 	return _dependencies_ready and is_battle_active and not _effective_input_locked and not timeline.is_advancing
 
 
-# 请求补满手牌；仅在至少抽到一张牌后统一支付 1 点体力。
+# 主动补牌请求：满手、两堆皆空、AP 不足或结算中均零扣费拒绝；实际抽到至少 1 张只收一次补牌费用。
 func request_draw_to_full() -> bool:
-	if not _can_accept_player_control():
+	if not _can_accept_player_control() or _action_settlement_active:
+		return false
+	if card_manager.player_hand_deck.is_discard_mode_active:
 		return false
 	if card_manager.hand_pile.size() >= card_manager.hand_limit:
 		return false
-	if not entity_manager.can_player_afford(DRAW_TO_FULL_STAMINA_COST, "stamina"):
+	if card_manager.preview_player_draw_count() <= 0:
+		return false
+	var cost := _combat_tuning.draw_cost
+	if not entity_manager.can_player_afford(cost):
+		_notify_ap_insufficient()
+		_refresh_hud()
 		return false
 
+	_action_settlement_active = true
 	var drawn_count := card_manager.execute_player_draw_action()
 	if drawn_count <= 0:
+		_action_settlement_active = false
+		_refresh_hud()
 		return false
-	entity_manager.consume_player_resource(DRAW_TO_FULL_STAMINA_COST, "stamina")
+	var pay := entity_manager.consume_player_resource(cost)
+	if not pay.success:
+		_rollback_drawn_cards(drawn_count)
+		_action_settlement_active = false
+		_notify_ap_insufficient()
+		_refresh_hud()
+		return false
+	_action_settlement_active = false
+	_clear_ap_feedback()
+	_refresh_hud()
 	return true
 
 
-# 请求空等 10 个逻辑时间单位，并沿用 Timeline 的行动结算协议。
+# 主动弃牌唯一业务入口：BattleManager 仲裁许可与 AP 费用，CardManager 只执行合法移动。
+func request_discard_card(runtime_card: RuntimeCard) -> bool:
+	if not _can_accept_player_control() or _action_settlement_active:
+		if runtime_card != null and is_instance_valid(card_manager):
+			card_manager.cancel_play_card(runtime_card)
+		return false
+	if not card_manager.can_discard_card(runtime_card):
+		card_manager.cancel_play_card(runtime_card)
+		return false
+	var cost := _combat_tuning.discard_cost
+	if not entity_manager.can_player_afford(cost):
+		_notify_ap_insufficient()
+		card_manager.cancel_play_card(runtime_card)
+		card_manager.player_hand_deck.set_discard_mode(false)
+		_refresh_hud()
+		return false
+
+	_action_settlement_active = true
+	var moved := card_manager.discard_card(runtime_card)
+	if moved:
+		entity_manager.consume_player_resource(cost)
+	_action_settlement_active = false
+	if not moved:
+		card_manager.cancel_play_card(runtime_card)
+		_refresh_hud()
+		return false
+
+	_clear_ap_feedback()
+	_hovered_runtime_card = null
+	combat_hud.clear_intent_preview()
+	card_manager.player_hand_deck.set_discard_mode(false)
+	_refresh_hud()
+	return true
+
+
+# 请求主动等待：读取 CombatTuning 的 wait_cost/wait_time；费用不足时执行免费基础等待（实付 0）。
 func request_advance_time() -> bool:
-	if not _can_accept_player_control():
+	if not _can_accept_player_control() or _action_settlement_active:
+		return false
+	if card_manager.player_hand_deck.is_discard_mode_active:
+		return false
+	var wait_cost := _combat_tuning.wait_cost
+	var wait_time := _combat_tuning.wait_time
+	# 防死锁规则：配置了非零等待费用但 AP 不足时，允许免费基础等待，仍推进有效等待耗时。
+	var actual_cost := wait_cost if entity_manager.can_player_afford(wait_cost) else 0
+
+	_action_settlement_active = true
+	var pay := entity_manager.consume_player_resource(actual_cost)
+	if not pay.success:
+		_action_settlement_active = false
 		return false
 	_set_internal_input_locked(true)
-	timeline.advance_timeline_to(timeline.current_time + PLAYER_ADVANCE_TIME)
+	_hovered_runtime_card = null
+	combat_hud.clear_intent_preview()
+	_clear_ap_feedback()
+	timeline.advance_timeline_to(timeline.current_time + wait_time)
+	_action_settlement_active = false
+	_refresh_hud()
 	return true
+
+
+# 主动补牌扣费异常时的防御性回滚：把刚抽入的尾牌按原顺序放回抽牌堆并移除对应卡面节点。
+func _rollback_drawn_cards(count: int) -> void:
+	for i in range(count):
+		if card_manager.hand_pile.is_empty():
+			break
+		var rc: RuntimeCard = card_manager.hand_pile[card_manager.hand_pile.size() - 1]
+		card_manager.hand_pile.remove_at(card_manager.hand_pile.size() - 1)
+		card_manager.draw_pile.append(rc)
+		var ui := card_manager.player_hand_deck.find_card_ui(rc)
+		if ui != null:
+			card_manager.player_hand_deck.remove_child(ui)
+			ui.queue_free()
+
+
+func _notify_ap_insufficient() -> void:
+	_last_ap_feedback = get_combat_text("combat.ap.insufficient", "行动力不足")
+	if is_instance_valid(combat_hud):
+		combat_hud.show_ap_feedback(_last_ap_feedback)
+
+
+func _clear_ap_feedback() -> void:
+	_last_ap_feedback = ""
+	if is_instance_valid(combat_hud):
+		combat_hud.clear_ap_feedback()
 
 
 # HUD 按钮仍调用现有 Battle 入口，弃牌模式时不接收这两类请求。
@@ -468,47 +625,71 @@ func _on_hud_card_discarded() -> void:
 	card_manager.player_hand_deck.set_discard_mode(false)
 
 
-# 手牌悬停只保存当前运行时卡牌，实际命中列表在刷新时重算。
+# 手牌悬停只保存当前运行时卡牌，立即重算意图命中与 AP 悬停预览。
 func _on_card_hover_changed(runtime_card: RuntimeCard) -> void:
 	_hovered_runtime_card = runtime_card
 	if runtime_card == null:
 		combat_hud.clear_intent_preview()
-	_queue_hud_refresh()
+	_refresh_hud()
 
 
 # 弃牌模式抢占悬停表现；退出后读取仍在悬停的卡牌。
 func _on_preview_discard_mode_changed(active: bool) -> void:
 	if active:
+		_hovered_runtime_card = null
 		combat_hud.clear_intent_preview()
 	else:
 		_hovered_runtime_card = card_manager.player_hand_deck.get_hovered_runtime_card()
-	_queue_hud_refresh()
+	_refresh_hud()
 
-# 响应玩家手牌出牌请求：进行资源校验与出牌调度
+# 响应玩家手牌出牌请求：全量预检通过后在结算锁内一次性扣 AP 并提交卡牌与时间轴，失败完整回滚或零副作用。
 func _on_card_play_requested(runtime_card: RuntimeCard) -> void:
-	if not _can_accept_player_control():
+	if runtime_card == null or not _can_accept_player_control() or _action_settlement_active or card_manager.player_hand_deck.is_discard_mode_active:
+		card_manager.cancel_play_card(runtime_card)
+		return
+	if not card_manager.can_play_card(runtime_card):
 		card_manager.cancel_play_card(runtime_card)
 		return
 
-	# 1. 资源预检：向 EntityManager 校验玩家是否能支付该卡牌消耗
 	var cost := runtime_card.get_resource_cost()
-	var resource_type := runtime_card.get_resource_type()
-	if not entity_manager.can_player_afford(cost, resource_type):
-		print("[BattleManager] 出牌被拦截：资源不足 (%s，需要: %d)" % [resource_type, cost])
+	if cost < 0 or not entity_manager.can_player_afford(cost):
+		_notify_ap_insufficient()
 		card_manager.cancel_play_card(runtime_card)
+		_refresh_hud()
 		return
 
-	# 2. 仲裁通过：扣除资源并让手牌确认离手进弃牌堆
+	# 1. 结算锁内扣费并提交手牌；任何重入或重复提交都会被门闩拒绝。
+	_action_settlement_active = true
+	var pay := entity_manager.consume_player_resource(cost)
+	if not pay.success:
+		_action_settlement_active = false
+		_notify_ap_insufficient()
+		card_manager.cancel_play_card(runtime_card)
+		_refresh_hud()
+		return
+
 	_set_internal_input_locked(true)
-	entity_manager.consume_player_resource(cost, resource_type)
-	player_card_committed.emit()
-	var card_exit_started := card_manager.confirm_play_card(runtime_card)
-	_pending_card_exit = runtime_card if card_exit_started else null
+	_hovered_runtime_card = null
+	combat_hud.clear_intent_preview()
+	_clear_ap_feedback()
+	var committed := card_manager.confirm_play_card(runtime_card)
+	if not committed:
+		entity_manager.restore_player_action_points(pay.paid_amount)
+		_action_settlement_active = false
+		_set_internal_input_locked(false)
+		card_manager.cancel_play_card(runtime_card)
+		_refresh_hud()
+		return
+
+	_pending_card_exit = runtime_card
 	_card_exit_execution_id = 0
 	_card_exit_effect_id = 0
+	player_card_committed.emit()
+	_action_settlement_active = false
 
-	# 3. 将 RuntimeCard 提交给 Timeline，转换并启动时间推进
+	# 2. 将 RuntimeCard 提交给 Timeline，按原优先级与时间轴规则推进并触发效果
 	timeline.receive_card(runtime_card, "player", "enemy")
+	_refresh_hud()
 
 
 # 已确认出牌的离场完成；玩家行动归还凭据，暂缓的敌方行动转入行动前等待。
@@ -724,11 +905,13 @@ func _queue_hud_refresh() -> void:
 	_refresh_hud.call_deferred()
 
 
-# 汇总值快照并向 HUD 下发，文本与布局仍由 HUD 决定。
+# 汇总值快照并向 HUD 下发，文本与布局仍由 HUD 决定；HUD 只读快照不接触实体。
 func _refresh_hud() -> void:
 	_hud_refresh_queued = false
 	if not _dependencies_ready or not is_inside_tree():
 		return
+	if _hovered_runtime_card != null and not card_manager.hand_pile.has(_hovered_runtime_card):
+		_hovered_runtime_card = null
 	var enemies: Array[Dictionary] = []
 	for entity in entity_manager.get_enemy_entities():
 		enemies.append(_get_entity_display_data(entity))
@@ -748,6 +931,8 @@ func _refresh_hud() -> void:
 		"enemies": enemies,
 		"piles": {"hand": card_manager.hand_pile.size(), "limit": card_manager.hand_limit,
 			"draw": card_manager.draw_pile.size(), "discard": card_manager.discard_pile.size()},
+		"action_points": entity_manager.get_action_point_snapshot(),
+		"ap_preview": get_action_point_preview(),
 		"current_time": timeline.current_time,
 		"future_actions": future_actions,
 		"preview_action_ids": _get_card_preview_action_ids(future_actions),
@@ -784,13 +969,200 @@ func _get_entity_display_data(entity: CombatEntity) -> Dictionary:
 	var data := {"entity_id": entity.entity_id if not entity.entity_id.is_empty() else String(entity.name),
 		"name": String(entity.name)}
 	var attributes := entity.attribute_set
-	for attribute_name in ["hp", "stamina", "mana"]:
+	for attribute_name in ["hp"]:
 		var max_name: String = "max_" + attribute_name
 		data[attribute_name] = attributes.get_value(attribute_name) if attributes != null else 0.0
 		data[max_name] = 0.0
 		if attributes != null:
 			data[max_name] = attributes.get_value(max_name) if attributes.get_attribute(max_name) != null else attributes.get_initial_value(attribute_name)
 	return data
+
+
+#region 行动力悬停预览与战斗调参接口
+
+# 悬停 AP 预览纯查询：与正式结算共用 EntityManager.compute_action_recovery，不修改任何游戏状态。
+func get_action_point_preview() -> Dictionary:
+	var ap_snap := entity_manager.get_action_point_snapshot() if is_instance_valid(entity_manager) else {}
+	var cur_ap := int(ap_snap.get("current", 0))
+	var max_ap := int(ap_snap.get("max", 0))
+	var progress := float(ap_snap.get("progress", 0.0))
+	var interval := int(ap_snap.get("interval", _combat_tuning.recovery_interval))
+	var amount := int(ap_snap.get("amount", _combat_tuning.recovery_amount))
+	var result := {
+		"active": false,
+		"card_id": 0,
+		"current_ap": cur_ap,
+		"max_ap": max_ap,
+		"progress": progress,
+		"interval": interval,
+		"amount": amount,
+		"cost": 0,
+		"time_cost": 0,
+		"paid": 0,
+		"restored": 0,
+		"remaining": cur_ap,
+		"remaining_progress": progress,
+		"can_afford": true,
+		"infinite": bool(ap_snap.get("infinite", false)),
+	}
+	if not _is_ap_preview_available():
+		return result
+	var rc := _hovered_runtime_card
+	var cost := maxi(0, rc.get_resource_cost())
+	var time_cost := maxi(0, rc.get_time_cost())
+	var infinite := entity_manager.is_infinite_action_points()
+	var can_afford := entity_manager.can_player_afford(cost)
+	result["active"] = true
+	result["card_id"] = rc.card_id
+	result["cost"] = cost
+	result["time_cost"] = time_cost
+	result["can_afford"] = can_afford
+	if not can_afford:
+		# 费用不足时行动会被拒绝：实际不扣费也不推进时间，剩余仍为当前 AP。
+		result["paid"] = 0
+		result["restored"] = 0
+		result["remaining"] = cur_ap
+		result["remaining_progress"] = progress
+		return result
+
+	var paid := 0 if infinite else cost
+	result["paid"] = paid
+	var after_pay := maxi(0, cur_ap - paid)
+	var regen := EntityManager.compute_action_recovery(after_pay, max_ap, progress, float(time_cost), float(interval), amount)
+	result["restored"] = int(regen["restored"])
+	result["remaining"] = int(regen["action_points"])
+	result["remaining_progress"] = float(regen["progress"])
+	return result
+
+
+func _is_ap_preview_available() -> bool:
+	if _hovered_runtime_card == null or not is_instance_valid(card_manager) or not is_instance_valid(timeline):
+		return false
+	if not is_battle_active or battle_result != BattleResult.NONE or not _can_accept_player_control():
+		return false
+	if not is_instance_valid(battle_ui) or not battle_ui.visible:
+		return false
+	if not is_instance_valid(card_manager.player_hand_deck) or card_manager.player_hand_deck.is_discard_mode_active:
+		return false
+	return card_manager.hand_pile.has(_hovered_runtime_card)
+
+
+# 返回独立配置与当前运行状态快照（深拷贝字典，不暴露内部 CombatTuning 实例）。
+func get_combat_tuning_snapshot() -> Dictionary:
+	var values := _combat_tuning.to_dictionary()
+	var ap_snap := entity_manager.get_action_point_snapshot() if is_instance_valid(entity_manager) else {}
+	var has_ap_attr := (
+		is_instance_valid(entity_manager) and is_instance_valid(entity_manager.player_entity)
+		and entity_manager.player_entity.attribute_set != null
+		and entity_manager.player_entity.attribute_set.get_attribute("action_points") != null
+	)
+	var in_battle := is_battle_active and has_ap_attr and bool(ap_snap.get("session_active", false))
+	return {
+		"values": values.duplicate(),
+		"current_ap": int(ap_snap.get("current", 0)),
+		"max_ap": int(ap_snap.get("max", values["max_action_points"])),
+		"progress": float(ap_snap.get("progress", 0.0)),
+		"interval": int(ap_snap.get("interval", values["recovery_interval"])),
+		"amount": int(ap_snap.get("amount", values["recovery_amount"])),
+		"infinite_ap": bool(ap_snap.get("infinite", false)),
+		"in_battle": in_battle,
+		"hand_size": card_manager.hand_pile.size() if is_instance_valid(card_manager) else 0,
+		"hand_limit": card_manager.hand_limit if is_instance_valid(card_manager) else int(values["hand_limit"]),
+		"can_edit_config": _can_edit_combat_tuning_config(),
+		"can_modify_current_ap": in_battle and _can_edit_combat_tuning_config(),
+	}
+
+
+func _can_edit_combat_tuning_config() -> bool:
+	return (
+		OS.is_debug_build() and _dependencies_ready and is_inside_tree()
+		and not is_queued_for_deletion() and not _is_starting_battle
+		and not _action_settlement_active
+	)
+
+
+# 一次性应用候选 CombatTuning（或字典）：全量校验与生命周期检查通过后才写入，失败整份拒绝零部分生效。
+func apply_combat_tuning(candidate: Variant) -> Dictionary:
+	var new_tuning: CombatTuningType = null
+	if candidate is CombatTuningType:
+		new_tuning = (candidate as CombatTuningType).clone()
+		var vr := new_tuning.validate()
+		if not bool(vr.get("ok", false)):
+			return _tuning_result(false, String(vr.get("error", "参数校验失败")))
+	elif candidate is Dictionary:
+		var parsed := CombatTuningType.from_dictionary(candidate)
+		if not bool(parsed.get("ok", false)) or parsed.get("tuning") == null:
+			return _tuning_result(false, String(parsed.get("error", "参数解析失败")))
+		new_tuning = parsed["tuning"] as CombatTuningType
+	else:
+		return _tuning_result(false, "候选配置类型无效（须为 CombatTuning 或完整参数字典）")
+
+	if not _can_edit_combat_tuning_config() or not is_instance_valid(card_manager) or not is_instance_valid(entity_manager):
+		return _tuning_result(false, "当前生命周期或战斗窗口不允许修改战斗调参配置")
+
+	var old_tuning := _combat_tuning.clone()
+	_combat_tuning = new_tuning.clone()
+	card_manager.hand_limit = new_tuning.hand_limit
+	card_manager.initial_hand_size = new_tuning.initial_hand_size
+	entity_manager.apply_action_point_tuning(old_tuning, new_tuning)
+	_hovered_runtime_card = null
+	combat_hud.clear_intent_preview()
+	_clear_ap_feedback()
+	_refresh_hud()
+	combat_tuning_changed.emit()
+	return {
+		"ok": true, "success": true, "error": "", "message": "战斗参数已生效",
+		"tuning": _combat_tuning.clone(), "snapshot": get_combat_tuning_snapshot(),
+	}
+
+
+# 调参命令：直接设置当前 AP（仅活动战斗安全窗口可用，由 EntityManager 写入并截断）。
+func set_current_action_points(value: int) -> Dictionary:
+	if value < 0 or not _can_modify_live_ap():
+		return _tuning_result(false, "当前非活动战斗或不安全结算窗口，不能设置当前行动力")
+	if not entity_manager.set_player_action_points(value):
+		return _tuning_result(false, "行动力实体状态不可用")
+	_refresh_hud()
+	combat_tuning_changed.emit()
+	return {"ok": true, "success": true, "error": "", "message": "当前行动力已更新", "snapshot": get_combat_tuning_snapshot()}
+
+
+# 调参命令：立即回满当前 AP（回满后清空恢复进度）。
+func refill_action_points() -> Dictionary:
+	return _apply_ap_fill_command(0, true)
+
+
+# 调参命令：清空当前 AP 为 0。
+func clear_action_points() -> Dictionary:
+	return _apply_ap_fill_command(0, false)
+
+
+func _apply_ap_fill_command(_unused: int, fill_to_max: bool) -> Dictionary:
+	if not _can_modify_live_ap():
+		return _tuning_result(false, "当前未进入活动战斗，不能修改当前行动力")
+	var target := entity_manager.get_player_max_action_points() if fill_to_max else 0
+	if not entity_manager.set_player_action_points(target):
+		return _tuning_result(false, "行动力实体状态不可用")
+	_refresh_hud()
+	combat_tuning_changed.emit()
+	return {"ok": true, "success": true, "error": "", "message": "当前行动力已调整", "snapshot": get_combat_tuning_snapshot()}
+
+
+func _can_modify_live_ap() -> bool:
+	if not _can_edit_combat_tuning_config() or not is_battle_active or battle_result != BattleResult.NONE:
+		return false
+	if not is_instance_valid(entity_manager) or not is_instance_valid(entity_manager.player_entity) or entity_manager.player_entity.attribute_set == null:
+		return false
+	return entity_manager.player_entity.attribute_set.get_attribute("action_points") != null
+
+
+func _tuning_result(ok_flag: bool, error_text: String) -> Dictionary:
+	return {
+		"ok": ok_flag, "success": ok_flag, "error": error_text, "message": error_text,
+		"tuning": _combat_tuning.clone(), "snapshot": get_combat_tuning_snapshot(),
+	}
+
+#endregion
 
 
 #region 时间轴调度与行动结算
@@ -1027,6 +1399,7 @@ func _reset_card_exit_tracking() -> void:
 func _on_timeline_time_advanced(delta_time: int) -> void:
 	card_manager.advance_hand_buffs_time(delta_time)
 	entity_manager.advance_player_resource_regeneration(delta_time)
+	_queue_hud_refresh()
 
 
 # 单次出牌导致的时间推移与沿途动作全部结算完成
@@ -1108,6 +1481,7 @@ func _wait_for_victory_timeout(execution_id: int) -> void:
 # 胜负只派发一次，不继续推进已结束的时间轴。
 func _finalize_battle_end(is_player_victory: bool) -> void:
 	is_battle_active = false
+	_action_settlement_active = false
 	_pending_next_attack_buffs.clear()
 	clear_battle_consumable_bridge()
 	var player_current_hp := 0.0
@@ -1116,6 +1490,8 @@ func _finalize_battle_end(is_player_victory: bool) -> void:
 		# computed_value 包含实际增减，排除临时 Buff 与公式。
 		player_current_hp = hp.computed_value if hp != null else NAN
 	_hovered_runtime_card = null
+	_clear_ap_feedback()
+	entity_manager.clear_player_action_points_state()
 	combat_hud.clear_intent_preview()
 	_presentation_input_ready = false
 	_internal_input_locked = true
@@ -1126,6 +1502,7 @@ func _finalize_battle_end(is_player_victory: bool) -> void:
 	_apply_effective_input_lock()
 	
 	battle_result = BattleResult.VICTORY if is_player_victory else BattleResult.DEFEAT
+	_refresh_hud()
 	print("[BattleManager] 战斗结束！胜者: ", "玩家" if is_player_victory else "敌人")
 	battle_ended.emit(BattleEndedEvent.new(is_player_victory, player_current_hp))
 

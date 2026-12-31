@@ -15,6 +15,9 @@ func _ready() -> void:
 
 # 扫描同层资源，全部有效后才发布索引；无资源时正常成功。
 func _load_all_weapons() -> bool:
+	if not AllCardData.initialization_succeeded:
+		push_error("[AllWeaponData] 初始化失败：AllCardData 未成功加载卡牌数据库，拒绝校验并发布武器索引。")
+		return false
 	_weapon_database.clear()
 	var directory := DirAccess.open(WEAPONS_DIR)
 	if directory == null:
@@ -24,7 +27,8 @@ func _load_all_weapons() -> bool:
 	var pending: Dictionary[int, WeaponData] = {}
 	var seen_ids: Dictionary[int, String] = {}
 	var card_database: Dictionary = AllCardData.get_cards()
-	var file_names := directory.get_files()
+	# 导出包使用 .remap，按资源逻辑路径枚举，保持与编辑器相同的模板 ID。
+	var file_names := ResourceLoader.list_directory(WEAPONS_DIR)
 	file_names.sort()
 	var is_valid := true
 	for file_name in file_names:
@@ -58,7 +62,7 @@ func _load_all_weapons() -> bool:
 	return true
 
 
-# 限制起始战斗容量；缺失可选卡牌只诊断，创建实例时跳过。
+# 限制起始战斗容量并拒绝引用不存在的卡牌模板；缺失引用按数据错误拒绝发布武器索引。
 func _validate_starting_deck(weapon: WeaponData, card_database: Dictionary, file_path: String) -> bool:
 	var is_valid := true
 	if weapon.starting_combat_deck_card_ids.size() > 20:
@@ -66,7 +70,8 @@ func _validate_starting_deck(weapon: WeaponData, card_database: Dictionary, file
 		return false
 	for card_id in weapon.starting_combat_deck_card_ids + weapon.starting_reserve_deck_card_ids:
 		if not card_database.get(card_id) is CardData:
-			push_warning("[AllWeaponData] %s 缺少 CardData ID %d；创建新武器时跳过该引用。" % [file_path, card_id])
+			push_error("[AllWeaponData] 初始化失败：%s 武器 id=%d 引用了不存在的 CardData ID %d。" % [file_path, weapon.id, card_id])
+			is_valid = false
 	return is_valid
 
 

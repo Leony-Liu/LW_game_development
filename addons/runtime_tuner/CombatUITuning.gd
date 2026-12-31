@@ -8,6 +8,7 @@ const PRESET_PATH := "user://debug/combat_ui_tuning.cfg"
 const PRESET_VERSION := 1
 
 const GROUPS := [
+	{"key": "action_points", "title": "行动力布局"},
 	{"key": "player", "title": "玩家信息"},
 	{"key": "enemy", "title": "敌人信息"},
 	{"key": "hand", "title": "手牌布局"},
@@ -44,7 +45,7 @@ func is_initialized() -> bool:
 	return _initialized
 
 
-# 注册第八节批准的 51 个参数，顺序固定用于页面与预设输出。
+# 注册 51 个布局参数（单一行动力 + 恢复条取代旧体力/法力布局项），顺序固定用于页面与预设输出。
 func _define_parameters() -> void:
 	_definitions.clear()
 	_add("player_group_x", "玩家信息水平位置", "player", "玩家信息整体", -1000.0, 1000.0, 1.0)
@@ -55,14 +56,15 @@ func _define_parameters() -> void:
 	_add("player_hp_scale", "玩家血条缩放", "player", "玩家血条", 0.25, 2.0, 0.01)
 	_add("player_hp_text_x", "玩家血量文字水平位置", "player", "玩家血条", -300.0, 300.0, 1.0)
 	_add("player_hp_text_y", "玩家血量文字垂直位置", "player", "玩家血条", -200.0, 200.0, 1.0)
-	_add("stamina_x", "体力水平位置", "player", "体力组件", -1000.0, 1000.0, 1.0)
-	_add("stamina_y", "体力垂直位置", "player", "体力组件", -600.0, 600.0, 1.0)
-	_add("stamina_scale", "体力图标缩放", "player", "体力组件", 0.25, 2.5, 0.01)
-	_add("stamina_gap", "体力图标间隔", "player", "体力组件", 0.0, 100.0, 1.0)
-	_add("mana_x", "法力水平位置", "player", "法力组件", -1000.0, 1000.0, 1.0)
-	_add("mana_y", "法力垂直位置", "player", "法力组件", -600.0, 600.0, 1.0)
-	_add("mana_scale", "法力图标缩放", "player", "法力组件", 0.25, 2.5, 0.01)
-	_add("mana_gap", "法力图标间隔", "player", "法力组件", 0.0, 100.0, 1.0)
+
+	_add("action_points_x", "行动力水平位置", "action_points", "行动力组件", -1000.0, 1000.0, 1.0)
+	_add("action_points_y", "行动力垂直位置", "action_points", "行动力组件", -600.0, 600.0, 1.0)
+	_add("action_points_scale", "行动力菱形缩放", "action_points", "行动力组件", 0.25, 2.5, 0.01)
+	_add("action_points_gap", "行动力菱形间隔", "action_points", "行动力组件", 0.0, 100.0, 1.0)
+	_add("recovery_bar_x", "恢复条水平偏移", "action_points", "恢复进度条", -500.0, 500.0, 1.0)
+	_add("recovery_bar_y", "恢复条垂直偏移", "action_points", "恢复进度条", -500.0, 500.0, 1.0)
+	_add("recovery_bar_width", "恢复条宽度", "action_points", "恢复进度条", 40.0, 1200.0, 1.0)
+	_add("recovery_bar_height", "恢复条高度", "action_points", "恢复进度条", 2.0, 40.0, 1.0)
 
 	_add("enemy_hp_x", "敌人血条水平位置", "enemy", "敌人血条", -1000.0, 1000.0, 1.0)
 	_add("enemy_hp_y", "敌人血条垂直位置", "enemy", "敌人血条", -600.0, 600.0, 1.0)
@@ -82,9 +84,9 @@ func _define_parameters() -> void:
 	_add("hand_right", "右侧预留空间", "hand", "手牌布局", 0.0, 1000.0, 1.0)
 	_add("hand_bottom", "底部预留空间", "hand", "手牌布局", 0.0, 500.0, 1.0)
 
-	_add("draw_x", "抽牌按钮水平位置", "actions", "抽牌按钮", -1000.0, 1000.0, 1.0)
-	_add("draw_y", "抽牌按钮垂直位置", "actions", "抽牌按钮", -600.0, 600.0, 1.0)
-	_add("draw_scale", "抽牌按钮缩放", "actions", "抽牌按钮", 0.25, 2.0, 0.01)
+	_add("draw_x", "补牌按钮水平位置", "actions", "补牌按钮", -1000.0, 1000.0, 1.0)
+	_add("draw_y", "补牌按钮垂直位置", "actions", "补牌按钮", -600.0, 600.0, 1.0)
+	_add("draw_scale", "补牌按钮缩放", "actions", "补牌按钮", 0.25, 2.0, 0.01)
 	_add("discard_x", "弃牌按钮水平位置", "actions", "弃牌按钮", -1000.0, 1000.0, 1.0)
 	_add("discard_y", "弃牌按钮垂直位置", "actions", "弃牌按钮", -600.0, 600.0, 1.0)
 	_add("discard_scale", "弃牌按钮缩放", "actions", "弃牌按钮", 0.25, 2.0, 0.01)
@@ -244,15 +246,66 @@ func load_preset() -> Dictionary:
 		return _load_failure(ERR_INVALID_DATA, "布局预设版本不受支持")
 	if not config.has_section("values"):
 		return _load_failure(ERR_INVALID_DATA, "布局预设缺少 values 段")
-	var values := {}
+	var raw_values := {}
 	for key: String in config.get_section_keys("values"):
-		values[key] = config.get_value("values", key, null)
+		raw_values[key] = config.get_value("values", key, null)
+	# 兼容读取旧 stamina/mana 布局预设：stamina 映射至 action_points，mana 忽略，新恢复条缺省用当前默认；新旧同存优先新字段。
+	var migrated := _migrate_loaded_values(raw_values)
+	if not bool(migrated.get("ok", false)):
+		return _load_failure(ERR_INVALID_DATA, String(migrated.get("error", "布局预设参数无效")))
+	var values: Dictionary = migrated["values"]
 	if not validate_values(values):
 		return _load_failure(ERR_INVALID_DATA, "布局预设参数缺失、多余、越界或类型无效")
 	var candidate := CombatUILayoutType.from_values(values)
 	if candidate == null:
 		return _load_failure(ERR_INVALID_DATA, "布局预设无法构建有效快照")
 	return {"error": OK, "ok": true, "message": "读取成功", "values": candidate.to_values(), "layout": candidate}
+
+
+# 将磁盘原始键值迁移为新 51 键集合：显式键集合校验、非法新字段直接拒绝、不依赖遍历顺序、不修改磁盘文件。
+func _migrate_loaded_values(raw: Dictionary) -> Dictionary:
+	if raw == null:
+		return {"ok": false, "error": "布局预设缺少 values"}
+	var allowed: Dictionary = {}
+	for id: String in CombatUILayoutType.field_ids():
+		allowed[id] = true
+	for legacy_id: String in CombatUILayoutType.LEGACY_STAMINA_TO_AP.values():
+		allowed[legacy_id] = true
+	for ignored_id: String in CombatUILayoutType.LEGACY_IGNORED_IDS:
+		allowed[ignored_id] = true
+	for key in raw.keys():
+		if not allowed.has(String(key)):
+			return {"ok": false, "error": "布局预设包含未知字段：" + String(key)}
+
+	var migrated := {}
+	for ap_id: String in CombatUILayoutType.ACTION_POINT_IDS:
+		var legacy_id := String(CombatUILayoutType.LEGACY_STAMINA_TO_AP[ap_id])
+		if raw.has(ap_id):
+			if not CombatUILayoutType.is_valid_field_value(ap_id, raw[ap_id]):
+				return {"ok": false, "error": "新布局字段 %s 非法，拒绝回退旧字段" % ap_id}
+			migrated[ap_id] = float(raw[ap_id])
+		elif raw.has(legacy_id):
+			if not CombatUILayoutType.is_valid_field_value(ap_id, raw[legacy_id]):
+				return {"ok": false, "error": "旧布局字段 %s 数值非法" % legacy_id}
+			migrated[ap_id] = float(raw[legacy_id])
+		else:
+			return {"ok": false, "error": "布局预设缺少行动力布局字段：" + ap_id}
+
+	for bar_id: String in CombatUILayoutType.RECOVERY_BAR_IDS:
+		if raw.has(bar_id):
+			if not CombatUILayoutType.is_valid_field_value(bar_id, raw[bar_id]):
+				return {"ok": false, "error": "恢复条布局字段非法：" + bar_id}
+			migrated[bar_id] = float(raw[bar_id])
+		else:
+			migrated[bar_id] = float(_defaults[bar_id])
+
+	for id: String in CombatUILayoutType.field_ids():
+		if CombatUILayoutType.ACTION_POINT_IDS.has(id) or CombatUILayoutType.RECOVERY_BAR_IDS.has(id):
+			continue
+		if not raw.has(id) or not CombatUILayoutType.is_valid_field_value(id, raw[id]):
+			return {"ok": false, "error": "布局预设缺失或包含非法字段：" + id}
+		migrated[id] = float(raw[id])
+	return {"ok": true, "values": migrated}
 
 
 func _load_failure(code: Error, message: String) -> Dictionary:

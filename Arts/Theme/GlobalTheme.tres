@@ -1,8 +1,9 @@
 [gd_resource type="Theme" format=3 uid="uid://wupdljc1nnfi"]
 
 [ext_resource type="FontFile" uid="uid://dph3xdcqwqcfs" path="res://Arts/Fort/SourceHanSansSC-Heavy.otf" id="1_d78h3"]
-[ext_resource type="FontFile" uid="uid://dd5wvuws1n7tu" path="res://Arts/Fort/SourceHanSansSC-Medium.otf" id="1_xvh6t"]
 [ext_resource type="FontFile" uid="uid://btuw52dtdvegp" path="res://Arts/Fort/SourceHanSansSC-Bold.otf" id="1_inkbold"]
+[ext_resource type="FontFile" uid="uid://dd5wvuws1n7tu" path="res://Arts/Fort/SourceHanSansSC-Medium.otf" id="1_xvh6t"]
+[ext_resource type="FontFile" uid="uid://be7jksq40hbl2" path="res://Arts/Fort/平方塞北体.ttf" id="4_66j2i"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_8dd8n"]
 bg_color = Color(0.581456, 0.5532775, 0.46113735, 0.5686275)
@@ -42,32 +43,52 @@ bg_color = Color(0.6, 0.6, 0.6, 0)
 bg_color = Color(0.6, 0.6, 0.6, 0)
 
 [resource]
-default_font = ExtResource("1_xvh6t")
-default_font_size = 22
+default_font = ExtResource("4_66j2i")
+default_font_size = 32
 Button/colors/font_color = Color(0.14, 0.14, 0.14, 1)
 Button/colors/font_disabled_color = Color(0.2921899, 0.29219007, 0.29219002, 1)
 Button/colors/font_focus_color = Color(0.6, 0.5411765, 0.2509804, 1)
 Button/colors/font_hover_color = Color(0.6, 0.54200006, 0.25200003, 1)
 Button/colors/font_hover_pressed_color = Color(0.6, 0.5411765, 0.2509804, 1)
 Button/colors/font_pressed_color = Color(0.6, 0.5411765, 0.2509804, 1)
-Button/fonts/font = ExtResource("1_d78h3")
 Button/icons/icon = null
 Button/styles/disabled = SubResource("StyleBoxFlat_8dd8n")
 Button/styles/focus = SubResource("StyleBoxFlat_xvh6t")
 Button/styles/hover = SubResource("StyleBoxFlat_d78h3")
 Button/styles/normal = SubResource("StyleBoxFlat_hby33")
 Button/styles/pressed = SubResource("StyleBoxFlat_skcb4")
-ScrollContainer/colors/scroll_hint_horizontal_color = Color(0, 0, 0, 0)
-ScrollContainer/colors/scroll_hint_vertical_color = Color(0, 0, 0, 0)
-ScrollContainer/styles/focus = SubResource("StyleBoxFlat_wmcl5")
-ScrollContainer/styles/panel = SubResource("StyleBoxFlat_lwbiy")
-Label/colors/font_color = Color(1, 1, 1, 1)
-Label/colors/font_shadow_color = Color(0, 0, 0, 1)
-Label/constants/outline_size = 0
-Label/constants/shadow_offset_x = -2
-Label/constants/shadow_offset_y = 2
-Label/constants/shadow_outline_size = 0
-Label/fonts/font = ExtResource("1_inkbold")
+InkBoldBody/base_type = &"Label"
+InkBoldBody/colors/font_color = Color(1, 1, 1, 1)
+InkBoldBody/colors/font_shadow_color = Color(0, 0, 0, 1)
+InkBoldBody/constants/outline_size = 0
+InkBoldBody/constants/shadow_offset_x = -2
+InkBoldBody/constants/shadow_offset_y = 2
+InkBoldBody/constants/shadow_outline_size = 0
+InkBoldBody/fonts/font = ExtResource("1_inkbold")
+InkBoldMedium/base_type = &"Label"
+InkBoldMedium/colors/font_color = Color(1, 1, 1, 1)
+InkBoldMedium/colors/font_shadow_color = Color(0, 0, 0, 1)
+InkBoldMedium/constants/outline_size = 0
+InkBoldMedium/constants/shadow_offset_x = -3
+InkBoldMedium/constants/shadow_offset_y = 3
+InkBoldMedium/constants/shadow_outline_size = 0
+InkBoldMedium/fonts/font = ExtResource("1_inkbold")
+InkBoldSmall/base_type = &"Label"
+InkBoldSmall/colors/font_color = Color(1, 1, 1, 1)
+InkBoldSmall/colors/font_shadow_color = Color(0, 0, 0, 1)
+InkBoldSmall/constants/outline_size = 0
+InkBoldSmall/constants/shadow_offset_x = -1
+InkBoldSmall/constants/shadow_offset_y = 1
+InkBoldSmall/constants/shadow_outline_size = 0
+InkBoldSmall/fonts/font = ExtResource("1_inkbold")
+InkCompact/base_type = &"Label"
+InkCompact/colors/font_color = Color(1, 1, 1, 1)
+InkCompact/colors/font_shadow_color = Color(0, 0, 0, 1)
+InkCompact/constants/outline_size = 0
+InkCompact/constants/shadow_offset_x = -1
+InkCompact/constants/shadow_offset_y = 1
+InkCompact/constants/shadow_outline_size = 0
+InkCompact/fonts/font = ExtResource("1_xvh6t")
 InkHeavyLarge/base_type = &"Label"
 InkHeavyLarge/colors/font_color = Color(1, 1, 1, 1)
 InkHeavyLarge/colors/font_shadow_color = Color(0, 0, 0, 1)
@@ -92,35 +113,14 @@ InkHeavySmall/constants/shadow_offset_x = -2
 InkHeavySmall/constants/shadow_offset_y = 2
 InkHeavySmall/constants/shadow_outline_size = 0
 InkHeavySmall/fonts/font = ExtResource("1_d78h3")
-InkBoldMedium/base_type = &"Label"
-InkBoldMedium/colors/font_color = Color(1, 1, 1, 1)
-InkBoldMedium/colors/font_shadow_color = Color(0, 0, 0, 1)
-InkBoldMedium/constants/outline_size = 0
-InkBoldMedium/constants/shadow_offset_x = -3
-InkBoldMedium/constants/shadow_offset_y = 3
-InkBoldMedium/constants/shadow_outline_size = 0
-InkBoldMedium/fonts/font = ExtResource("1_inkbold")
-InkBoldBody/base_type = &"Label"
-InkBoldBody/colors/font_color = Color(1, 1, 1, 1)
-InkBoldBody/colors/font_shadow_color = Color(0, 0, 0, 1)
-InkBoldBody/constants/outline_size = 0
-InkBoldBody/constants/shadow_offset_x = -2
-InkBoldBody/constants/shadow_offset_y = 2
-InkBoldBody/constants/shadow_outline_size = 0
-InkBoldBody/fonts/font = ExtResource("1_inkbold")
-InkBoldSmall/base_type = &"Label"
-InkBoldSmall/colors/font_color = Color(1, 1, 1, 1)
-InkBoldSmall/colors/font_shadow_color = Color(0, 0, 0, 1)
-InkBoldSmall/constants/outline_size = 0
-InkBoldSmall/constants/shadow_offset_x = -1
-InkBoldSmall/constants/shadow_offset_y = 1
-InkBoldSmall/constants/shadow_outline_size = 0
-InkBoldSmall/fonts/font = ExtResource("1_inkbold")
-InkCompact/base_type = &"Label"
-InkCompact/colors/font_color = Color(1, 1, 1, 1)
-InkCompact/colors/font_shadow_color = Color(0, 0, 0, 1)
-InkCompact/constants/outline_size = 0
-InkCompact/constants/shadow_offset_x = -1
-InkCompact/constants/shadow_offset_y = 1
-InkCompact/constants/shadow_outline_size = 0
-InkCompact/fonts/font = ExtResource("1_xvh6t")
+Label/colors/font_color = Color(1, 1, 1, 1)
+Label/colors/font_shadow_color = Color(0, 0, 0, 1)
+Label/constants/outline_size = 0
+Label/constants/shadow_offset_x = -2
+Label/constants/shadow_offset_y = 2
+Label/constants/shadow_outline_size = 0
+Label/fonts/font = ExtResource("1_inkbold")
+ScrollContainer/colors/scroll_hint_horizontal_color = Color(0, 0, 0, 0)
+ScrollContainer/colors/scroll_hint_vertical_color = Color(0, 0, 0, 0)
+ScrollContainer/styles/focus = SubResource("StyleBoxFlat_wmcl5")
+ScrollContainer/styles/panel = SubResource("StyleBoxFlat_lwbiy")

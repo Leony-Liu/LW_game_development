@@ -54,29 +54,35 @@ bg_color = Color(0.18, 0.13, 0.14, 0.75)
 [sub_resource type="StyleBoxFlat" id="PlayerHealthFill"]
 bg_color = Color(0.85, 0.24, 0.28, 1)
 
-[sub_resource type="StyleBoxFlat" id="StaminaDiamond"]
-bg_color = Color(0.59, 0.89, 0.62, 1)
-border_width_left = 2
-border_width_top = 2
-border_width_right = 2
-border_width_bottom = 2
-border_color = Color(0.24, 0.56, 0.36, 1)
-corner_radius_top_left = 4
-corner_radius_top_right = 4
-corner_radius_bottom_right = 4
-corner_radius_bottom_left = 4
+[sub_resource type="StyleBoxFlat" id="ActionPointDiamondFilled"]
+bg_color = Color(0.97, 0.96, 0.92, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(1, 1, 1, 1)
 
-[sub_resource type="StyleBoxFlat" id="ManaDiamond"]
-bg_color = Color(0.46, 0.75, 0.97, 1)
+[sub_resource type="StyleBoxFlat" id="ActionPointDiamondEmpty"]
+bg_color = Color(0.06, 0.06, 0.06, 0.3)
 border_width_left = 2
 border_width_top = 2
 border_width_right = 2
 border_width_bottom = 2
-border_color = Color(0.24, 0.47, 0.76, 1)
-corner_radius_top_left = 4
-corner_radius_top_right = 4
-corner_radius_bottom_right = 4
-corner_radius_bottom_left = 4
+border_color = Color(0.95, 0.95, 0.92, 0.5)
+
+[sub_resource type="StyleBoxFlat" id="RecoveryBarBg"]
+bg_color = Color(0.06, 0.06, 0.06, 0.6)
+corner_radius_top_left = 2
+corner_radius_top_right = 2
+corner_radius_bottom_right = 2
+corner_radius_bottom_left = 2
+
+[sub_resource type="StyleBoxFlat" id="RecoveryBarFill"]
+bg_color = Color(0.97, 0.97, 0.94, 0.95)
+corner_radius_top_left = 2
+corner_radius_top_right = 2
+corner_radius_bottom_right = 2
+corner_radius_bottom_left = 2
 
 [sub_resource type="StyleBoxFlat" id="IntentTooltipBackground"]
 bg_color = Color(0.11, 0.1, 0.09, 0.96)
@@ -122,7 +128,7 @@ bg_color = Color(0.18, 0.17, 0.15, 0.7)
 [sub_resource type="StyleBoxFlat" id="SlotCdFill"]
 bg_color = Color(0.95, 0.9, 0.72, 1)
 
-[node name="CombatHUD" type="Control" unique_id=1223785805 node_paths=PackedStringArray("player_hp_bar", "player_hp_label", "resource_values_label", "stamina_pips", "mana_pips", "enemy_hp_bar", "enemy_hp_label", "intent_row", "intent_template", "draw_button", "discard_button", "advance_button", "intent_tooltip", "intent_tooltip_label", "quick_slot_bar", "slot_tooltip", "slot_tooltip_label", "player_information", "health_panel", "enemy_health_group")]
+[node name="CombatHUD" type="Control" unique_id=1223785805 node_paths=PackedStringArray("player_hp_bar", "player_hp_label", "resource_values_label", "action_point_pips", "action_point_value_label", "action_point_title_label", "recovery_bar", "action_point_preview_label", "enemy_hp_bar", "enemy_hp_label", "intent_row", "intent_template", "draw_button", "discard_button", "advance_button", "intent_tooltip", "intent_tooltip_label", "quick_slot_bar", "slot_tooltip", "slot_tooltip_label", "player_information", "health_panel", "enemy_health_group")]
 layout_mode = 3
 anchors_preset = 15
 anchor_right = 1.0
@@ -134,8 +140,11 @@ script = ExtResource("1_hud")
 player_hp_bar = NodePath("PlayerInformation/HealthPanel/HealthBar")
 player_hp_label = NodePath("PlayerInformation/HealthPanel/HPValue")
 resource_values_label = NodePath("PlayerInformation/HealthPanel/ResourceValues")
-stamina_pips = NodePath("PlayerInformation/StaminaPips")
-mana_pips = NodePath("PlayerInformation/ManaPips")
+action_point_pips = NodePath("PlayerInformation/ActionPointPips")
+action_point_value_label = NodePath("PlayerInformation/ActionPointValue")
+action_point_title_label = NodePath("PlayerInformation/ActionPointTitle")
+recovery_bar = NodePath("PlayerInformation/RecoveryBar")
+action_point_preview_label = NodePath("PlayerInformation/ActionPointPreview")
 enemy_hp_bar = NodePath("EnemyStatus/EnemyHealthGroup/HealthBar")
 enemy_hp_label = NodePath("EnemyStatus/EnemyHealthGroup/HealthValue")
 intent_row = NodePath("EnemyStatus/IntentPlaceholders")
@@ -340,100 +349,172 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 theme_type_variation = &"InkCompact"
 theme_override_font_sizes/font_size = 16
-text = "体力 0/0  ·  法力 0/0"
+text = "行动力 5/5"
 vertical_alignment = 1
 
-[node name="StaminaPips" type="HBoxContainer" parent="PlayerInformation" unique_id=33801102]
+[node name="ActionPointTitle" type="Label" parent="PlayerInformation"]
+layout_mode = 0
+offset_left = 378.0
+offset_top = 62.0
+offset_right = 450.0
+offset_bottom = 94.0
+mouse_filter = 2
+theme_type_variation = &"InkCompact"
+theme_override_font_sizes/font_size = 20
+text = "行动力"
+vertical_alignment = 1
+
+[node name="ActionPointPips" type="Control" parent="PlayerInformation"]
+layout_mode = 0
+offset_left = 460.0
+offset_top = 62.0
+offset_right = 1060.0
+offset_bottom = 94.0
+mouse_filter = 2
+theme_override_constants/separation = 10
+
+[node name="Pip1" type="Control" parent="PlayerInformation/ActionPointPips"]
+layout_mode = 0
+offset_right = 22.0
+offset_bottom = 24.0
+mouse_filter = 2
+
+[node name="Diamond" type="Panel" parent="PlayerInformation/ActionPointPips/Pip1"]
 layout_mode = 1
 anchors_preset = -1
-anchor_left = 0.29
-anchor_top = 0.72
-anchor_right = 0.43
-anchor_bottom = 1.0
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -7.0
+offset_top = -7.0
+offset_right = 7.0
+offset_bottom = 7.0
+rotation_degrees = 45.0
 mouse_filter = 2
-theme_override_constants/separation = 24
-alignment = 1
+theme_override_styles/panel = SubResource("ActionPointDiamondFilled")
 
-[node name="Pip1" type="Panel" parent="PlayerInformation/StaminaPips" unique_id=324829644]
-custom_minimum_size = Vector2(16, 16)
-layout_mode = 2
-size_flags_vertical = 4
+[node name="Pip2" type="Control" parent="PlayerInformation/ActionPointPips"]
+layout_mode = 0
+offset_right = 22.0
+offset_bottom = 24.0
 mouse_filter = 2
-theme_override_styles/panel = SubResource("StaminaDiamond")
 
-[node name="Pip2" type="Panel" parent="PlayerInformation/StaminaPips" unique_id=1985002723]
-custom_minimum_size = Vector2(16, 16)
-layout_mode = 2
-size_flags_vertical = 4
-mouse_filter = 2
-theme_override_styles/panel = SubResource("StaminaDiamond")
-
-[node name="Pip3" type="Panel" parent="PlayerInformation/StaminaPips" unique_id=1641597506]
-custom_minimum_size = Vector2(16, 16)
-layout_mode = 2
-size_flags_vertical = 4
-mouse_filter = 2
-theme_override_styles/panel = SubResource("StaminaDiamond")
-
-[node name="Pip4" type="Panel" parent="PlayerInformation/StaminaPips" unique_id=918298270]
-custom_minimum_size = Vector2(16, 16)
-layout_mode = 2
-size_flags_vertical = 4
-mouse_filter = 2
-theme_override_styles/panel = SubResource("StaminaDiamond")
-
-[node name="Pip5" type="Panel" parent="PlayerInformation/StaminaPips" unique_id=1459373514]
-custom_minimum_size = Vector2(16, 16)
-layout_mode = 2
-size_flags_vertical = 4
-mouse_filter = 2
-theme_override_styles/panel = SubResource("StaminaDiamond")
-
-[node name="ManaPips" type="HBoxContainer" parent="PlayerInformation" unique_id=1813310805]
+[node name="Diamond" type="Panel" parent="PlayerInformation/ActionPointPips/Pip2"]
 layout_mode = 1
 anchors_preset = -1
-anchor_left = 0.64
-anchor_top = 0.72
-anchor_right = 0.78
-anchor_bottom = 1.0
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -7.0
+offset_top = -7.0
+offset_right = 7.0
+offset_bottom = 7.0
+rotation_degrees = 45.0
 mouse_filter = 2
-theme_override_constants/separation = 24
-alignment = 1
+theme_override_styles/panel = SubResource("ActionPointDiamondFilled")
 
-[node name="Pip1" type="Panel" parent="PlayerInformation/ManaPips" unique_id=712885886]
-custom_minimum_size = Vector2(16, 16)
-layout_mode = 2
-size_flags_vertical = 4
+[node name="Pip3" type="Control" parent="PlayerInformation/ActionPointPips"]
+layout_mode = 0
+offset_right = 22.0
+offset_bottom = 24.0
 mouse_filter = 2
-theme_override_styles/panel = SubResource("ManaDiamond")
 
-[node name="Pip2" type="Panel" parent="PlayerInformation/ManaPips" unique_id=307219416]
-custom_minimum_size = Vector2(16, 16)
-layout_mode = 2
-size_flags_vertical = 4
+[node name="Diamond" type="Panel" parent="PlayerInformation/ActionPointPips/Pip3"]
+layout_mode = 1
+anchors_preset = -1
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -7.0
+offset_top = -7.0
+offset_right = 7.0
+offset_bottom = 7.0
+rotation_degrees = 45.0
 mouse_filter = 2
-theme_override_styles/panel = SubResource("ManaDiamond")
+theme_override_styles/panel = SubResource("ActionPointDiamondFilled")
 
-[node name="Pip3" type="Panel" parent="PlayerInformation/ManaPips" unique_id=1195222424]
-custom_minimum_size = Vector2(16, 16)
-layout_mode = 2
-size_flags_vertical = 4
+[node name="Pip4" type="Control" parent="PlayerInformation/ActionPointPips"]
+layout_mode = 0
+offset_right = 22.0
+offset_bottom = 24.0
 mouse_filter = 2
-theme_override_styles/panel = SubResource("ManaDiamond")
 
-[node name="Pip4" type="Panel" parent="PlayerInformation/ManaPips" unique_id=883616662]
-custom_minimum_size = Vector2(16, 16)
-layout_mode = 2
-size_flags_vertical = 4
+[node name="Diamond" type="Panel" parent="PlayerInformation/ActionPointPips/Pip4"]
+layout_mode = 1
+anchors_preset = -1
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -7.0
+offset_top = -7.0
+offset_right = 7.0
+offset_bottom = 7.0
+rotation_degrees = 45.0
 mouse_filter = 2
-theme_override_styles/panel = SubResource("ManaDiamond")
+theme_override_styles/panel = SubResource("ActionPointDiamondFilled")
 
-[node name="Pip5" type="Panel" parent="PlayerInformation/ManaPips" unique_id=2022565581]
-custom_minimum_size = Vector2(16, 16)
-layout_mode = 2
-size_flags_vertical = 4
+[node name="Pip5" type="Control" parent="PlayerInformation/ActionPointPips"]
+layout_mode = 0
+offset_right = 22.0
+offset_bottom = 24.0
 mouse_filter = 2
-theme_override_styles/panel = SubResource("ManaDiamond")
+
+[node name="Diamond" type="Panel" parent="PlayerInformation/ActionPointPips/Pip5"]
+layout_mode = 1
+anchors_preset = -1
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -7.0
+offset_top = -7.0
+offset_right = 7.0
+offset_bottom = 7.0
+rotation_degrees = 45.0
+mouse_filter = 2
+theme_override_styles/panel = SubResource("ActionPointDiamondFilled")
+
+[node name="ActionPointValue" type="Label" parent="PlayerInformation"]
+layout_mode = 0
+offset_left = 626.0
+offset_top = 62.0
+offset_right = 722.0
+offset_bottom = 94.0
+mouse_filter = 2
+theme_type_variation = &"InkCompact"
+theme_override_font_sizes/font_size = 20
+text = "5 / 5"
+vertical_alignment = 1
+
+[node name="ActionPointPreview" type="Label" parent="PlayerInformation"]
+layout_mode = 0
+offset_left = 736.0
+offset_top = 62.0
+offset_right = 1096.0
+offset_bottom = 94.0
+mouse_filter = 2
+theme_type_variation = &"InkCompact"
+theme_override_font_sizes/font_size = 18
+text = ""
+vertical_alignment = 1
+
+[node name="RecoveryBar" type="ProgressBar" parent="PlayerInformation"]
+custom_minimum_size = Vector2(360, 6)
+layout_mode = 0
+offset_left = 355.0
+offset_top = 100.0
+offset_right = 715.0
+offset_bottom = 106.0
+mouse_filter = 2
+theme_override_styles/background = SubResource("RecoveryBarBg")
+theme_override_styles/fill = SubResource("RecoveryBarFill")
+max_value = 40.0
+step = 0.0
+show_percentage = false
 
 [node name="ActionButtons" type="VBoxContainer" parent="." unique_id=1456136078]
 layout_mode = 1

@@ -1,5 +1,5 @@
-## 管理 Battle 实体、属性装配与行动执行边界。
-## 初始化失败会显式返回，不伪装成可用战斗状态。
+## 管理 Battle 实体、属性装配与行动执行边界，并作为玩家行动力（AP）余额与恢复进度的唯一权威所有者。
+## 初始化或扣费失败会显式返回结果，不产生负 AP、半完成扣费或双资源残留。
 class_name EntityManager
 extends Node
 
@@ -16,7 +16,23 @@ signal health_damage_applied(target_id: String, source_id: String, amount: float
 @export var enemy_entity: CombatEntity
 @export var enemy_ai: EnemyAI
 
-var _player_resource_regen_progress: Dictionary = {}
+const CombatTuningType = preload("res://ExpeditionSystem/BattleSystem/Scripts/CombatTuning.gd")
+
+# 统一 AP 支付结果：区分业务拒绝与成功实付（无限 AP 时 paid_amount 恒为 0）。
+class PaymentResult extends RefCounted:
+	var success: bool = false
+	var requested_cost: int = 0
+	var paid_amount: int = 0
+	var reason: String = ""
+
+	func _init(p_success: bool = false, p_cost: int = 0, p_paid: int = 0, p_reason: String = "") -> void:
+		success = p_success
+		requested_cost = p_cost
+		paid_amount = p_paid
+		reason = p_reason
+
+var _action_recovery_progress: float = 0.0
+var _action_session_active: bool = false
 var _debug_flags: Dictionary[String, bool] = {}
 var has_active_enemy: bool = false
 var has_enemy_actions: bool = false
@@ -45,12 +61,24 @@ func validate_configuration() -> bool:
 
 #region 初始化装配
 
-# 在不修改实体、AI 或 Timeline 的前提下校验初始化输入。
-func can_initialize(player_data: EntityData, enemy_id: int) -> bool:
+# 在不修改实体、AI 或 Timeline 的前提下校验初始化输入（含可选 CombatTuning 与 AP 参数合法性）。
+func can_initialize(player_data: EntityData, enemy_id: int, tuning: CombatTuningType = null) -> bool:
 	if player_data == null:
 		push_error("EntityManager: 缺少必需的 player_data。")
 		return false
 	if not validate_configuration():
+		return false
+	for reserved_key in ["action_points", "max_action_points"]:
+		if player_data.custom_properties.has(reserved_key):
+			push_error("EntityManager: custom_properties 不能覆盖权威行动力属性 %s。" % reserved_key)
+			return false
+	if tuning != null:
+		var tune_check := tuning.validate()
+		if not bool(tune_check["ok"]):
+			push_error("EntityManager: CombatTuning 参数非法：%s" % String(tune_check["error"]))
+			return false
+	elif player_data.max_action_points <= 0 or player_data.action_recovery_interval <= 0 or player_data.action_recovery_amount < 0 or player_data.current_action_points < 0:
+		push_error("EntityManager: EntityData 行动力或恢复参数非法。")
 		return false
 
 	var enemy_res: EnemyData = AllEnemyData.get_enemy(enemy_id)
@@ -65,19 +93,35 @@ func can_initialize(player_data: EntityData, enemy_id: int) -> bool:
 	return true
 
 
-# 接收玩家与敌人输入，全部前置校验通过后装配实体并激活 AI。
-func initialize(player_data: EntityData, enemy_id: int) -> bool:
-	if not can_initialize(player_data, enemy_id):
+# 接收玩家与敌人输入及可选 CombatTuning，全部前置校验通过后装配实体并激活 AI。
+func initialize(player_data: EntityData, enemy_id: int, tuning: CombatTuningType = null) -> bool:
+	if not can_initialize(player_data, enemy_id, tuning):
 		return false
 
+	var max_ap := player_data.max_action_points
+	var cur_ap := clampi(player_data.current_action_points, 0, max_ap)
+	var interval := player_data.action_recovery_interval
+	var amount := player_data.action_recovery_amount
+	if tuning != null:
+		max_ap = tuning.max_action_points
+		cur_ap = mini(tuning.initial_action_points, max_ap)
+		interval = tuning.recovery_interval
+		amount = tuning.recovery_amount
+
 	var enemy_res: EnemyData = AllEnemyData.get_enemy(enemy_id)
-	_player_resource_regen_progress.clear()
+	_action_recovery_progress = 0.0
+	_action_session_active = false
 	player_entity.attribute_set.clear_attributes()
 	enemy_entity.attribute_set.clear_attributes()
 
-	# 1. 玩家数据装载
+	# 1. 玩家数据装载（AP 四属性统一按有效配置注册）
 	player_entity.initialize_from_data(player_data)
 	player_entity.entity_id = "player"
+	player_entity.attribute_set.register_attribute("max_action_points", float(max_ap))
+	player_entity.attribute_set.register_attribute("action_points", float(cur_ap))
+	player_entity.attribute_set.register_attribute("action_recovery_interval", float(interval))
+	player_entity.attribute_set.register_attribute("action_recovery_amount", float(amount))
+	_action_session_active = true
 	has_active_enemy = enemy_res != null
 	has_enemy_actions = false
 	if not has_active_enemy:
@@ -107,10 +151,11 @@ func initialize(player_data: EntityData, enemy_id: int) -> bool:
 	return enemy_ai.plan_initial_actions()
 
 
-# 中止尚未开放的战斗时清理敌方实体与 AI 排期状态；保留跨战斗 _debug_flags 与玩家实体。
+# 中止尚未开放的战斗时清理敌方实体、AI 排期与本场 AP 状态；保留跨战斗 _debug_flags 与玩家 HP 属性。
 func clear_active_encounter() -> void:
 	has_active_enemy = false
 	has_enemy_actions = false
+	clear_player_action_points_state()
 	if is_instance_valid(enemy_entity) and enemy_entity.attribute_set != null:
 		enemy_entity.attribute_set.clear_attributes()
 		enemy_entity.entity_id = ""
@@ -130,7 +175,7 @@ func plan_next_enemy_action(current_timeline_time: int, source_id: String) -> bo
 #endregion
 
 
-#region 资源查询与扣除（供 BattleManager 出牌校验调用）
+#region 行动力查询、支付与自然恢复（唯一 AP 权威）
 
 # 开关跨战斗保留，只复制当前远征下发的值。
 func set_debug_modifiers(flags: Dictionary[String, bool]) -> void:
@@ -138,63 +183,193 @@ func set_debug_modifiers(flags: Dictionary[String, bool]) -> void:
 		_debug_flags = flags.duplicate()
 
 
-# 只放行现有体力与法力支付，不影响其他属性。
-func _is_free_resource(resource_name: String) -> bool:
-	return resource_name in ["stamina", "mana"] and _debug_flags.get(resource_name, false)
+# 无限行动力开关仅在调试构建生效，不写入 CombatTuning 或存档。
+func is_infinite_action_points() -> bool:
+	return OS.is_debug_build() and bool(_debug_flags.get("action_points", false))
 
 
-# 查询玩家资源是否充足（stamina / mana）
-func can_player_afford(cost: int, resource_name: String = "stamina") -> bool:
-	if not player_entity or not player_entity.attribute_set:
+# 判断玩家是否可支付指定 AP 费用：0 合法、负费用拒绝，无限 AP 免支付但不改余额。
+func can_player_afford(cost: int) -> bool:
+	if cost < 0 or not is_instance_valid(player_entity) or player_entity.attribute_set == null:
 		return false
-	var res_attr = player_entity.attribute_set.get_attribute(resource_name)
-	if res_attr:
-		return _is_free_resource(resource_name) or res_attr.get_value() >= cost
-	return false
-
-# 扣除玩家资源
-func consume_player_resource(cost: int, resource_name: String = "stamina") -> void:
-	if not player_entity or not player_entity.attribute_set or _is_free_resource(resource_name):
-		return
-	var res_attr = player_entity.attribute_set.get_attribute(resource_name)
-	if res_attr:
-		res_attr.sub_base(float(cost))
+	var ap_attr := player_entity.attribute_set.get_attribute("action_points")
+	if ap_attr == null or not is_finite(ap_attr.get_value()):
+		return false
+	if is_infinite_action_points():
+		return true
+	return ap_attr.get_value() >= float(cost)
 
 
-# 按实际流逝的逻辑时间累计并结算玩家体力与法力回复。
+# 校验并一次性扣除实际 AP，返回结构化支付结果；余额不足或非法输入零修改，无限 AP 实付为 0。
+func consume_player_resource(cost: int) -> PaymentResult:
+	if cost < 0:
+		return PaymentResult.new(false, cost, 0, "AP 费用不能为负")
+	if not is_instance_valid(player_entity) or player_entity.attribute_set == null:
+		return PaymentResult.new(false, cost, 0, "玩家实体未初始化")
+	var ap_attr := player_entity.attribute_set.get_attribute("action_points")
+	if ap_attr == null:
+		return PaymentResult.new(false, cost, 0, "行动力属性未注册")
+	if is_infinite_action_points():
+		return PaymentResult.new(true, cost, 0, "")
+	var current := ap_attr.get_value()
+	if not is_finite(current) or current < float(cost):
+		return PaymentResult.new(false, cost, 0, "行动力不足")
+	ap_attr.sub_base(float(cost))
+	if ap_attr.computed_value < 0.0 and ap_attr.computed_value > -0.001:
+		ap_attr.computed_value = 0.0
+	return PaymentResult.new(true, cost, cost, "")
+
+
+# 读取当前玩家 AP（整数），未初始化返回 0。
+func get_player_action_points() -> int:
+	if not is_instance_valid(player_entity) or player_entity.attribute_set == null:
+		return 0
+	return maxi(0, int(roundf(player_entity.attribute_set.get_value("action_points"))))
+
+
+# 读取当前 AP 上限。
+func get_player_max_action_points() -> int:
+	if not is_instance_valid(player_entity) or player_entity.attribute_set == null:
+		return 0
+	return maxi(0, int(roundf(player_entity.attribute_set.get_value("max_action_points"))))
+
+
+# 读取当前自然恢复进度（浮点）。
+func get_action_recovery_progress() -> float:
+	return maxf(0.0, _action_recovery_progress)
+
+
+# 返回当前 AP 与恢复参数的只读快照副本。
+func get_action_point_snapshot() -> Dictionary:
+	var attrs := player_entity.attribute_set if (is_instance_valid(player_entity) and player_entity.attribute_set != null) else null
+	var interval := int(roundf(attrs.get_value("action_recovery_interval"))) if attrs != null and attrs.get_attribute("action_recovery_interval") != null else 0
+	var amount := int(roundf(attrs.get_value("action_recovery_amount"))) if attrs != null and attrs.get_attribute("action_recovery_amount") != null else 0
+	return {
+		"current": get_player_action_points(),
+		"max": get_player_max_action_points(),
+		"progress": maxf(0.0, _action_recovery_progress),
+		"interval": interval,
+		"amount": amount,
+		"infinite": is_infinite_action_points(),
+		"session_active": _action_session_active,
+	}
+
+
+# 纯计算辅助：按先扣费后随逻辑时间恢复的同一公式预测 AP 与进度，不修改任何实体状态。
+# 满额时不积蓄且清空进度；未满跨间隔恢复、溢出舍弃；达到上限后剩余时间不再积蓄。
+static func compute_action_recovery(
+	current_ap: int,
+	max_ap: int,
+	progress: float,
+	delta_time: float,
+	interval: float,
+	amount: int
+) -> Dictionary:
+	var cur := maxi(0, current_ap)
+	var mx := maxi(0, max_ap)
+	var safe_progress := maxf(0.0, progress) if is_finite(progress) else 0.0
+	if mx <= 0:
+		return {"action_points": 0, "progress": 0.0, "restored": 0}
+	if cur >= mx:
+		return {"action_points": mx, "progress": 0.0, "restored": 0}
+	if delta_time <= 0.0 or not is_finite(delta_time) or interval <= 0.0 or not is_finite(interval):
+		return {"action_points": cur, "progress": safe_progress, "restored": 0}
+	var total_progress := safe_progress + delta_time
+	if amount <= 0:
+		return {"action_points": cur, "progress": fposmod(total_progress, interval), "restored": 0}
+	var intervals_by_time := int(floor(total_progress / interval))
+	var missing := mx - cur
+	var intervals_to_full := int((missing + amount - 1) / amount)
+	if intervals_by_time >= intervals_to_full:
+		return {"action_points": mx, "progress": 0.0, "restored": mx - cur}
+	var restored := intervals_by_time * amount
+	var rem_progress := maxf(0.0, total_progress - float(intervals_by_time) * interval)
+	if rem_progress >= interval:
+		rem_progress = fposmod(total_progress, interval)
+	return {"action_points": mini(mx, cur + restored), "progress": rem_progress, "restored": restored}
+
+
+# 按实际推进的逻辑时间累计并结算 AP 自然恢复；只允许由时间轴实际推进驱动。
 func advance_player_resource_regeneration(delta_time: int) -> void:
-	if delta_time <= 0 or player_entity == null or player_entity.attribute_set == null:
+	if delta_time <= 0 or not _action_session_active or player_entity == null or player_entity.attribute_set == null:
 		return
-	_advance_resource_regeneration("stamina", "max_stamina", "stamina_regen", delta_time)
-	_advance_resource_regeneration("mana", "max_mana", "mana_regen", delta_time)
+	var attrs := player_entity.attribute_set
+	if attrs.get_attribute("action_points") == null or attrs.get_attribute("max_action_points") == null:
+		return
+	var interval := attrs.get_value("action_recovery_interval")
+	var amount := int(roundf(attrs.get_value("action_recovery_amount")))
+	if interval <= 0.0 or not is_finite(interval):
+		return
+	var cur_ap := get_player_action_points()
+	var max_ap := get_player_max_action_points()
+	var result := compute_action_recovery(cur_ap, max_ap, _action_recovery_progress, float(delta_time), interval, amount)
+	_action_recovery_progress = float(result["progress"])
+	var new_ap := int(result["action_points"])
+	if new_ap != cur_ap:
+		attrs.get_attribute("action_points").add_base(float(new_ap - cur_ap))
 
 
-# 保留不足一次回复的进度，并一次结算跨过的全部间隔。
-func _advance_resource_regeneration(
-	resource_name: String,
-	max_resource_name: String,
-	regen_interval_name: String,
-	delta_time: int
-) -> void:
-	var attributes := player_entity.attribute_set
-	if attributes.get_attribute(resource_name) == null:
+# 调参应用：最大 AP 截断、满额清进度、恢复间隔按比例折算进度且不触发额外恢复。
+func apply_action_point_tuning(old_tuning: CombatTuningType, new_tuning: CombatTuningType) -> void:
+	if old_tuning == null or new_tuning == null or not is_instance_valid(player_entity) or player_entity.attribute_set == null:
 		return
-	var regen_interval := attributes.get_value(regen_interval_name)
-	if regen_interval <= 0.0:
-		_player_resource_regen_progress.erase(resource_name)
+	var attrs := player_entity.attribute_set
+	if attrs.get_attribute("action_points") == null or attrs.get_attribute("max_action_points") == null:
 		return
+	if attrs.get_attribute("action_recovery_interval") == null or attrs.get_attribute("action_recovery_amount") == null:
+		return
+	var new_max := new_tuning.max_action_points
+	attrs.get_attribute("max_action_points").add_base(float(new_max) - attrs.get_value("max_action_points"))
+	attrs.get_attribute("action_recovery_interval").add_base(float(new_tuning.recovery_interval) - attrs.get_value("action_recovery_interval"))
+	attrs.get_attribute("action_recovery_amount").add_base(float(new_tuning.recovery_amount) - attrs.get_value("action_recovery_amount"))
+	var cur_ap := get_player_action_points()
+	var next_ap := mini(cur_ap, new_max)
+	if next_ap != cur_ap:
+		attrs.get_attribute("action_points").add_base(float(next_ap - cur_ap))
+	if next_ap >= new_max:
+		_action_recovery_progress = 0.0
+	elif new_tuning.recovery_interval != old_tuning.recovery_interval and old_tuning.recovery_interval > 0:
+		var scaled := _action_recovery_progress * float(new_tuning.recovery_interval) / float(old_tuning.recovery_interval)
+		_action_recovery_progress = clampf(scaled, 0.0, maxf(0.0, float(new_tuning.recovery_interval) - 0.0001))
 
-	var progress := float(_player_resource_regen_progress.get(resource_name, 0.0)) + float(delta_time)
-	var completed_intervals := floori(progress / regen_interval)
-	_player_resource_regen_progress[resource_name] = progress - float(completed_intervals) * regen_interval
-	if completed_intervals <= 0:
-		return
 
-	var current_value := attributes.get_value(resource_name)
-	var max_value := attributes.get_value(max_resource_name)
-	var restored_amount := minf(float(completed_intervals), maxf(max_value - current_value, 0.0))
-	if restored_amount > 0.0:
-		attributes.get_attribute(resource_name).add_base(restored_amount)
+# 调试命令设置当前 AP：截断到 0..max，达到满额清空进度；不触发自然恢复。
+func set_player_action_points(value: int) -> bool:
+	if not _action_session_active or not is_instance_valid(player_entity) or player_entity.attribute_set == null:
+		return false
+	var ap_attr := player_entity.attribute_set.get_attribute("action_points")
+	var max_attr := player_entity.attribute_set.get_attribute("max_action_points")
+	if ap_attr == null or max_attr == null:
+		return false
+	var max_ap := maxi(0, int(roundf(max_attr.get_value())))
+	var next_ap := clampi(value, 0, max_ap)
+	ap_attr.add_base(float(next_ap) - ap_attr.get_value())
+	if next_ap >= max_ap:
+		_action_recovery_progress = 0.0
+	return true
+
+
+# 仅供出牌提交失败回滚已扣 AP 使用：加回原实付金额并截断到上限，不产生进度或恢复。
+func restore_player_action_points(amount: int) -> void:
+	if amount <= 0 or not is_instance_valid(player_entity) or player_entity.attribute_set == null:
+		return
+	var ap_attr := player_entity.attribute_set.get_attribute("action_points")
+	var max_attr := player_entity.attribute_set.get_attribute("max_action_points")
+	if ap_attr == null or max_attr == null:
+		return
+	var room := maxf(0.0, max_attr.get_value() - ap_attr.get_value())
+	if room > 0.0:
+		ap_attr.add_base(minf(room, float(amount)))
+
+
+# 战斗结束、失败或中止时清理本场 AP 余额与恢复进度，不带入下一场战斗。
+func clear_player_action_points_state() -> void:
+	_action_recovery_progress = 0.0
+	_action_session_active = false
+	if is_instance_valid(player_entity) and player_entity.attribute_set != null:
+		var ap_attr := player_entity.attribute_set.get_attribute("action_points")
+		if ap_attr != null and ap_attr.get_value() != 0.0:
+			ap_attr.add_base(-ap_attr.get_value())
 
 
 # 只读预计算玩家实际可恢复 HP：满血、死亡或非有限输入返回 0，不修改属性。

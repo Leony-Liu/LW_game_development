@@ -177,6 +177,7 @@ turn_right={
 [internationalization]
 
 locale/test="en"
+locale/fallback="zh_CN"
 
 [layer_names]
 

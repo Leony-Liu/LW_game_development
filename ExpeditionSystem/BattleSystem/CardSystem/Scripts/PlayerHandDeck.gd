@@ -292,6 +292,11 @@ func _on_card_discarded_request(runtime_card: RuntimeCard) -> void:
 #endregion
 
 #region 向下调用
+# 公开只读查询：按 RuntimeCard 查找对应卡面节点。
+func find_card_ui(runtime_card: RuntimeCard) -> CardLogic:
+	return _find_card(runtime_card)
+
+
 # 上层确认出牌成功后找到对应 Card 并开始出牌动画。
 func confirm_play(runtime_card: RuntimeCard) -> bool:
 	var card_ui := _find_card(runtime_card)
@@ -300,7 +305,8 @@ func confirm_play(runtime_card: RuntimeCard) -> bool:
 	
 	if not card_ui.confirm_play():
 		return false
-	_playing_cards.append(runtime_card)
+	if not _playing_cards.has(runtime_card):
+		_playing_cards.append(runtime_card)
 	return true
 
 # 上层确认弃牌成功后找到对应 Card 并开始弃牌动画。

@@ -32,8 +32,8 @@ var _manager: Manager
 
 # 静态目录未就绪时不注册玩家档，防止产生不完整的新档。
 func _ready() -> void:
-	if not ContentCatalog.is_initialized() or not AllWeaponData.initialization_succeeded:
-		push_error("[PlayerLoadoutSystem] 内容目录或武器库未就绪。")
+	if not ContentCatalog.is_initialized() or not AllCardData.initialization_succeeded or not AllWeaponData.initialization_succeeded:
+		push_error("[PlayerLoadoutSystem] 内容目录、卡牌库或武器库未就绪。")
 		return
 	var config := GameManager.new_game_config as NewGameConfig
 	if config == null or config.initial_warehouse_limit_grams < 1:

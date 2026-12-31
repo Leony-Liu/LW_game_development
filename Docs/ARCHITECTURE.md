@@ -86,7 +86,7 @@ Expedition‌System（独立保存场景，Node）
 | --- | --- | --- |
 | `GameManager` | `Scripts/GameManager.gd` | 应用级 Start、进入远征、死亡返回与中断恢复 `[SOURCE]` |
 | `SaveManager` | `Scripts/SaveManager.gd` | 存档槽、模块注册与 JSON 读写 `[LIVE][SOURCE]` |
-| `AllCardData` | `Scripts/CardData/AllCardData.gd` | `CardData` 资源索引 `[LIVE][SOURCE]` |
+| `AllCardData` | `Scripts/CardData/AllCardData.gd` | 从 CSV 数据集在内存构建并发布的 `CardData` 静态索引 `[LIVE][SOURCE]` |
 | `AllWeaponData` | `Scripts/WeaponData/AllWeaponData.gd` | 静态武器定义索引；在 AllCardData 之后初始化 `[SOURCE]` |
 | `AllEnemyData` | `Scripts/EnemyData/AllEnemyData.gd` | `EnemyData` 资源索引 `[LIVE][SOURCE]` |
 | `PlayerSaveManager` | `Scripts/PlayerSaveManager.gd` | 位于静态数据库之后，协调武器恢复、保存与交接 `[SOURCE]` |
@@ -101,7 +101,7 @@ Expedition‌System（独立保存场景，Node）
 | `MainMenu` | `MainMenuSystem/MainMenu.tscn` | 主场景 | 应用入口节点 |
 | `GameManager` | `Scripts/GameManager.gd` | Autoload | 保存后提交应用级场景切换 |
 | `SaveManager` | `Scripts/SaveManager.gd` | Autoload | 存档文件与模块生命周期 |
-| `AllCardData` / `AllEnemyData` | `Scripts/CardData/` / `Scripts/EnemyData/` | Autoload | 静态资源索引 |
+| `AllCardData` / `AllEnemyData` | `Scripts/CardData/` / `Scripts/EnemyData/` | Autoload | `AllCardData` 为 CSV 内存静态模板索引；`AllEnemyData` 为 `.tres` 静态资源索引 |
 | `AllWeaponData` | `Scripts/WeaponData/AllWeaponData.gd` | Autoload | 静态武器定义加载与卡牌模板引用校验 |
 | `ExpeditionManager` | `ExpeditionSystem/Scripts/ExpeditionManager.gd` | 场景节点 | 遭遇与战斗启动交接 |
 | `PlayerSaveManager` | `Scripts/PlayerSaveManager.gd` | Autoload | 恢复/保存武器模型与卡牌交接；初始选择归应用配置 |
@@ -237,10 +237,46 @@ Task 3A：AllCardData.get_card_pool() 从当前 card_database 返回新的 Array
 
 | 系统与位置 | 输入 | 输出与数据 |
 | --- | --- | --- |
-| `AllCardData`：`Scripts/CardData/AllCardData.gd` | `_ready()` 扫描 `Scripts/CardData/Cards/` | `get_cards() -> Dictionary`；`card_database[id]` 保存 `CardData` `[SOURCE]` |
+| `AllCardData`：`Scripts/CardData/AllCardData.gd` | `_ready()` 同步调用 `CardContentLoader.load_dataset(root)` 读取 `Data/Cards/cards.csv`、`card_effects.csv` 与 `Data/Localization/cards.csv`（或调试外部完整数据根目录） | `get_cards() -> Dictionary`（`card_database[id]` 为内存 `CardData`）、`get_card_pool() -> Array[CardData]`、`initialization_succeeded: bool`、`get_last_errors()`、`get_data_root()` `[LIVE][SOURCE]` |
 | `AllEnemyData`：`Scripts/EnemyData/AllEnemyData.gd` | `_ready()` 扫描 `Scripts/EnemyData/EnemyDatas/` | `get_enemy(id) -> EnemyData`、`get_all_enemy_data()`；`all_enemy_data[enemy_id]` 保存 `EnemyData` `[SOURCE]` |
 
-目前目录有 7 个卡牌模板、2 个敌人模板；加载器只扫描目录这一层。AllCardData 读取 `.tres`，AllEnemyData 同时处理 `.tres` / `.res` / `.remap`。两者均以 ID 直接覆盖字典项，没有重复 ID 拒绝机制；新增内容须核对唯一 ID。卡牌导出包的资源重映射发现能力本次未验证。`[SOURCE][VERIFY]`
+R01 起 `AllCardData` 生产路径不再扫描 `Scripts/CardData/Cards/`：正式来源仅为 CSV，启动时一次性在内存创建共享 `CardData` / `CardEffect`（`resource_path` 为空，不写磁盘 `.tres`），重复卡牌模板 ID 或内容 key 在加载阶段即拒绝。`Scripts/CardData/Cards/` 下 7 张旧 `.tres` 原位保留，仅供迁移对照测试显式加载，不与 CSV 混合也不作失败回退。`AllEnemyData` 读取与导出 `.tres` 重映射行为未在本批改动（导出包中 `.tres.remap` 扫描为 0 的历史问题仍见第 7 节与 README 说明）。`[LIVE][SOURCE]`
+
+### 卡牌 CSV 数据库、本地化与三层实例边界（R01 已实施；R02 同步字段与分类）
+
+以下为经负责人 R01 明确授权核对并更新的卡牌数据/静态库架构，并按 R02 授权同步了 `category`/`tags`/`action_cost` 与 AP 费用读取；本文其余冻结段落边界不变。`[LIVE][SOURCE]`
+
+- **职责划分与组件归属（无新 System/Autoload/Manager）**：`AllCardData` 仍是唯一正式卡牌静态数据库 Autoload（静态基础设施注册表），负责生命周期、数据来源选择、事务发布与公开只读查询（`get_cards()`、`get_card_pool()`、`initialization_succeeded`）。内部协作组件均为 `RefCounted`，不是新 System：
+  - `Scripts/Content/CsvTableReader.gd`：通用 RFC-4180 状态机 CSV 语法解析、BOM/CRLF/LF 处理、表头空名/重名拒绝与记录起始物理行号；不含卡牌业务字段。原有 `ContentLoader`/`ContentCatalog` 未改。
+  - `Scripts/CardData/CardContentLoader.gd`：`load_dataset(root) -> LoadResult`（`succeeded`、`cards`、`localization`、`errors`、`warnings`、`source_root`、`source_files`）。协调三表读取、结构与数值范围（int32 安全整数防溢出、禁 NaN/Infinity/非法文本转零）、`category`（`ATTACK`/`DEFENSE`/`UTILITY` 及中文「攻击/防御/功能」归一化）、`tags`（`|` 分隔中英文标签归一化、去外围空白、允许合法空标签，拒绝未知/归一化重复/非空列表空片段）、`action_cost`（非负 int32 整数）、孤立效果与 `order` 重复、翻译键存在与简体中文非空、占位符来源校验，全部通过后才 `_build_card_resource` 显式字段构建候选 `CardData`（tags 每模板独立数组）。不碰全局数据库或 `TranslationServer`。旧 `card_type`/`stamina_cost`/`mana_cost` 表头明确拒绝（提示升级字段），新旧费用字段混用按冲突拒绝；后续阶段预留列名（`damage_multiplier, pool_type, weapon_category, weapon_id, art_id, enabled`）允许出现在表头但不解释其值。
+  - `Scripts/CardData/CardEffectFactory.gd`：集中维护白名单 `effect_type`（R01 仅 `next_attack_damage` / 中文 `下一次攻击增伤`）与 `operation`（`ADD`/`固定增伤` → `CardBuff.ModifierType.ADD`，`value > 0`；`MULTIPLY`/`倍率增伤` → `MULTIPLY`，`value > 1.0`），显式 `E_NextAttackDamage.new()` 后赋 `operation`/`amount`。数值含义与 `E_NextAttackDamage` 运行时校验完全一致（`1.5` 为 1.5 倍），拒绝任意脚本路径、Expression、任意方法调用与非白名单效果。`_build_card_resource` 按 `order` 排序生成 `Array[CardEffect]`。
+  - `Scripts/Content/ContentLocalization.gd`：读取并校验领域语言表（`key,zh_CN,en` + 合法语言代码扩展列；简中必填非空、重复键拒绝、非空多语言占位符语法及参数集合与 `zh_CN` 一致而空语言格允许回退）。先保存候选内存表，`register_translations()` 才创建自有 `Translation` 对象（`zh_CN`、`en` 及有值扩展语言列，只添加非空消息）注册进 `TranslationServer`；重复调用幂等，注册异常回滚本轮已加资源；`unregister_translations()` 只移除本实例拥有的 `Translation`，不清空或移除其他模块/负责人的翻译。
+  - `Scripts/CardData/CardTextFormatter.gd`：唯一翻译键推导（`card.<content_key>.name` 与 `card.<content_key>.description`）与具名参数格式化入口。先用 `TranslationServer.translate(key)`（原生 `tr()` 同一翻译域与回退规则），未命中或返回原键时用 `CardData.name`/`description` 中文兼容文本兜底，再对完整翻译句做单次扫描替换 `{name}` 参数（替换值不二次展开；支持语序调整与参数重复；整数型浮点去 `.0`、百分数消除浮点尾差）。支持参数 `damage`、`cost`、`time`（静态基础字段，动态取 `RuntimeCard` 有效值）与来自已验证效果的 `bonus_damage`（ADD 固定增伤点数）、`percent`（MULTIPLY `(amount-1)×100` 百分数）与 `multiplier`（倍率原值）；`duration` 等未来参数仅登记预留名称，无真实数据来源时加载拒绝，不凭空填值。不在此实现额外伤害计算或战斗结算。
+- **本地化注册、回退与语言切换**：`project.godot` 仅新增 `internationalization/locale/fallback="zh_CN"`，保留原有 `locale/test="en"`（不强制全局永久中文、不清空任何翻译）。Godot 原生回退链为：当前语言列匹配 `Translation` 非空消息（含 `en_US → en` 前缀匹配）→ 回退 locale `zh_CN` 的 `Translation`；因此英文留空键、`fr`/`ja` 等未支持语言都回退简体中文，填了英文或扩展语言列则优先返回对应文本。切换 `TranslationServer.set_locale()` 时引擎向节点广播 `NOTIFICATION_TRANSLATION_CHANGED`：`CardLogic`（静态 `_displayed_card_data` 或战斗 `runtime_card`）与 `WeaponDeckCard`（tooltip 与拖拽预览名称）据此重算文本，不创建新实例、不重复连接信号、不改模板 ID 或实例 UID。`Card_Logic._display_data` 直接写完整名称与格式化描述，已移除 `replace("，", "，\n").replace("并使", "并使\n")`，换行依赖既有 `Label.autowrap_mode`（`AUTOWRAP_WORD_SMART`）或翻译句内显式 `\n`。
+- **CardData 字段职责与三层对象边界**：
+  - `CardData`（共享只读静态模板，`Resource`）：保留 `id`、`name`、`description`、`damage`、`time_cost`、`priority` 与 `effects: Array[CardEffect]` 及 `content_key`、`name_key`、`description_key`；R02 主分类与标签/费用字段为 `category: CardType`（`enum CardType { ATTACK, DEFENSE, UTILITY }`）、`tags: Array[StringName]`、`action_cost: int`，方法含 `has_tag(tag: StringName)`、`normalize_category`、`normalize_tag`、`parse_tags_csv` 与显式旧语义映射 `legacy_category_from_old_type`（Attack→ATTACK，Skill/Power→UTILITY）/`legacy_cost_from_old_fields`；已删除 `resource_for_card_type()`。非导出 `card_type`/`stamina_cost`/`mana_cost` 变量仅供旧 `.tres` 反序列化对照测试读取，CSV 构建与正式运行时不读写，绝不按旧枚举整数直接强转新枚举。`name` 存语言表简中名、`description` 存简中模板代入静态参数后的中文文本，仅作历史快照/旧调用兼容，不作第二可编辑来源；业务身份只用数字 `id`（长期）与 `key`/`content_key`（静态内容标识），从不使用翻译后名称作身份判断。严禁写入实例 UID、临时 Buff、当前费用变化或玩家绑定。
+  - `CardInstance`（长期持有实例，`RefCounted`）：持有 `card_id`、共享 `card_data` 引用、独立 `unique_id` 与 `modifiers`；重复模板 ID 各自独立实例；`clone()`/`to_dictionary()`/`from_dictionary()` 只序列化原语与修改器值，不把 `CardData` 写进玩家 JSON。`get_card_name()` 仅返回本地化展示名（供工作台删除确认等展示使用）。
+  - `RuntimeCard`（单场战斗临时实例，`RefCounted`）：构造时从 `CardData` 或 `Dictionary` 复制 `card_data` 字典（跳过旧三字段、深拷贝 Array/Dictionary 含 `tags` 使与模板隔离）并持有独立 `active_buffs` 与 `source_instance_uid`。只读 `get_damage() -> int` 与 `create_action()` 伤害同源；`get_resource_cost()` 读取 `action_cost` 并应用合法 `"resource_cost"` 费用 Buff 且结果非负，`get_resource_type()` 恒返回 `"action_points"`，新增只读 `get_action_cost()`、`get_category()`、`has_tag(tag)`；`create_action()` 攻击归属按 `get_category() == CardData.CardType.ATTACK` 判断。`get_time_cost()` 逻辑不变。`get_action_name()` 经格式化入口取当前语言展示名（用于 `CombatAction.action_name` 与 Buff 来源名展示，不作业务键）。修改 `RuntimeCard` 不改写正式 `CardData` 模板。
+  - 数据流：`Data/Cards/*.csv + Data/Localization/cards.csv` → `CardContentLoader` 候选 → `CardData` → `AllCardData.card_database` → `WeaponInstance`（`testweapon` 3001 的 20 实战 + 10 备用引用不变）→ `CardInstance`（存档只存 `card_id`/`unique_id`/`modifiers`，schema 保持 `player_profile` v3、外层 `format_version` 1，不新增字段）→ `BattleManager._convert_deck_to_runtime` → `RuntimeCard` → `CombatAction`（`E_NextAttackDamage.append_to_action` 写入 `next_attack_buffs` 由 `BattleManager` 授予/消费）与 `CardLogic` 展示。
+- **发布事务与引用安全**：`AllCardData.card_database` 从脚本初始化起**永不重新绑定新 Dictionary 对象**，因此启动时 `PlayerLoadoutSystem` 传给 `PlayerLoadoutManager` / `PlayerProfileSaveModule` 的 `_cards` 引用永远指向同一字典。发布时先在局部变量中完成整个候选数据集构建与校验、再把新 `ContentLocalization` 的 `Translation` 全部注册并验证成功；最后在一个无 `await`、不发信号的单线程同步块内清空并填入完整新条目、换绑 `_localization` 引用，最后注销上一轮本组件拥有的旧 `Translation`。任何观察者都看不到半批数据；失败时 `_load_from_root`/`_record_failure` 完全不触碰 `card_database` 与 `_localization`（初始启动失败则库为空且 `initialization_succeeded=false`；已有有效库的隔离重载失败保留旧库、旧 `CardData` 对象与旧翻译，`initialization_succeeded=false`），`get_cards()` 直接返回当前字典不重载不刷日志。未来替换内容生成的是全新 `CardData` 对象而非改写旧对象字段，故旧 `CardInstance`/`WeaponInstance` 仍引用的旧模板与正在进行的战斗 `RuntimeCard`、待消费 Buff 不被改写或重置。R01 不实现正式手动热重载（属 R06）。
+- **启动顺序与失败传播**：Autoload 顺序保持 `GameManager → SaveManager → ContentCatalog → AllCardData → AllWeaponData → AllEnemyData → PlayerLoadoutSystem → godot_mcp_runtime`，全部同步完成无延迟异步。`AllWeaponData._load_all_weapons()` 先检查 `AllCardData.initialization_succeeded`（失败则 `initialization_succeeded=false` 并拒绝发布武器索引），其 `_validate_starting_deck` 对武器起始数组引用了不存在的 `CardData` 改为 `push_error` 并返回 `false`（不再仅警告放行缺失模板索引；`WeaponInstance.create_starting` 被直接调用时跳过缺失项的原行为不变）。`PlayerLoadoutSystem._ready()` 检查 `ContentCatalog.is_initialized() and AllCardData.initialization_succeeded and AllWeaponData.initialization_succeeded` 三者，任一失败则报错且不创建 Manager，`open_profile()` 返回 `false`，下游不会把加载失败误当合法的零卡牌新游戏。
+- **外部开发数据集与导出边界**：`AllCardData._resolve_data_root()` 默认返回 `res://Data`；扫描 `OS.get_cmdline_user_args()` 的 `--card-data-root=<dir>`（或分离两参数形式）时，仅 `OS.is_debug_build()` 生效，要求目录存在，加载时只从该目录读取完整三表（`Cards/cards.csv`、`Cards/card_effects.csv`、`Localization/cards.csv`），缺失或校验失败不拼接 `res://Data` 也不回退 `.tres`；非调试构建忽略该参数、`push_warning` 并固定使用 `res://Data`。`export_presets.cfg` 的 `include_filter` 为 `Content/Core/*.csv,Data/Cards/*.csv,Data/Localization/*.csv`。实测导出 PCK/Debug/Release 均包含原始三张 CSV 且未生成自动翻译导入，`AllCardData` 在 Debug 和 Release 导出运行时从 PCK 加载 7 张内存 `CardData`；`AllWeaponData` 使用 `ResourceLoader.list_directory()` 枚举逻辑资源名，PCK 内的 .tres.remap 可按原 .tres 路径加载。
+- **展示计算边界**：单张卡的 `{damage}`、`{cost}`、`{time}` 在静态卡面取 `CardData`、战斗手牌取 `RuntimeCard` 的 `get_damage()`/`get_resource_cost()`/`get_time_cost()`（含该 `RuntimeCard.active_buffs` 对自身属性的调整）。由其他牌授予、保存在 `BattleManager._pending_next_attack_buffs` 的全局「下一次攻击」待用增伤在实际攻击结算时才施加并消费，不预先计入单张 `RuntimeCard.get_damage()`（`create_action` 本身同样不在此处叠加该列表）；蓄力/崩势步牌面上的 `{bonus_damage}`/`{percent}` 来自其自身 `E_NextAttackDamage` 配置参数，与实际授予值一致。R01 未改动任何战斗数值、结算时机或资源规则；R02 已将 `{cost}` 改为静态取 `CardData.action_cost`、战斗取 `RuntimeCard.get_resource_cost()`（统一 AP，不再按类型分流体力/法力）。
+
+### 统一行动力 AP、分类/结算与战斗调参边界（R02 已实施，局部授权同步）
+
+以下为经负责人 R02 明确授权对直接涉及战斗资源/AP/结算/布局/调参段落的局部同步；`CombatTuning` 属于内部 `RefCounted` 配置数据对象，不升级为 System/Subsystem/Manager/Autoload，无新增全局事件总线。`[LIVE][SOURCE]`
+
+- **配置与状态所有权分离**：`CombatTuning`（`ExpeditionSystem/BattleSystem/Scripts/CombatTuning.gd`）集中保存 10 项基础可调参数默认值、范围、`validate()` 跨字段校验、`clone()`、`to_dictionary()`/静态 `from_dictionary()`（严格类型与键集合校验，失败返回 `tuning=null` 零部分套用）与 `get_definitions()`，以及 `PRESET_PATH = "user://combat_tuning.cfg"` 常量；不保存当前 AP、当前恢复进度、手牌、Buff、无限行动力开关或玩家持久数据。`BattleManager` 持有当前生效 `_combat_tuning` 副本（跨本场战斗保留，退出远征随场景释放恢复默认）并持有 `_action_settlement_active` 重入锁；`EntityManager` 与玩家战斗实体持有**唯一 AP 余额与恢复进度**（余额在 `AttributeSet` 的 `action_points`/`max_action_points`，进度在 `_action_recovery_progress`），不存在第二份可独立修改的 AP 余额。
+- **自然恢复权威与纯函数**：`EntityData` 改为 `current_action_points`、`max_action_points`、`action_recovery_interval`、`action_recovery_amount`、`action_recovery_progress` 并导出 `action_points`/`max_action_points`/`action_recovery_interval`/`action_recovery_amount` 属性。恢复只由 `Timeline.time_advanced(delta_time)` → `BattleManager._on_timeline_time_advanced` → `EntityManager.advance_player_resource_regeneration(delta_time: int)` 驱动，不按现实帧 delta、动画时长或暂停时间恢复。纯函数 `EntityManager.compute_action_recovery(current_ap, max_ap, progress, delta_time, interval, amount)` 返回 `{action_points, progress, restored}`，实际状态写入仅由 `EntityManager` 完成，悬停预览复用同一纯函数不重复维护公式。未满保留余量、达满清空进度、满额不积蓄、溢出舍弃、分段与一次推进一致。
+- **统一费用与行动仲裁**：`EntityManager.can_player_afford(cost: int)`（0 合法、负拒绝、无限 AP 对合法费用放行但不改余额）与 `consume_player_resource(cost: int) -> PaymentResult`（`success/requested_cost/paid_amount/reason`，无限 AP `paid_amount = 0`）是统一支付接口。`BattleManager` 协调：
+  - 出牌 `_on_card_play_requested(runtime_card)`：预检玩家许可/手牌归属/状态与支付能力 → 锁内扣费并锁输入、清预览 → `CardManager.confirm_play_card` → 失败用 `restore_player_action_points(pay.paid_amount)` 回滚并恢复卡牌 IDLE/解锁；成功则 `player_card_committed` 与 `timeline.receive_card`。拒绝不扣费、不动牌堆、不推时间、不耗 `_pending_next_attack_buffs`、不计出牌并触发 `combat_hud.show_ap_feedback` 不足提示与卡面反馈。
+  - 主动补牌 `request_draw_to_full()`：手牌满/两堆皆空/结算中/弃牌模式或 AP 不足均拒绝且零扣费；锁内执行抽牌，实际抽到 >0 才扣一次 `draw_cost`（含理论失败分支 `_rollback_drawn_cards` 防御回滚），0 耗时、不自动推时间；起手 `CardManager.draw_initial_hand()` 抽 `mini(initial_hand_size, hand_limit)` 免费；卡牌效果抽牌不走主动补牌收费。
+  - 主动弃牌链：原 `CardManager._ready()` 直连 `player_hand_deck.card_discard_requested` 到 `discard_card` 已改为 `PlayerHandDeck.card_discard_requested` → `CardManager._on_hand_deck_card_discard_requested` 转发向上信号 `CardManager.card_discard_requested(runtime_card)` → `BattleManager.request_discard_card(runtime_card) -> bool` 校验许可/归属/状态与 AP → `CardManager` 执行合法移动 → 成功扣一次 `discard_cost`。通用 `card_discarded` 仅作通知绝不扣费（正常出牌入弃牌堆、战斗结束 `discard_all_hand_pile` 清理均不收费）。失败退出弃牌模式并恢复卡牌 IDLE，避免无响应交互残留。
+  - 主动等待 `request_advance_time()`：读 `_combat_tuning.wait_cost`/`wait_time`（默认 0 / 10），当 `wait_cost > 0` 且 AP 不足时执行免费基础等待（实付 0），仍推进 `wait_time`、仍允许敌人行动与自然恢复、不绕其他输入锁；不计出牌、不入弃牌堆、不耗下一击增伤、不自动补牌。
+  - 手牌上限：`CardManager.initial_hand_size` 与 `hand_limit` 独立；修改器降低 `hand_limit` 不删除已有手牌（当前手牌可暂时超上限，达到/超过时禁主动补牌），提高上限不自动发牌。
+- **HUD 快照与预览**：`CombatHUD` 只读 `BattleManager._refresh_hud()` 下发的快照绘制 `PlayerInformation/ActionPointPips`（普通 `Control` 内手动排布旋转 45° 的 `Panel/Diamond` 槽位，实心/空心两种共享 `StyleBoxFlat` 仅创建一次）、`ActionPointValue`、`RecoveryBar`、`ActionPointPreview` 与 `HealthPanel/ResourceValues`。`BattleManager.get_action_point_preview()` 返回只读预览字典（`active,current_ap,max_ap,progress,interval,amount,cost,time_cost,paid,restored,remaining,remaining_progress,can_afford,infinite` 等），不触发真实效果、不改 AP/牌堆/Buff/时间轴。`CombatUILayout` 新参数为 `action_points_x/y/scale/gap` 与 `recovery_bar_x/y/width/height`（共 7 个布局组 51 项）；`CombatUITuning.load_preset` 经显式迁移将旧 `stamina_*` 映射至 `action_points_*`、忽略 `mana_*`、缺失 `recovery_bar_*` 用当前默认，新旧同存优先有效新字段、非法新字段整份拒绝，保存只写新键且不自动覆盖磁盘预设。
+- **修改器调参与生命周期**：数据流为 `RuntimeTuner`（`_build_action_point_controls`、`_build_hand_action_controls`；信号 `combat_tuning_requested(values)`、`combat_ap_command_requested(command, value)`）→ `ExpeditionManager`（`_on_combat_tuning_requested`、`_on_combat_ap_command_requested`，门禁 `_can_debug_combat_tuning`：debug 构建、修改器可见、非终局/结果/切场/医疗冲突，区分战斗 AP 与探索体力）→ `BattleManager.apply_combat_tuning(candidate)` / `set_current_action_points(value)` / `refill_action_points()` / `clear_action_points()`（内部由 `EntityManager` 写余额，`apply_action_point_tuning` 负责 max 截断与 interval 按比例折算进度且不触发恢复）→ `get_combat_tuning_snapshot()` 独立字典快照经 `ExpeditionManager` 回传 `RuntimeTuner.refresh_combat_tuning(snapshot)`（`_updating_combat_tuning` 守卫防反向重复提交）。`BattleManager` 生命周期 `_setup_combat_localization()` 注册 `Data/Localization/combat.csv`，`_exit_tree` 只注销自身 `ContentLocalization`（`Translation.resource_name` 按来源文件名推导 `cards_localization_`/`combat_localization_` 前缀互不覆盖），不破坏 R01 卡牌三表外部覆盖契约。`ExpeditionManager` 旧 6 个 `player_*stamina*`/`player_*mana*` 导出属性及 `ExpeditionSystem.tscn` 对应覆盖已移除；`EntityManager._debug_flags` 合并键为 `"action_points"` 且 `is_infinite_action_points()` 仅在 debug 构建为真。探索体力系统未改，与 AP 完全分离；`player_profile` schema v3、`format_version` 1、字段集合与实例 UID 均不变。`BattleSaveModule` 旧双资源序列化键已替换为 AP 字段，但仍保持未挂载未实例化的历史边界（见下文存档兼容性节）。
 
 ## 5. ExpeditionSystem
 
@@ -401,7 +437,7 @@ ExpeditionManager 拥有 _expedition_player_data，不保留来源武器或来�
 
 ### 玩家战斗属性边界
 
-ExpeditionManager._create_player_data() 沿用原已配置的身份、HP、体力、法力及回复值，不新增玩法数值。EntityData 仍是每场战斗输入，本任务未实现跨战斗 HP 继承；持久双牌组归 WeaponInstance，不能从这些属性或旧测试 ID 列表推导牌组。`[SOURCE]`
+ExpeditionManager._create_player_data() 沿用已配置的身份、HP 与护盾等基础配置，不再设置体力/法力双资源属性（R02 起玩家 AP 由当前 `CombatTuning` 经 EntityManager 初始化，并拒绝 `custom_properties` 覆盖 `action_points`/`max_action_points`）。EntityData 仍是每场战斗输入，本任务未实现跨战斗 HP 继承；持久双牌组归 WeaponInstance，不能从这些属性或旧测试 ID 列表推导牌组。`[SOURCE]`
 
 ### `WorldSystem`
 
@@ -502,9 +538,9 @@ BattleSystem [BattleManager]
 | 项目 | 当前实现 |
 | --- | --- |
 | 位置与组成 | `ExpeditionSystem/BattleSystem/BattleSystem.tscn` 根节点；导出引用绑定 `Timeline`、`EntityManager`、`UI/CardSystem`、`UI`、`UI/CombatHUD` `[LIVE]` |
-| 输入 | `start_battle(external_deck, external_player_data, enemy_id) -> bool`、`set_presentation_ready(is_ready) -> bool`、`request_draw_to_full()`、`request_advance_time()`；接收 Card、Timeline、Entity 信号 |
-| 输出 | `battle_started`、`battle_ended(is_player_victory)`、`input_lock_changed(is_locked)`、`visual_effect_requested(visual_type, data)`、`enemy_attack_started(source_id, execution_id, effect_id)`、`health_damage_applied(target_id, source_id, amount, execution_id, effect_id)`、`action_presentation_cancelled(execution_id)`；调用 Timeline、EntityManager、CardManager |
-| 数据 | `is_battle_active`、`battle_result`、启动与输入锁状态、表现就绪状态、当前行动的表现凭据；`UI.visible` 随激活与表现状态更新 `[SOURCE]` |
+| 输入 | `start_battle(external_deck, external_player_data, enemy_id) -> bool`、`set_presentation_ready(is_ready) -> bool`、`request_draw_to_full()`、`request_advance_time()`、`request_discard_card(runtime_card) -> bool`（R02）、`get_action_point_preview()`、`apply_combat_tuning(candidate)`、`get_combat_tuning_snapshot()`、调试 AP 命令 `set_current_action_points`/`refill_action_points`/`clear_action_points`；接收 Card、Timeline、Entity 信号 |
+| 输出 | `battle_started`、`battle_ended(is_player_victory)`、`input_lock_changed(is_locked)`、`combat_tuning_changed`（R02）、`visual_effect_requested(visual_type, data)`、`enemy_attack_started(source_id, execution_id, effect_id)`、`health_damage_applied(target_id, source_id, amount, execution_id, effect_id)`、`action_presentation_cancelled(execution_id)`；调用 Timeline、EntityManager、CardManager |
+| 数据 | `is_battle_active`、`battle_result`、启动与输入锁状态、表现就绪状态、当前行动的表现凭据、`_combat_tuning` 配置副本与 `_action_settlement_active` 重入锁（R02）；`UI.visible` 随激活与表现状态更新 `[SOURCE]` |
 
 `start_battle()` 将 `CardInstance[]` 转为 `RuntimeCard[]`，预检后复位 `Timeline`，依次初始化 `EntityManager` 和 `CardManager`。首次敌方行动必须成功进入时间轴才激活战斗。`EntityManager.entity_died` 触发战斗关闭、`Timeline.cancel_advancement()` 与 `battle_ended`。`[SOURCE]`
 
@@ -532,9 +568,9 @@ BattleSystem [BattleManager]
 | 项目 | 当前实现 |
 | --- | --- |
 | 位置与组成 | 概念分组；`BattleSystem/EntityManager` 下有 `PlayerEntity` 与 `EnemyEntity`，各含 `AttributeSet`；`EntityManager` 引用同级 `EnemyAI` `[LIVE]` |
-| 输入 | `initialize(player_data, enemy_id)`、`plan_next_enemy_action(current_timeline_time, source_id)`、`execute_action(action)`、`can_player_afford(cost, resource_name)`、`consume_player_resource(cost, resource_name)`、`advance_player_resource_regeneration(delta_time)` |
-| 输出 | `enemy_action_generated(action)`、`visual_effect_generated(visual_type, data)`、`entity_died(entity)`、`health_damage_applied(target_id, source_id, amount)`；`get_enemy_entities()` |
-| 数据 | `CombatEntity.attribute_set` 中的 `Attribute` 保存战斗数值；`EntityManager._player_resource_regen_progress` 保存分段回复进度 `[SOURCE]` |
+| 输入 | `initialize(player_data, enemy_id, tuning = null)`、`can_initialize(player_data, enemy_id, tuning = null)`、`plan_next_enemy_action(current_timeline_time, source_id)`、`execute_action(action)`、`can_player_afford(cost: int)`、`consume_player_resource(cost: int)`、`advance_player_resource_regeneration(delta_time: int)`、`apply_action_point_tuning(old, new)`、`set_player_action_points`/`restore_player_action_points`/`clear_player_action_points_state`（R02） |
+| 输出 | `enemy_action_generated(action)`、`visual_effect_generated(visual_type, data)`、`entity_died(entity)`、`health_damage_applied(target_id, source_id, amount)`；`get_enemy_entities()`、`get_action_point_snapshot()`、`get_player_action_points()`、`get_player_max_action_points()`、`get_action_recovery_progress()` |
+| 数据 | `CombatEntity.attribute_set` 中的 `Attribute`（含 `action_points`/`max_action_points`）保存战斗数值；`EntityManager._action_recovery_progress` 保存唯一 AP 自然恢复进度（R02 替代原体力/法力双进度） `[SOURCE]` |
 
 `EntityManager.initialize()` 从 `EntityData` 注册玩家属性，从 `AllEnemyData.get_enemy(enemy_id)` 注册敌人属性并注入 AI 行动池。`CombatEntity.apply_attribute_impact()` 处理属性冲击，负向 `hp` 先扣 `shield`。`[SOURCE]`
 
@@ -549,9 +585,9 @@ BattleSystem [BattleManager]
 | 项目 | 当前实现 |
 | --- | --- |
 | 位置与组成 | `BattleSystem/UI/CardSystem` 挂 `CardManager.gd`；子场景内联 `HandLayout/PlayerHandDeck`，卡牌节点由 `Card.tscn` 实例化 `[LIVE]` |
-| 输入 | `initialize(player_deck: Array[RuntimeCard])`、`draw_cards(amount)`、`confirm_play_card(runtime_card)`、`discard_card(runtime_card)`、`advance_hand_buffs_time(delta_time)`、`set_input_locked(is_locked)`；`PlayerHandDeck.card_play_requested` |
-| 输出 | `deck_initialized`、`card_drawn`、`card_play_requested`、`card_played`、`card_play_presentation_completed`、`card_discarded`、`discard_shuffled_into_draw`、`hand_pile_cleared`；更新手牌节点 |
-| 数据 | `draw_pile`、`hand_pile`、`discard_pile`；每张 `RuntimeCard.active_buffs` 保存战斗内卡牌 Buff `[SOURCE]` |
+| 输入 | `initialize(player_deck: Array[RuntimeCard])`、`draw_initial_hand()`、`draw_cards(amount)`、`preview_player_draw_count()`、`can_discard_card(runtime_card)`、`confirm_play_card(runtime_card)`、`discard_card(runtime_card)`（只移动牌不扣费）、`advance_hand_buffs_time(delta_time)`、`set_input_locked(is_locked)`；`PlayerHandDeck.card_play_requested`、`PlayerHandDeck.card_discard_requested` |
+| 输出 | `deck_initialized`、`card_drawn`、`card_play_requested`、`card_played`、`card_play_presentation_completed`、`card_discarded`、`card_discard_requested(runtime_card)`（R02 主动弃牌请求转发，交由 BattleManager 裁决扣费）、`discard_shuffled_into_draw`、`hand_pile_cleared`；更新手牌节点 |
+| 数据 | `draw_pile`、`hand_pile`、`discard_pile`；`initial_hand_size`（起手，默认 5）与 `hand_limit`（上限，默认 5）独立（R02）；每张 `RuntimeCard.active_buffs` 保存战斗内卡牌 Buff `[SOURCE]` |
 
 ### `EnemyAI`
 
@@ -575,11 +611,11 @@ BattleSystem [BattleManager]
 | 项目 | 当前实现 |
 | --- | --- |
 | 位置与组成 | `BattleSystem/UI` 为 `CanvasLayer`；`CardSystem` 是原有场景实例，`PlayerInformation` 位于 `CombatHUD.tscn` 内，取代父场景中原本空置的同名节点。HUD 场景持有敌人血条、玩家生命与资源标记、未来行动图标模板及只读提示框、抽牌、弃牌、推进按钮；BattleSystem 根节点绑定 `combat_hud` `[LIVE]` |
-| 输入 | `BattleManager` 控制 `UI.visible` 并调用 `CombatHUD.display_state(snapshot)`；HUD 三按钮向 `BattleManager` 发出操作意图；`PlayerHandDeck` 与 `CardLogic` 接收卡牌数据、弃牌模式和输入锁 |
-| 输出 | `CardLogic.card_played_request` → `PlayerHandDeck.card_play_requested` → `CardManager.card_play_requested`；卡牌悬停由 `Card_Interaction` 检测，经 `CardLogic.hover_changed`、`PlayerHandDeck.card_hover_changed`、`CardManager.card_hover_changed` 通知 `BattleManager`；弃牌请求经 `PlayerHandDeck` 到 `CardManager.discard_card()`，成功后 `card_discarded` 通知 `BattleManager` 退出模式；HUD 刷新玩家与敌人状态及未来行动图标 |
+| 输入 | `BattleManager` 控制 `UI.visible` 并调用 `CombatHUD.display_state(snapshot)`；HUD 三按钮向 `BattleManager` 发出操作意图（补牌/弃牌/等待分别走 `request_draw_to_full`、弃牌模式切换、`request_advance_time`）；`PlayerHandDeck` 与 `CardLogic` 接收卡牌数据、弃牌模式和输入锁 |
+| 输出 | `CardLogic.card_played_request` → `PlayerHandDeck.card_play_requested` → `CardManager.card_play_requested`；卡牌悬停由 `Card_Interaction` 检测，经 `CardLogic.hover_changed`、`PlayerHandDeck.card_hover_changed`、`CardManager.card_hover_changed` 通知 `BattleManager`；主动弃牌意图经 `PlayerHandDeck.card_discard_requested` → `CardManager.card_discard_requested` 上送 `BattleManager.request_discard_card` 裁决后执行并退出模式；HUD 刷新玩家与敌人状态、AP 菱形/恢复条/预览及未来行动图标 |
 | 数据 | `CombatHUD` 只保留控件引用、按钮显示状态、当前悬停图标的显示身份及预览中的行动实例 ID；行动图标保存对应快照的实例标识与显示字段作为节点元数据。`CombatHUD.hide_intent_tooltip()` 和 `clear_intent_preview()` 分别清除提示框和预览。弃牌模式由 `PlayerHandDeck` 持有并向各卡牌视图下发；`BattleManager` 协调按钮、输入锁、模式结束及只读悬停预览。`CardManager` 仍持有牌堆，且只在手牌区下方的空白点击时发出取消通知。刷新排队标志属于 `BattleManager` `[SOURCE]` |
 
-快照包含 `player`、`enemies`、`piles`、`current_time`、`future_actions`、`preview_action_ids`、`scheduled_actions`、`input_allowed`、`is_advancing`、`has_pending_action`、`battle_ended`，只含字典、数组和显示值。实体快照含 ID、名称及 HP/体力/法力与上限；无显式上限时沿用属性初始化值。`future_actions` 继续使用 100 时间单位窗口，行动条目包含 `action_instance_id`（本次运行中的 `CombatAction` 实例标识）、`source_id`、`action_name`、`action_type`、`trigger_time`、`relative_time` 和 `priority`；攻击的明确负向 HP 冲击另提供 `base_damage`，增益的明确正向护盾冲击另提供 `shield_gain`，均为可选显示值。`BattleManager` 用悬停 `RuntimeCard.get_time_cost()` 与 `get_priority()` 和当前 `future_actions` 计算本次时间推进可到达的实例 ID；Timeline 的目标时间含边界，同刻优先级只改变结算先后。`CombatHUD` 仅按这些 ID 缩放已有可见图标，弃牌模式、输入锁及战斗关闭会清除预览。HUD 用首个敌人快照绘制上方细血条及对应行动图标，悬停时依实例标识显示名称、类型、时间及已有数值，并随鼠标移动且保持在视口内；玩家当前/最大 HP 同时驱动左下横条与数值，底部四格菱形仍表达资源比例。CardSystem 内联的 HandLayout 定义下方中间可用区域，其 PlayerHandDeck 根据真实卡数在宽高范围内缩放居中；ActionButtons 在 HUD 内保持右侧纵向按钮。空纹理槽只负责装饰。未收到快照的独立 HUD 保留场景占位值，Expedition 场景保留 HUD 显示覆盖。`[SOURCE]`
+快照包含 `player`、`enemies`、`piles`、`current_time`、`future_actions`、`preview_action_ids`、`scheduled_actions`、`input_allowed`、`is_advancing`、`has_pending_action`、`battle_ended` 及 R02 的 `action_points`（`current/max/progress/interval/amount`）与 `ap_preview` 等只读显示字典，只含字典、数组和显示值。实体快照含 ID、名称及 HP/上限（R02 起不再导出体力/法力进 `_get_entity_display_data` 的体力法力显示路径，AP 统一在 `action_points` 快照给出）。`future_actions` 继续使用 100 时间单位窗口，行动条目包含 `action_instance_id`（本次运行中的 `CombatAction` 实例标识）、`source_id`、`action_name`、`action_type`、`trigger_time`、`relative_time` 和 `priority`；攻击的明确负向 HP 冲击另提供 `base_damage`，增益的明确正向护盾冲击另提供 `shield_gain`，均为可选显示值。`BattleManager` 用悬停 `RuntimeCard.get_time_cost()` 与 `get_priority()` 和当前 `future_actions` 计算本次时间推进可到达的实例 ID；Timeline 的目标时间含边界，同刻优先级只改变结算先后。`CombatHUD` 仅按这些 ID 缩放已有可见图标，弃牌模式、输入锁及战斗关闭会清除预览。HUD 用首个敌人快照绘制上方细血条及对应行动图标，悬停时依实例标识显示名称、类型、时间及已有数值，并随鼠标移动且保持在视口内；玩家当前/最大 HP 同时驱动左下横条与数值，底部 AP 菱形区（`ActionPointPips`）以实心/空心菱形与 `current / max` 数值表达当前行动力（R02 替代原底部体力/法力两组菱形）。CardSystem 内联的 HandLayout 定义下方中间可用区域，其 PlayerHandDeck 根据真实卡数在宽高范围内缩放居中；ActionButtons 在 HUD 内保持右侧纵向按钮。空纹理槽只负责装饰。未收到快照的独立 HUD 保留场景占位值，Expedition 场景保留 HUD 显示覆盖。`[SOURCE]`
 
 ## 7. 数据结构与生命周期
 
@@ -610,15 +646,15 @@ BattleSystem [BattleManager]
 
 WeaponData extends Resource，字段为 id、name、description 与 starting_combat_deck_card_ids / starting_reserve_deck_card_ids。静态引用允许重复模板 ID；WeaponInstance.create_starting() 逐项创建独立 UID。共享模板不保存玩家可变状态，武器实例持有两个有序容器。`[SOURCE]`
 
-`Scripts/WeaponData/AllWeaponData.gd` 作为唯一武器定义索引，沿用现有全局静态数据库模式；注册于 AllCardData 之后，只扫描 Weapons/ 同层 `.tres`。武器资源无效、ID 非正数/重复或起始战斗牌组超过 20 张时明确失败，不发布部分索引。缺失的可选卡牌引用仅诊断，武器仍入库，创建新实例时跳过缺失条目；重复卡牌模板 ID 合法。`[SOURCE]`
+`Scripts/WeaponData/AllWeaponData.gd` 作为唯一武器定义索引，沿用现有全局静态数据库模式；注册于 AllCardData 之后，只扫描 Weapons/ 同层 `.tres`（R01 起先要求 `AllCardData.initialization_succeeded`）。武器资源无效、ID 非正数/重复、起始战斗牌组超过 20 张或起始数组引用不存在的 `CardData` 时明确失败，不发布部分索引；`WeaponInstance.create_starting` 被外部直接调用且传入字典缺卡时仍跳过缺失项并警告；重复卡牌模板 ID 合法。`[SOURCE]`
 
 get_weapons() 返回索引浅副本，get_weapon(id) 对不存在 ID 返回 null，空库有效且不反复重载。现有用户资源 testweapon.tres（3001）保留原身份与描述，配置 20 张战斗引用和 10 张备用引用。GameManager 从独立 NewGame.tres 读取初始选择；武器切换和装备 UI 未实现。`[SOURCE]`
 
 ### 内容创建与消费的实际边界
 
-- 卡牌模板在 `Scripts/CardData/Cards/` 创建；新武器的双牌组来自 WeaponData 两组起始引用，Battle 只转换已有 combat_deck。RuntimeCard.create_action() 仍只生成伤害与可选 shield 冲击，旧 effects 未接入，modifier/Buff 语义不变。`[SOURCE]`
-- 现有“蓄力”“崩势步”“致命斩击”“迅跃斩”的描述包含下一次增伤或增伤比例，但这些描述不是效果实现证据；现有模板也没有接通相应 Buff。不能把增加文本或填充旧 effects 当作新机制已完成。`[SOURCE]`
-- `get_resource_cost()` 对 Attack 取 stamina_cost、其他类型取 mana_cost，但 Battle 的出牌预检和扣费都写死使用 `stamina`。这是确认的显示/执行资源语义不一致；最终类型默认资源规则仍属 GAME_DESIGN 的待设计项。`[SOURCE]`
+- 卡牌模板正式编辑来源为 `Data/Cards/` 与 `Data/Localization/cards.csv`（启动内存构建 `CardData`）；`Scripts/CardData/Cards/` 旧 `.tres` 原位保留但生产不加载。新武器的双牌组来自 WeaponData 两组起始引用，Battle 只转换已有 combat_deck。`RuntimeCard.create_action()` 生成伤害与可选 shield 冲击，并按 `effects` 数组调用每个 `CardEffect.append_to_action()`（非 `CardEffect` 项诊断跳过）。`[SOURCE]`
+- 当前正式七张中“蓄力”“崩势步”“致命斩击”带有 `E_NextAttackDamage` 效果并已在战斗接入下一次攻击增伤（`BattleManager` 在 `action_triggered` 的 `_dispatch_action` 中先 `_apply_next_attack_buffs` 再结算行动，随后登记本行动 `next_attack_buffs` 到 `_pending_next_attack_buffs`）。“迅跃斩”文案虽写有“伤害提升10%”但实际 `effects` 为空、无该效果，属保留待 R05 重做的历史文案差异。`[LIVE][SOURCE]`
+- `get_resource_cost()` 读取 `action_cost` 并应用合法费用 Buff（结果非负），`get_resource_type()` 统一返回 `"action_points"`；`BattleManager._on_card_play_requested()` 预检与扣费均经 `runtime_card.get_resource_cost()` 与 `EntityManager` 的统一 AP 接口，牌面 `{cost}`、白色费用数字与实际扣除的 AP 一致，主分类（`get_category()`）不参与费用类型判断。`[SOURCE]`
 - 计数 Buff 在 `CardManager.confirm_play_card()` 内消耗，早于 `Timeline.receive_card()` 创建行动；持续时间只由 `advance_hand_buffs_time()` 推进当前手牌。此处记录当前顺序，不将其确认为最终 Buff 规则。`[SOURCE]`
 - 持久 CardInstance 随 Base 武器保存恢复；远征 CardInstance 为独立表示并跨本次遭遇复用，不直接保存或回写 Base。EntityData 仍按每场配置创建，未接入跨战斗 HP 继承或战斗属性写回。`[SOURCE]`
 
@@ -657,7 +693,7 @@ Battle 启动参数 external_deck 来自 ExpeditionManager 每次从 ExpeditionP
 | `GameManager → PlayerSaveManager / ExpeditionManager` | get_current_weapon()、initialize_player_data(source) | 临时传递持久来源，ExpeditionPlayerData 显式复制完整武器；不保留 Base 引用 `[SOURCE]` |
 | `ExpeditionManager → GameManager` | death_confirmed 信号 | 仅通知死亡确认；应用拥有者决定保存与返回 Base `[SOURCE]` |
 | `ExpeditionManager → BattleManager` | `start_battle(external_deck: Array[CardInstance], external_player_data: EntityData, enemy_id: int) -> bool` | 战斗启动输入和成败结果 `[SOURCE]` |
-| `BattleManager → EntityManager / CardManager` | `EntityManager.can_initialize(player_data: EntityData, enemy_id: int)` / `initialize(player_data: EntityData, enemy_id: int)`；`CardManager.can_initialize(player_deck: Array[RuntimeCard])` / `initialize(player_deck: Array[RuntimeCard])` | 玩家实体输入与运行时牌组 `[SOURCE]` |
+| `BattleManager → EntityManager / CardManager` | `EntityManager.can_initialize(player_data: EntityData, enemy_id: int, tuning = null)` / `initialize(player_data: EntityData, enemy_id: int, tuning = null)`；`CardManager.can_initialize(player_deck: Array[RuntimeCard])` / `initialize(player_deck: Array[RuntimeCard])`（起手按 `initial_hand_size`/`hand_limit` 免费抽取） | 玩家实体输入（含 `CombatTuning` 配置）与运行时牌组 `[SOURCE]` |
 | `EnemyAI → EntityManager → BattleManager → Timeline` | `action_planned(action)` → `enemy_action_generated(action)` → `add_action(action)` | `CombatAction` `[SOURCE]` |
 | `Timeline → BattleManager → EntityManager → EnemyAI` | 敌方 `action_triggered(action)` 结算及表现完成后，`plan_next_enemy_action(current_time, source_id)` → `plan_next_action(current_time)`；成功排期后确认原行动 | 每名敌人至多一个后续排期行动 `[SOURCE]` |
 | `CardLogic → PlayerHandDeck → CardManager → BattleManager` | `card_played_request(runtime_card)` → `card_play_requested(runtime_card)` | 当前手牌的 `RuntimeCard` `[SOURCE]` |
@@ -760,11 +796,11 @@ Battle 启动参数 external_deck 来自 ExpeditionManager 每次从 ExpeditionP
 | 优先级 / 分类 | 证据与影响 | 后续边界 |
 | --- | --- | --- |
 | 高 / 确认：共享可变 CardBuff 归属 | `apply_buff_to_all_hand_cards()` 将同一实例加入多张牌，之后各 RuntimeCard 分别修改其 time_left/count_left；当前模板未产生该载荷，属于扩展入口的确认风险，非本轮默认牌组故障复现 | 需先明确每牌独立效果还是整手共享效果；前者逐牌创建状态，后者由一个拥有者推进共享计数。GAME_DESIGN 的 Buff 时机仍待设计，本次不猜测 |
-| 高 / 确认：卡牌内容消费与资源语义缺口 | 第 7 节：effects 未接入、增伤描述无对应载荷、mana_cost 计算后仍扣 stamina；当前模板无法表达所有已写描述 | 批量生产新机制/非 Attack 卡前先明确资源规则并安排单独实现任务；不是要求本轮重构 |
+| 历史项（R02 已消解双资源部分）/ 卡牌内容消费边界 | 早期 `mana_cost` 计算后仍扣 `stamina` 的双资源费用错位已由 R02 统一 AP 消除（`action_cost`/`RuntimeCard.get_resource_cost`/`EntityManager` 统一 AP 支付，`E_cost` 也同步改 AP）；但 CSV 效果白名单仍只启用 `next_attack_damage`，尚未表达全部未来卡牌描述 | 新机制与可组合效果留待已规划的 R04 等后续获批批次实施，本批不扩大范围 |
 | 高 / 确认：跨战斗实体状态缺失 | 远征独立牌组跨遭遇复用；HP 等 EntityData 仍按场景配置每场创建，无结算写回 | 后续另行定义属性继承；武器副本不补充实体状态或结算规则 |
 | 中 / 确认：遗留存档反向调用及接口错位 | BattleSaveModule 反向调用存档协调器，且是 RefCounted，无法直接赋给 Battle 的可选 Node 槽，也无 save_initial_state | 当前未挂载；需在存档接入任务中决定注册/快照的上级拥有者，不把旧模块当可用方案 |
 | 中 / 确认：输入校验和失败处置不完整 | 重复模板 ID 直接覆盖；AI 不校验权重/action_id 唯一性，补排失败仅报错并继续；ExpeditionManager/结果 UI 必需引用仍主要用 assert | 新内容先做 ID/行动池/引用校验；独立任务补关键失败策略，本轮未运行故障注入或 Release 验证 |
-| 低 / 确认：旧效果路径 | E_cost 旧路径重复修改 stamina；现行 RuntimeCard 不调用该效果 | 不影响本次实际 Battle 路径；保留迁移/清理任务，未启用旧效果 |
+| 低 / 未启用旧效果路径 | `E_cost` 旧效果脚本已同步改为 `action_cost` 与统一 AP 语义，但仍未加入 CSV 效果白名单，现行七张过渡牌不引用它 | 不影响正式 Battle 路径；后续启用新效果类型前按对应批次审批与测试 |
 | 低 / 确认：失效场景 | `ExpeditionSystem/WorldSystem/DebugFreeCamera.tscn` 引用缺失脚本，未被活动远征引用；两个 `.tmp` 为旧接线 | 不作为新内容入口；独立清理任务处理，不以加载器成功掩盖该路径 |
 | 待验证：房间缓存与实体复用 | BattleRoom 缓存 enemy_id；World 只更新 current_room_coords，未同步 inside/entry；EntityManager 逐键注册敌人属性，没有清空上场独有属性的入口 | 静态可见同步/重置缺口；新房间事件和不同属性敌人连续战斗需针对性运行验证，不宣称当前已复现玩家错误 |
 | 已处理本次依赖：玩家存档 I/O | bool 操作结果、打开/根结构校验、模块恢复失败回滚和临时文件提交已接入 | 隔离检查覆盖缺模板、保存失败和标记回滚；未覆盖所有操作系统 I/O 故障或旧 BattleSaveModule |

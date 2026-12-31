@@ -38,12 +38,10 @@ func get_save_data() -> Dictionary:
 			"max_hp": input_player_data.max_hp,
 			"current_hp": input_player_data.current_hp,
 			"shield": input_player_data.shield,
-			"max_stamina": input_player_data.max_stamina,
-			"current_stamina": input_player_data.current_stamina,
-			"stamina_regen_rate": input_player_data.stamina_regen_rate,
-			"max_mana": input_player_data.max_mana,
-			"current_mana": input_player_data.current_mana,
-			"mana_regen_rate": input_player_data.mana_regen_rate,
+			"max_action_points": input_player_data.max_action_points,
+			"current_action_points": input_player_data.current_action_points,
+			"action_recovery_interval": input_player_data.action_recovery_interval,
+			"action_recovery_amount": input_player_data.action_recovery_amount,
 			"custom_properties": input_player_data.custom_properties.duplicate(true)
 		}
 		print("[BattleSaveModule] 已打包 -玩家数据-")
@@ -90,12 +88,10 @@ func load_save_data(data: Variant) -> void:
 		input_player_data.max_hp = float(saved_player_data.get("max_hp", input_player_data.max_hp))
 		input_player_data.current_hp = float(saved_player_data.get("current_hp", input_player_data.current_hp))
 		input_player_data.shield = float(saved_player_data.get("shield", input_player_data.shield))
-		input_player_data.max_stamina = float(saved_player_data.get("max_stamina", input_player_data.max_stamina))
-		input_player_data.current_stamina = float(saved_player_data.get("current_stamina", input_player_data.current_stamina))
-		input_player_data.stamina_regen_rate = float(saved_player_data.get("stamina_regen_rate", input_player_data.stamina_regen_rate))
-		input_player_data.max_mana = float(saved_player_data.get("max_mana", input_player_data.max_mana))
-		input_player_data.current_mana = float(saved_player_data.get("current_mana", input_player_data.current_mana))
-		input_player_data.mana_regen_rate = float(saved_player_data.get("mana_regen_rate", input_player_data.mana_regen_rate))
+		input_player_data.max_action_points = int(saved_player_data.get("max_action_points", input_player_data.max_action_points))
+		input_player_data.current_action_points = int(saved_player_data.get("current_action_points", input_player_data.current_action_points))
+		input_player_data.action_recovery_interval = int(saved_player_data.get("action_recovery_interval", input_player_data.action_recovery_interval))
+		input_player_data.action_recovery_amount = int(saved_player_data.get("action_recovery_amount", input_player_data.action_recovery_amount))
 		var saved_custom_properties: Variant = saved_player_data.get("custom_properties", {})
 		if saved_custom_properties is Dictionary:
 			input_player_data.custom_properties = saved_custom_properties.duplicate(true)
@@ -201,8 +197,8 @@ func build_test_player_data() -> EntityData:
 	var player_data := EntityData.new("player_test", "测试玩家")
 	player_data.max_hp = 100.0
 	player_data.current_hp = 100.0
-	player_data.max_stamina = 5.0
-	player_data.current_stamina = 5.0
+	player_data.max_action_points = 5
+	player_data.current_action_points = 5
 	return player_data
 # 组建测试敌人数据
 func build_test_enemy_data() -> EnemyData:

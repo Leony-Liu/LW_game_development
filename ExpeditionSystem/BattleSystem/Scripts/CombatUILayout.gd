@@ -1,4 +1,4 @@
-## 战斗 UI 调试布局参数快照契约，包含 51 个固定字段及范围。
+## 战斗 UI 调试布局参数快照契约：51 个固定字段（含单一行动力菱形与恢复进度条布局参数）及范围。
 ## 纯数据对象：不查询游戏状态、不操作节点、不访问修改器或管理器。
 class_name CombatUILayout
 extends RefCounted
@@ -6,8 +6,8 @@ extends RefCounted
 const ORDERED_IDS := [
 	"player_group_x", "player_group_y", "player_group_scale",
 	"player_hp_x", "player_hp_y", "player_hp_scale", "player_hp_text_x", "player_hp_text_y",
-	"stamina_x", "stamina_y", "stamina_scale", "stamina_gap",
-	"mana_x", "mana_y", "mana_scale", "mana_gap",
+	"action_points_x", "action_points_y", "action_points_scale", "action_points_gap",
+	"recovery_bar_x", "recovery_bar_y", "recovery_bar_width", "recovery_bar_height",
 	"enemy_hp_x", "enemy_hp_y", "enemy_hp_scale", "enemy_hp_text_x", "enemy_hp_text_y",
 	"intent_x", "intent_y", "intent_scale", "intent_gap",
 	"hand_x", "hand_y", "hand_scale", "hand_gap", "hand_left", "hand_right", "hand_bottom",
@@ -19,19 +19,31 @@ const ORDERED_IDS := [
 ]
 
 const SCALE_IDS := [
-	"player_group_scale", "player_hp_scale", "stamina_scale", "mana_scale",
+	"player_group_scale", "player_hp_scale", "action_points_scale",
 	"enemy_hp_scale", "intent_scale", "hand_scale",
 	"draw_scale", "discard_scale", "advance_scale", "quickbar_scale",
 ]
 
 const HAND_IDS := ["hand_x", "hand_y", "hand_scale", "hand_gap", "hand_left", "hand_right", "hand_bottom"]
 
+const ACTION_POINT_IDS := ["action_points_x", "action_points_y", "action_points_scale", "action_points_gap"]
+const RECOVERY_BAR_IDS := ["recovery_bar_x", "recovery_bar_y", "recovery_bar_width", "recovery_bar_height"]
+
+# 旧战斗 UI 布局预设中 stamina 字段到新 AP 字段的显式映射；旧 mana 字段直接忽略。
+const LEGACY_STAMINA_TO_AP := {
+	"action_points_x": "stamina_x",
+	"action_points_y": "stamina_y",
+	"action_points_scale": "stamina_scale",
+	"action_points_gap": "stamina_gap",
+}
+const LEGACY_IGNORED_IDS := ["mana_x", "mana_y", "mana_scale", "mana_gap"]
+
 const RANGES := {
 	"player_group_x": Vector2(-1000.0, 1000.0), "player_group_y": Vector2(-600.0, 600.0), "player_group_scale": Vector2(0.25, 2.0),
 	"player_hp_x": Vector2(-1000.0, 1000.0), "player_hp_y": Vector2(-600.0, 600.0), "player_hp_scale": Vector2(0.25, 2.0),
 	"player_hp_text_x": Vector2(-300.0, 300.0), "player_hp_text_y": Vector2(-200.0, 200.0),
-	"stamina_x": Vector2(-1000.0, 1000.0), "stamina_y": Vector2(-600.0, 600.0), "stamina_scale": Vector2(0.25, 2.5), "stamina_gap": Vector2(0.0, 100.0),
-	"mana_x": Vector2(-1000.0, 1000.0), "mana_y": Vector2(-600.0, 600.0), "mana_scale": Vector2(0.25, 2.5), "mana_gap": Vector2(0.0, 100.0),
+	"action_points_x": Vector2(-1000.0, 1000.0), "action_points_y": Vector2(-600.0, 600.0), "action_points_scale": Vector2(0.25, 2.5), "action_points_gap": Vector2(0.0, 100.0),
+	"recovery_bar_x": Vector2(-500.0, 500.0), "recovery_bar_y": Vector2(-500.0, 500.0), "recovery_bar_width": Vector2(40.0, 1200.0), "recovery_bar_height": Vector2(2.0, 40.0),
 	"enemy_hp_x": Vector2(-1000.0, 1000.0), "enemy_hp_y": Vector2(-600.0, 600.0), "enemy_hp_scale": Vector2(0.25, 2.0),
 	"enemy_hp_text_x": Vector2(-300.0, 300.0), "enemy_hp_text_y": Vector2(-200.0, 200.0),
 	"intent_x": Vector2(-1000.0, 1000.0), "intent_y": Vector2(-600.0, 600.0), "intent_scale": Vector2(0.25, 2.5), "intent_gap": Vector2(0.0, 100.0),
@@ -53,14 +65,14 @@ var player_hp_y: float = 0.0
 var player_hp_scale: float = 1.0
 var player_hp_text_x: float = 0.0
 var player_hp_text_y: float = 0.0
-var stamina_x: float = 0.0
-var stamina_y: float = 0.0
-var stamina_scale: float = 1.0
-var stamina_gap: float = 24.0
-var mana_x: float = 0.0
-var mana_y: float = 0.0
-var mana_scale: float = 1.0
-var mana_gap: float = 24.0
+var action_points_x: float = 0.0
+var action_points_y: float = 0.0
+var action_points_scale: float = 1.0
+var action_points_gap: float = 10.0
+var recovery_bar_x: float = 0.0
+var recovery_bar_y: float = 0.0
+var recovery_bar_width: float = 360.0
+var recovery_bar_height: float = 6.0
 var enemy_hp_x: float = 0.0
 var enemy_hp_y: float = 0.0
 var enemy_hp_scale: float = 1.0

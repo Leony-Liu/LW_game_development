@@ -60,7 +60,7 @@ var _next_terminal_operation_id := 0
 @export var runtime_tuner: CanvasLayer
 
 var _debug_flags: Dictionary[String, bool] = {
-	"enemy_invincible": false, "invincible": false, "lethal": false, "stamina": false, "mana": false,
+	"enemy_invincible": false, "invincible": false, "lethal": false, "action_points": false,
 }
 var _pending_combat_layout: CombatUILayoutType = null
 
@@ -71,12 +71,6 @@ var _pending_combat_layout: CombatUILayoutType = null
 @export var player_max_hp: float = 0.0
 @export var player_current_hp: float = 0.0
 @export var player_shield: float = 0.0
-@export var player_max_stamina: float = 0.0
-@export var player_current_stamina: float = 0.0
-@export var player_stamina_regen_rate: float = 0.0
-@export var player_max_mana: float = 0.0
-@export var player_current_mana: float = 0.0
-@export var player_mana_regen_rate: float = 0.0
 @export var player_custom_properties: Dictionary = {}
 
 var _is_starting_battle := false
@@ -1539,6 +1533,64 @@ func _refresh_debug_panel(message: String = "") -> void:
 		"soul": get_soul_balance(), "message": message,
 		"encounter": world_manager.get_debug_encounter_snapshot() if is_instance_valid(world_manager) else {},
 	})
+	_refresh_combat_tuning_tuner(message)
+
+
+# 将 BattleManager 的只读配置与 AP 快照连同远征权限门闩一起回传修改器。
+func _refresh_combat_tuning_tuner(message: String = "") -> void:
+	if not OS.is_debug_build() or not is_instance_valid(runtime_tuner) or not runtime_tuner.has_method("refresh_combat_tuning"):
+		return
+	if not is_instance_valid(battle_manager) or not battle_manager.has_method("get_combat_tuning_snapshot"):
+		return
+	var snap: Dictionary = battle_manager.get_combat_tuning_snapshot()
+	var permitted := _can_debug_combat_tuning()
+	snap["can_edit_config"] = bool(snap.get("can_edit_config", false)) and permitted
+	snap["can_modify_current_ap"] = bool(snap.get("can_modify_current_ap", false)) and permitted
+	snap["permitted"] = permitted
+	if not message.is_empty():
+		snap["message"] = message
+	runtime_tuner.refresh_combat_tuning(snap)
+
+
+# 战斗参数与当前 AP 调参门禁：调试构建、当前远征修改器打开、非终局/结果/切场窗口；战斗与探索均可调后续配置。
+func _can_debug_combat_tuning() -> bool:
+	return (
+		OS.is_debug_build() and _can_debug_player() and not _result_pending
+		and not _medical_open and is_instance_valid(battle_manager)
+	)
+
+
+func _on_combat_tuning_requested(values: Dictionary) -> void:
+	if not OS.is_debug_build() or not _can_debug_combat_tuning():
+		_refresh_debug_panel("当前阶段不可修改战斗参数")
+		return
+	if not is_instance_valid(battle_manager):
+		_refresh_debug_panel("战斗协调器不可用")
+		return
+	var res: Dictionary = battle_manager.apply_combat_tuning(values)
+	var msg := String(res.get("message", "战斗参数已生效")) if bool(res.get("ok", false)) else ("未应用：" + String(res.get("error", "参数无效")))
+	_refresh_debug_panel(msg)
+
+
+func _on_combat_ap_command_requested(command: String, value: int) -> void:
+	if not OS.is_debug_build() or not _can_debug_combat_tuning():
+		_refresh_debug_panel("当前阶段不可修改当前行动力")
+		return
+	if not is_instance_valid(battle_manager):
+		_refresh_debug_panel("战斗协调器不可用")
+		return
+	var res: Dictionary
+	match command:
+		"set":
+			res = battle_manager.set_current_action_points(value)
+		"refill":
+			res = battle_manager.refill_action_points()
+		"clear":
+			res = battle_manager.clear_action_points()
+		_:
+			res = {"ok": false, "message": "未知行动力命令"}
+	var msg := String(res.get("message", "")) if bool(res.get("ok", false)) else ("未执行：" + String(res.get("error", res.get("message", "操作失败"))))
+	_refresh_debug_panel(msg)
 
 
 # 复核输入后逐项提交，余额用整数差额更新以保留原钱包通知。
@@ -1754,19 +1806,14 @@ func _create_player_data() -> EntityData:
 	if _expedition_player_data == null or _expedition_player_data.get_current_hp() <= 0.0:
 		push_error("[ExpeditionManager] 缺少可开战的远征生命值。")
 		return null
-	if player_custom_properties.has("hp") or player_custom_properties.has("max_hp"):
-		push_error("[ExpeditionManager] 自定义战斗属性不能覆盖远征生命值。")
-		return null
+	for reserved_key in ["hp", "max_hp", "action_points", "max_action_points"]:
+		if player_custom_properties.has(reserved_key):
+			push_error("[ExpeditionManager] 自定义战斗属性不能覆盖权威生命或行动力属性。")
+			return null
 	var data := EntityData.new(player_entity_id, player_entity_name)
 	data.max_hp = _expedition_player_data.get_max_hp()
 	data.current_hp = _expedition_player_data.get_current_hp()
 	data.shield = player_shield
-	data.max_stamina = player_max_stamina
-	data.current_stamina = player_current_stamina
-	data.stamina_regen_rate = player_stamina_regen_rate
-	data.max_mana = player_max_mana
-	data.current_mana = player_current_mana
-	data.mana_regen_rate = player_mana_regen_rate
 	data.custom_properties = player_custom_properties.duplicate(true)
 	return data
 
@@ -1789,6 +1836,10 @@ func _ready() -> void:
 			push_warning("[ExpeditionManager] 体力条样式无效，保留默认值")
 		runtime_tuner.debug_value_requested.connect(_on_debug_value_requested)
 		runtime_tuner.debug_toggle_requested.connect(_on_debug_toggle_requested)
+		if runtime_tuner.has_signal("combat_tuning_requested") and not runtime_tuner.combat_tuning_requested.is_connected(_on_combat_tuning_requested):
+			runtime_tuner.combat_tuning_requested.connect(_on_combat_tuning_requested)
+		if runtime_tuner.has_signal("combat_ap_command_requested") and not runtime_tuner.combat_ap_command_requested.is_connected(_on_combat_ap_command_requested):
+			runtime_tuner.combat_ap_command_requested.connect(_on_combat_ap_command_requested)
 		if not runtime_tuner.combat_layout_refresh_requested.is_connected(_refresh_combat_layout):
 			runtime_tuner.combat_layout_refresh_requested.connect(_refresh_combat_layout)
 		if not runtime_tuner.combat_layout_change_requested.is_connected(_on_combat_layout_change_requested):
@@ -2131,6 +2182,8 @@ func _on_battle_started() -> void:
 	_close_storage_panel(false)
 	world_manager.cancel_combat_feedback()
 	_reapply_combat_layout_for_battle()
+	if _is_runtime_tuner_open():
+		_refresh_debug_panel()
 
 
 # 胜利确认后通过 World API 清敌并恢复探索。
